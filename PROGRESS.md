@@ -14,14 +14,20 @@
 - [ ] M10 - Final quality pass + README
 
 ## Current milestone
-M3 - App foundation (IN PROGRESS; M1+M2 bridge complete and verified)
+M3 - App foundation (chunks A-D written; CI confirmation in progress)
 
 ## Next step
-M3 chunks: (A) DesignSystem + Core pure files, (B) networking (BridgeClient,
-ConnectionManager, LANScanner), (C) app shell + onboarding, (D) unit tests
-with [test] in the last commit. Non-blocking build loop per .clinerules.
+Confirm the CI runs for e925523 (chunk B), 53d387d (chunk C) and the chunk-D
+[test] commit; then M4 (chat core). Non-blocking build loop per .clinerules.
 
 ## Build log
+- 49129527642 Build IPA (chunk A 27a3ca8): success.
+- e925523 M3 chunk B: networking (BridgeClient + SSE streaming, Conversation
+  models, ConnectionManager, LANScanner, ConnectionBadge).
+- 53d387d M3 chunk C: app shell + onboarding (RootView, tab bar, pairing flow,
+  manual connect, settings). project.yml needs no new entries (sources glob).
+- Chunk D: unit tests (SSEParser, Preset/GenerationParams, ChatMessage/
+  Conversation codec, endpoint selection + BridgeError + stream-event mapping).
 - 49101673337 Build IPA (initial push 4095d10): success, artifact NexAIHub-ipa uploaded. M0 build condition met.
 - e6d9d69 [test]: M0 pipeline proof recorded.
 - Bridge tests (local, `python bridge/test_bridge.py`, --fake-llm): 41/41 checks PASS -> `ALL BRIDGE TESTS PASSED`. Covers: PIN pairing + 401/403, status, system + history, models list/load/unload, job submit, SSE stream, disconnect after 10 deltas, resume with from=10 (text equals GET job content), stats, cancel, files roots/list/read/write + traversal 403/404 + 409 conflict, conversations list/put/409/get/delete-tombstone, keepawake get/set, 404/400 errors, PIN lockout (rotate + 429).
