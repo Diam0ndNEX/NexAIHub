@@ -8,9 +8,9 @@ final class ConnectionSelectionTests: XCTestCase {
     }
 
     func testPriorityOrder() {
-        XCTAssertLessThan(Endpoint.Kind.lan.priority, Endpoint.Kind.tailscaleDNS.priority)
-        XCTAssertLessThan(Endpoint.Kind.tailscaleDNS.priority, Endpoint.Kind.tailscale.priority)
-        XCTAssertLessThan(Endpoint.Kind.tailscale.priority, Endpoint.Kind.custom.priority)
+        XCTAssertLessThan(endpoint(.lan).priority, endpoint(.tailscaleDNS).priority)
+        XCTAssertLessThan(endpoint(.tailscaleDNS).priority, endpoint(.tailscale).priority)
+        XCTAssertLessThan(endpoint(.tailscale).priority, endpoint(.custom).priority)
     }
 
     func testLanPreferredOverTailscaleDespiteSlowerLatency() {

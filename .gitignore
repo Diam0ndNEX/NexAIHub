@@ -8,3 +8,7 @@ __pycache__/
 bridge/data/
 bridge/config.json
 .DS_Store
+
+# scratch CI query files
+runs.json
+fail*.log
