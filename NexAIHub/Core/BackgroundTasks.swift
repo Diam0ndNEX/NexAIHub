@@ -4,7 +4,7 @@ import UIKit
 /// backgrounding; e.g. a running generation resume or a conversation save).
 @MainActor
 enum BackgroundTasks {
-    private static var handles: [String: UInt32] = [:]
+    private static var handles: [String: UIBackgroundTaskIdentifier] = [:]
 
     static func begin(_ name: String = "nex-task") {
         guard handles[name] == nil else { return }

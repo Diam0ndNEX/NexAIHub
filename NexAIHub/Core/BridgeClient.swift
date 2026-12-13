@@ -106,9 +106,10 @@ struct BridgeClient {
         }
     }
 
-    private func sendOk(method: String, path: String, requestBody: Data? = nil) async throws {
-        let _: OkResponse = try await send(OkResponse.self, method: method, path: path,
-                                           requestBody: requestBody)
+    private func sendOk(method: String, path: String,
+                        requestBody: Data? = nil) async throws -> OkResponse {
+        try await send(OkResponse.self, method: method, path: path,
+                       requestBody: requestBody)
     }
 
     // MARK: - Discovery (no auth)

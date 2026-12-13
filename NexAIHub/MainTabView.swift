@@ -15,23 +15,21 @@ struct MainTabView: View {
 
     var body: some View {
         TabView(selection: $tab) {
-            Tab("Chats", systemImage: "bubble.left.and.text.bubble.right",
-                value: AppTab.chats) {
-                ChatsPlaceholderView()
-            }
-            Tab("Models", systemImage: "cpu", value: AppTab.models) {
-                ModelsPlaceholderView()
-            }
-            Tab("Dashboard", systemImage: "gauge.with.dots.needle.67percent",
-                value: AppTab.dashboard) {
-                DashboardPlaceholderView()
-            }
-            Tab("Files", systemImage: "folder", value: AppTab.files) {
-                FilesPlaceholderView()
-            }
-            Tab("Settings", systemImage: "gearshape", value: AppTab.settings) {
-                SettingsRootView()
-            }
+            ChatsPlaceholderView()
+                .tabItem { Label("Chats", systemImage: "bubble.left.and.text.bubble.right") }
+                .tag(AppTab.chats)
+            ModelsPlaceholderView()
+                .tabItem { Label("Models", systemImage: "cpu") }
+                .tag(AppTab.models)
+            DashboardPlaceholderView()
+                .tabItem { Label("Dashboard", systemImage: "gauge.with.dots.needle.67percent") }
+                .tag(AppTab.dashboard)
+            FilesPlaceholderView()
+                .tabItem { Label("Files", systemImage: "folder") }
+                .tag(AppTab.files)
+            SettingsRootView()
+                .tabItem { Label("Settings", systemImage: "gearshape") }
+                .tag(AppTab.settings)
         }
         .tabViewStyle(.sidebarAdaptable)
         .sheet(isPresented: $showConnections) {

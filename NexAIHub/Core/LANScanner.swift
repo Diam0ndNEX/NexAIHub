@@ -50,9 +50,12 @@ enum LANScanner {
 
     private static func ipv4String(_ addr: UnsafeMutablePointer<sockaddr>) -> String? {
         var hostBuffer = [CChar](repeating: 0, count: Int(INET_ADDRSTRLEN))
-        guard let result = addr.withMemoryRebound(to: sockaddr_in.self, capacity: 1)({
-            inet_ntop(AF_INET, &$0.pointee.sin_addr, &hostBuffer, socklen_t(INET_ADDRSTRLEN))
-        }) else { return nil }
+        var result: UnsafePointer<CChar>?
+        addr.withMemoryRebound(to: sockaddr_in.self, capacity: 1) { ptr in
+            result = inet_ntop(AF_INET, &ptr.pointee.sin_addr, &hostBuffer,
+                               socklen_t(INET_ADDRSTRLEN))
+        }
+        guard let result else { return nil }
         return String(cString: result)
     }
 

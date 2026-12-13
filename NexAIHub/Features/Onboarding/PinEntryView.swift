@@ -105,13 +105,13 @@ struct PinEntryView: View {
         pin = ""
         switch error {
         case BridgeError.server(_, let message):
-            error = message ?? "Wrong PIN — check the bridge window and try again."
+            self.error = message ?? "Wrong PIN — check the bridge window and try again."
         case BridgeError.timeout:
-            error = "Your laptop took too long to answer. Try again."
+            self.error = "Your laptop took too long to answer. Try again."
         case BridgeError.offline:
-            error = "Can't reach \(bridge.host). Is the bridge running?"
+            self.error = "Can't reach \(bridge.host). Is the bridge running?"
         default:
-            error = error.localizedDescription
+            self.error = error.localizedDescription
         }
     }
 }
