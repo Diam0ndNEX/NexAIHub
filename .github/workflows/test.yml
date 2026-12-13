@@ -1,0 +1,63 @@
+name: Tests
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  test:
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[test]')
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - run: brew install xcodegen && xcodegen generate
+      - name: Pick simulator
+        run: |
+          UDID=$(xcrun simctl list devices available -j | python3 -c "
+          import json,sys
+          for rt,devs in sorted(json.load(sys.stdin)['devices'].items(), reverse=True):
+              if 'iOS' not in rt: continue
+              for d in devs:
+                  if d['name'].startswith('iPhone') and d['isAvailable']:
+                      print(d['udid']); sys.exit()
+          ")
+          echo "UDID=$UDID" >> $GITHUB_ENV
+          xcrun simctl boot "$UDID"; xcrun simctl bootstatus "$UDID" -b
+      - name: Unit tests
+        run: |
+          set -o pipefail
+          xcodebuild -project NexAIHub.xcodeproj -scheme NexAIHub -configuration Debug \
+            -destination "platform=iOS Simulator,id=$UDID" -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO test 2>&1 | tee test.log \
+            | grep -E "error:|Test Case .* failed|XCTAssert|Executed [0-9]+ test|TEST (SUCCEEDED|FAILED)" || true
+          grep -q "TEST SUCCEEDED" test.log
+      - name: Launch check (app must stay running 10 s)
+        run: |
+          APP=$(find build/Build/Products/Debug-iphonesimulator -maxdepth 1 -name 'NexAIHub.app' | head -1)
+          xcrun simctl install "$UDID" "$APP"
+          xcrun simctl launch "$UDID" com.diam0ndnex.nexaihub
+          sleep 10
+          mkdir -p shots
+          xcrun simctl io "$UDID" screenshot shots/launch.png
+          if xcrun simctl spawn "$UDID" launchctl list | grep -q "com.diam0ndnex.nexaihub"; then
+            echo "LAUNCH OK: app still running after 10 s"
+          else
+            echo "LAUNCH FAILED: app is not running (crash on start)"
+            ls ~/Library/Logs/DiagnosticReports 2>/dev/null | grep -i nexaihub || true
+            exit 1
+          fi
+      - name: Failure summary
+        if: failure()
+        run: |
+          echo "===== ERRORS / FAILED TESTS ====="
+          grep -E "error:|failed" test.log | sort -u | head -40 || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: test-results
+          path: |
+            test.log
+            shots

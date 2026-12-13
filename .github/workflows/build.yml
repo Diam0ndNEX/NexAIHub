@@ -1,0 +1,45 @@
+name: Build IPA
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  ipa:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - run: xcodebuild -version
+      - run: brew install xcodegen && xcodegen generate
+      - name: Build (unsigned, device)
+        run: |
+          set -o pipefail
+          xcodebuild -project NexAIHub.xcodeproj -scheme NexAIHub -configuration Release \
+            -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            build 2>&1 | tee build.log | grep -E "error:|warning: unreachable|BUILD (SUCCEEDED|FAILED)" || true
+          grep -q "BUILD SUCCEEDED" build.log
+      - name: Error summary
+        if: failure()
+        run: |
+          echo "===== ERRORS (first 40, unique) ====="
+          grep -E "error:" build.log | sort -u | head -40 || true
+      - name: Package IPA
+        run: |
+          mkdir -p Payload
+          cp -R build/Build/Products/Release-iphoneos/NexAIHub.app Payload/
+          zip -qry NexAIHub.ipa Payload
+          ls -la NexAIHub.ipa
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NexAIHub-ipa
+          path: NexAIHub.ipa
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: build-log
+          path: build.log
+

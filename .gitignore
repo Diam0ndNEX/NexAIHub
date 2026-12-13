@@ -1,0 +1,10 @@
+*.xcodeproj/
+build/
+DerivedData/
+*.ipa
+Payload/
+__pycache__/
+*.pyc
+bridge/data/
+bridge/config.json
+.DS_Store

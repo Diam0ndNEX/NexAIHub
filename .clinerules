@@ -1,0 +1,67 @@
+# Rules for this project (always active)
+
+## Start of every session
+1. Read `PROGRESS.md` first. Then `TASK.md` if you have not read it in this session.
+2. Continue exactly at "Current milestone / Next step" in PROGRESS.md. Never redo finished work.
+
+## Working style
+- Work autonomously. Never ask the user questions; nobody is there. If something is unclear,
+  choose the simplest option that fits TASK.md, write the decision in PROGRESS.md "Decisions", continue.
+- One milestone at a time, in order. Read only the docs the milestone needs.
+- Write complete files. No placeholders, no "// implement later", no fake data in the app
+  (fake data only in the bridge `--fake-llm` mode).
+- Keep files under ~400 lines; split views into subviews.
+- Follow `docs/BRIDGE_API.md` exactly on both sides.
+- Before writing Swift, re-check `docs/SWIFT_PITFALLS.md`.
+
+## DANGER: LM Studio
+You are running on LM Studio on this laptop. NEVER run `lms load`, `lms unload`,
+`lms server stop`, never send requests to port 1234, never start the bridge without
+`--fake-llm` for tests. Allowed: `lms --help`, `lms <cmd> --help`, `lms ls --json`, `lms ps --json`, `lms version`.
+
+## Tools on this Windows laptop
+- Shell is PowerShell. Use `;` not `&&` to chain if `&&` fails.
+- GitHub CLI: `gh` may not be on PATH. Use `& 'C:\Program Files\GitHub CLI\gh.exe'` if `gh` fails.
+- `gh run watch <id> --exit-status=true` (with `=true`).
+- Python: try `python`, then `py -3`.
+- Commit identity: use the existing git config; if missing, set it locally for this repo.
+
+## Build loop (app milestones): do NOT sit and wait
+A build takes ~1.5 min (Tests ~7 min). Never block on `gh run watch`. Keep working while it builds:
+1. `git add -A; git commit -m "M<n>: <what>"; git push`
+2. Get the run id once: `gh run list --workflow build.yml --limit 1 --json databaseId,status,conclusion`
+3. Immediately continue writing the NEXT files of the milestone (or the next step), but do not push again yet.
+4. After finishing that chunk (or about every 2-3 minutes of work), check without blocking:
+   `gh run view <id> --json status,conclusion` (status `completed` + conclusion `success`/`failure`).
+5. Green -> push the new chunk (go to 1). Red -> `gh run view <id> --log-failed`, read the
+   `===== ERRORS =====` section, fix the FIRST error (and obvious same-type errors) together with
+   the new chunk, push. Log each failed build in PROGRESS.md (run id, error, fix) in one or two lines.
+- Only one build in flight at a time: never push while the previous Build IPA run is still running
+  (you would lose its result).
+- Unit tests + launch check live in `test.yml` (~7 min) and only run when the commit message contains
+  `[test]`. Put `[test]` in the LAST commit of each milestone (and after changing parsers/tests).
+  Start the next milestone's work while Tests runs, and check it the same non-blocking way
+  (`gh run list --workflow test.yml --limit 1 --json databaseId,status,conclusion`). A milestone is
+  only DONE when its `[test]` run is green; if it fails, fix that before pushing new-milestone code.
+- Batch work: about 1 build per 300-800 lines of new code, not one file per build.
+- Bridge milestones (M1, M2) need no CI: run `python bridge/test_bridge.py` locally (it finishes in seconds).
+
+## Stop / escape rules
+- Same error 3 times in a row -> stop patching; rewrite that piece in a simpler way
+  (simpler API, fewer generics, split the view).
+- An optional nice-to-have feature (voice input, App Intent, notifications, mesh animation,
+  drag and drop) blocks more than 5 builds -> remove it cleanly, note it under "Dropped" in
+  PROGRESS.md, continue.
+- 12 failed builds in one milestone -> write the situation under "BLOCKED" in PROGRESS.md and
+  move to the next milestone that does not depend on it.
+
+## Context handoff
+- When your context is about 65% full, or after finishing a milestone: update PROGRESS.md
+  (current milestone, next step, files touched, open problems), commit, push, then start a
+  new task with `new_task` and the text: "Continue the Nex AI Hub project. Read PROGRESS.md, then
+  .clinerules, then TASK.md, and continue with the next step."
+
+## Quality bar
+- Every visible control works. Every screen has loading, empty, error and offline states.
+- No secrets in code or logs. The token lives in Keychain on the app and in config.json on the laptop
+  (`config.json` and `bridge/data/` are git-ignored; never commit them).
