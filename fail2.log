@@ -1,0 +1,12 @@
+﻿ipa	Build (unsigned, device)	´╗┐2026-12-13T17:17:01.2766300Z ##[group]Run set -o pipefail
+ipa	Build (unsigned, device)	2026-12-13T17:17:01.2766600Z ^[[36;1mset -o pipefail^[[0m
+ipa	Build (unsigned, device)	2026-12-13T17:17:01.2767070Z ^[[36;1mxcodebuild -project NexAIHub.xcodeproj -scheme NexAIHub -configuration Release \^[[0m
+ipa	Build (unsigned, device)	2026-12-13T17:17:01.2767650Z ^[[36;1m  -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build \^[[0m
+ipa	Build (unsigned, device)	2026-12-13T17:17:01.2768120Z ^[[36;1m  CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \^[[0m
+ipa	Build (unsigned, device)	2026-12-13T17:17:01.2768690Z ^[[36;1m  build 2>&1 | tee build.log | grep -E "error:|warning: unreachable|BUILD (SUCCEEDED|FAILED)" || true^[[0m
+ipa	Build (unsigned, device)	2026-12-13T17:17:01.2769240Z ^[[36;1mgrep -q "BUILD SUCCEEDED" build.log^[[0m
+ipa	Build (unsigned, device)	2026-12-13T17:17:01.2800850Z shell: /bin/bash -e {0}
+ipa	Build (unsigned, device)	2026-12-13T17:17:01.2801070Z ##[endgroup]
+ipa	Build (unsigned, device)	2026-12-13T17:17:23.6536370Z /Users/runner/work/NexAIHub/NexAIHub/NexAIHub/Core/ConnectionManager.swift:241:34: error: expression is 'async' but is not marked with 'await'
+ipa	Build (unsigned, device)	2026-12-13T17:17:23.6639640Z ** BUILD FAILED **
+ipa	Build (unsigned, device)	2026-12-13T17:17:23.6662050Z ##[error]Process completed with exit code 1.

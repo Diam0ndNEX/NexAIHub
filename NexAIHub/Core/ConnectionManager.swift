@@ -238,7 +238,7 @@ final class ConnectionManager: ObservableObject {
         guard !monitorStarted else { return }
         monitorStarted = true
         pathMonitor.pathUpdateHandler = { [weak self] _ in
-            Task { @MainActor in self?.probe() }
+            Task { @MainActor in await self?.probe() }
         }
         pathMonitor.start(queue: DispatchQueue(label: "nex.pathmonitor"))
     }
