@@ -1,0 +1,117 @@
+"""Files API: roots, listing, reading, writing with path-safety rules."""
+
+from __future__ import annotations
+
+import os
+import time
+
+HIDDEN = {".git", "node_modules", "__pycache__", "build", "DerivedData",
+          ".DS_Store", ".next", "dist"}
+
+LANGUAGES = {
+    "py": "python", "swift": "swift", "js": "javascript", "ts": "typescript",
+    "tsx": "typescript", "jsx": "javascript", "json": "json", "html": "html",
+    "css": "css", "md": "markdown", "sh": "shell", "bat": "batch",
+    "ps1": "powershell", "c": "c", "cpp": "cpp", "h": "c", "cs": "csharp",
+    "java": "java", "kt": "kotlin", "go": "go", "rs": "rust", "yml": "yaml",
+    "yaml": "yaml", "toml": "toml", "xml": "xml", "sql": "sql", "txt": "text",
+}
+
+MAX_BODY_BYTES = 25 * 1024 * 1024   # chat jobs with images
+
+
+def language_of(path: str) -> str:
+    ext = os.path.splitext(path)[1].lstrip(".").lower()
+    return LANGUAGES.get(ext, "")
+
+
+def resolve_root(cfg: dict, name: str) -> str | None:
+    for root in cfg.get("roots") or []:
+        if isinstance(root, dict) and root.get("name") == name:
+            path = root.get("path")
+            return path if isinstance(path, str) and os.path.isdir(path) else None
+    return None
+
+
+def safe_join(root: str, rel: str) -> str | None:
+    """Join rel inside root, or None when unsafe. Rejects absolute paths,
+    drive letters, `..` parts, NUL; realpath must stay inside root."""
+    rel = (rel or "").strip()
+    if not rel or "\x00" in rel:
+        return None
+    if rel.startswith(("/", "\\")):
+        return None
+    if len(rel) > 1 and rel[1] == ":":   # C: on Windows
+        return None
+    parts = rel.replace("\\", "/").split("/")
+    for part in parts:
+        if part == "..":
+            return None
+    real_root = os.path.realpath(root)
+    candidate = os.path.realpath(os.path.join(real_root, *parts))
+    try:
+        common = os.path.commonpath([real_root, candidate])
+    except ValueError:
+        return None
+    if common != real_root:
+        return None
+    return candidate
+
+
+def list_dir(root: str, rel: str) -> list:
+    target = root if not rel else os.path.join(root, rel)
+    entries = []
+    try:
+        names = os.listdir(target)
+    except OSError:
+        return entries
+    for name in names:
+        if name in HIDDEN:
+            continue
+        full = os.path.join(target, name)
+        try:
+            is_dir = os.path.isdir(full)
+            stat = os.stat(full)
+        except OSError:
+            continue
+        entries.append({"name": name, "dir": is_dir,
+                        "size": None if is_dir else stat.st_size,
+                        "modified": stat.st_mtime})
+    entries.sort(key=lambda e: (not e["dir"], e["name"].lower()))
+    return entries
+
+
+def read_text(path: str, max_bytes: int) -> dict:
+    stat = os.stat(path)
+    size = stat.st_size
+    truncated = False
+    with open(path, "rb") as handle:
+        head = handle.read(8192)
+        if b"\x00" in head:
+            return {"binary": True, "content": "", "size": size,
+                    "modified": stat.st_mtime, "language": language_of(path),
+                    "truncated": False}
+        if size > max_bytes:
+            data = handle.read(max_bytes)
+            truncated = True
+        else:
+            handle.seek(0)
+            data = handle.read()
+    return {"binary": False, "content": data.decode("utf-8", errors="replace"),
+            "size": size, "modified": stat.st_mtime,
+            "language": language_of(path), "truncated": truncated}
+
+
+def write_text(path: str, content: str, expected_modified) -> dict:
+    if os.path.isfile(path):
+        modified = os.stat(path).st_mtime
+        if expected_modified is None or abs(modified - float(expected_modified)) > 1e-3:
+            return {"ok": False, "error": "conflict", "modified": modified}
+    elif expected_modified is not None:
+        return {"ok": False, "error": "conflict", "modified": None}
+    data = content.encode("utf-8")
+    tmp = path + ".tmp"
+    with open(tmp, "wb") as handle:
+        handle.write(data)
+    os.replace(tmp, path)
+    return {"ok": True, "error": None, "modified": os.stat(path).st_mtime}

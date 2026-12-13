@@ -1,0 +1,365 @@
+"""Bridge test: start the bridge with --fake-llm on a free port and walk
+the whole API (M1 + M2). Prints ALL BRIDGE TESTS PASSED when green."""
+
+from __future__ import annotations
+
+import faulthandler
+import io
+import json
+import os
+import queue
+import re
+import socket
+import subprocess
+import sys
+import threading
+import time
+import urllib.error
+import urllib.request
+
+_PIN_RE = re.compile(r"(?<!\d)(\d{6})(?!\d)")
+FAILURES = []
+OUT = io.StringIO()
+
+
+def check(name: str, ok: bool, detail: str = "") -> None:
+    OUT.write(("PASS " if ok else "FAIL ") + name
+               + (("  " + detail) if detail else "") + "\n")
+    if not ok:
+        FAILURES.append(name)
+
+
+def free_port() -> int:
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+PORT = free_port()
+BASE = "http://127.0.0.1:%d" % PORT
+
+
+def call(method: str, path: str, token: str | None = None, body=None, timeout=60):
+    headers = {}
+    if token:
+        headers["Authorization"] = "Bearer " + token
+    data = json.dumps(body).encode("utf-8") if body is not None else None
+    if data:
+        headers["Content-Type"] = "application/json"
+    req = urllib.request.Request(BASE + path, data=data, headers=headers, method=method)
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return resp.status, json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        payload = json.loads(exc.read().decode("utf-8") or "{}")
+        return exc.code, payload
+
+
+def read_sse(req, max_deltas: int | None = None):
+    """Read SSE events until the terminal event, or until max_deltas delta
+    events have arrived (then the connection is closed early).
+    Returns (event_counts, content_parts)."""
+    events = {"delta": 0, "stats": 0, "done": 0, "error": 0}
+    content_parts = []
+    with urllib.request.urlopen(req, timeout=90) as resp:
+        for raw in resp:
+            line = raw.decode("utf-8", errors="replace").strip()
+            if line.startswith("event: "):
+                name = line[7:]
+                if name in events:
+                    events[name] += 1
+                if (max_deltas is not None and name == "delta"
+                        and events["delta"] >= max_deltas):
+                    return events, content_parts
+            if line.startswith("data: "):
+                try:
+                    payload = json.loads(line[6:])
+                except json.JSONDecodeError:
+                    continue
+                if isinstance(payload.get("c"), str):
+                    content_parts.append(payload["c"])
+    return events, content_parts
+
+
+def main() -> int:
+    # Dump all thread stacks if the test hangs (stderr, so it lands in the log).
+    faulthandler.dump_traceback_later(120, exit=True)
+    proc = subprocess.Popen(
+        [sys.executable, "bridge/nex_bridge.py", "--fake-llm",
+         "--port", str(PORT), "--data-dir", "bridge/data"],
+        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+        encoding="utf-8", errors="replace")
+    trace = open("bridge/data/smoke_trace.txt", "w", encoding="utf-8")
+
+    def step(text: str) -> None:
+        trace.write(text + "\n")
+        trace.flush()
+
+    # Reader thread so the deadline loop below never blocks on readline.
+    lines: "queue.Queue" = queue.Queue()
+
+    def _pump() -> None:
+        try:
+            for line in proc.stdout:
+                lines.put(line)
+        finally:
+            lines.put(None)
+
+    threading.Thread(target=_pump, daemon=True).start()
+
+    try:
+        pin = None
+        deadline = time.time() + 30
+        while time.time() < deadline and pin is None:
+            try:
+                line = lines.get(timeout=1.0)
+            except queue.Empty:
+                continue
+            if line is None:
+                break
+            OUT.write("[bridge] " + line.rstrip() + "\n")
+            match = _PIN_RE.search(line)
+            if match:
+                pin = match.group(1)
+        check("bridge started + PIN printed", pin is not None, str(pin))
+        if pin is None:
+            OUT.flush()
+            sys.stdout.write(OUT.getvalue())
+            return 1
+        step("pin %s" % pin)
+        wrong_pin = "999999" if pin != "999999" else "111111"
+        status_code, ping = call("GET", "/ping")
+        check("GET /ping", status_code == 200 and ping.get("app") == "nex-bridge")
+        step("ping ok")
+
+        status_code, bad = call("GET", "/v1/status")
+        check("GET /v1/status without token -> 401",
+              status_code == 401 and bad.get("error") == "unauthorized")
+
+        status_code, wrong = call("POST", "/v1/pair",
+                                  body={"pin": wrong_pin, "device": "tester"})
+        check("wrong PIN -> 403", status_code == 403)
+
+        status_code, pair = call("POST", "/v1/pair",
+                                 body={"pin": pin, "device": "tester"})
+        check("pair with PIN -> 200 + token",
+              status_code == 200 and bool(pair.get("token")))
+        token = pair.get("token")
+        step("paired")
+        check("pair returns addresses",
+              isinstance(pair.get("addresses"), list) and len(pair["addresses"]) >= 1)
+
+        status_code, st = call("GET", "/v1/status", token)
+        check("GET /v1/status", status_code == 200 and st.get("fake") is True)
+
+        status_code, sysinfo = call("GET", "/v1/system", token)
+        check("GET /v1/system", status_code == 200 and "t" in sysinfo)
+
+        status_code, hist = call("GET", "/v1/system/history?seconds=60", token)
+        check("GET /v1/system/history",
+              status_code == 200 and isinstance(hist.get("samples"), list))
+
+        status_code, models = call("GET", "/v1/models", token)
+        check("GET /v1/models (fake: 3 models, 1 loaded, 1 vision)",
+              status_code == 200 and len(models.get("models", [])) == 3
+              and any(m["loaded"] for m in models["models"])
+              and any(m["vision"] for m in models["models"]))
+
+        status_code, load = call("POST", "/v1/models/load", token,
+                                 {"key": "fakellm_tiny3b", "context_length": 4096})
+        check("POST /v1/models/load (~2 s fake)",
+              status_code == 200 and load.get("ok") and load.get("seconds", 0) >= 1.5)
+
+        status_code, unload = call("POST", "/v1/models/unload", token,
+                                   {"key": "fakellm_tiny3b"})
+        check("POST /v1/models/unload", status_code == 200 and unload.get("ok"))
+        step("models ok")
+
+        status_code, job = call("POST", "/v1/chat/jobs", token,
+                                {"model": "fakellm_qwen4-8b-instruct",
+                                 "messages": [{"role": "user", "content": "Hi"}],
+                                 "params": {"temperature": 0.7}})
+        check("POST /v1/chat/jobs -> 201 + job_id",
+              status_code == 201 and bool(job.get("job_id")))
+        job_id = job["job_id"]
+        step("job submitted")
+
+        # Disconnect after 10 deltas (TASK.md resume scenario).
+        req = urllib.request.Request(BASE + "/v1/chat/jobs/" + job_id + "/stream?from=0",
+                                     headers={"Authorization": "Bearer " + token})
+        events1, _ = read_sse(req, max_deltas=10)
+        check("first stream delivered 10 deltas then closed",
+              events1["delta"] == 10 and events1["done"] == 0)
+
+        status_code, partial = call("GET", "/v1/chat/jobs/" + job_id, token)
+        check("GET job after disconnect",
+              status_code == 200 and partial["state"] in ("running", "done"))
+        step("disconnected, state=%s" % partial.get("state"))
+
+        # Resume from delta 10 and read to the end.
+        req = urllib.request.Request(
+            BASE + "/v1/chat/jobs/" + job_id + "/stream?from=10",
+            headers={"Authorization": "Bearer " + token})
+        events, content_parts = read_sse(req)
+        check("resume stream has deltas + exactly one done",
+              events["delta"] > 0 and events["done"] == 1)
+        resumed_text = "".join(content_parts)
+        status_code, final = call("GET", "/v1/chat/jobs/" + job_id, token)
+        check("resumed text equals GET job content",
+              status_code == 200 and final["state"] == "done"
+              and resumed_text == final.get("content"))
+        check("job finished with stats",
+              status_code == 200 and final.get("stats")
+              and final["stats"].get("ttft_ms") is not None)
+        step("resume ok")
+
+        status_code, recent = call("GET", "/v1/chat/jobs", token)
+        check("GET /v1/chat/jobs (recent)",
+              status_code == 200 and len(recent.get("jobs", [])) >= 1)
+
+        # Cancel a new job quickly.
+        status_code, job2 = call("POST", "/v1/chat/jobs", token,
+                                 {"model": "fakellm_vision7b",
+                                  "messages": [{"role": "user", "content": "long"}]})
+        job_id2 = job2.get("job_id")
+        status_code, cancel = call("POST", "/v1/chat/jobs/%s/cancel" % job_id2, token)
+        check("cancel accepted", status_code == 200)
+        # Poll: the worker only notices the cancel after the fake TTFT (~0.6 s).
+        cancelled_state = None
+        for _ in range(20):
+            status_code, cancelled = call("GET", "/v1/chat/jobs/" + job_id2, token)
+            cancelled_state = cancelled.get("state")
+            if cancelled_state in ("done", "error", "cancelled"):
+                break
+            time.sleep(0.25)
+        check("cancel job", status_code == 200 and cancelled_state == "cancelled",
+              str(cancelled_state))
+
+        status_code, roots = call("GET", "/v1/files/roots", token)
+        check("GET /v1/files/roots",
+              status_code == 200 and isinstance(roots.get("roots"), list))
+        step("roots ok")
+
+        root_name = roots["roots"][0]["name"] if roots.get("roots") else None
+        root_path = None
+        if root_name:
+            # The API exposes root names only; resolve the path from config.
+            try:
+                with open("bridge/data/config.json", encoding="utf-8") as fh:
+                    cfg_roots = json.load(fh).get("roots") or []
+                root_path = next((r.get("path") for r in cfg_roots
+                                  if r.get("name") == root_name), None)
+            except (OSError, ValueError):
+                pass
+        if root_name:
+            status_code, listing = call(
+                "GET", "/v1/files/list?root=%s&path=NexAIHub/docs" % root_name, token)
+            check("GET /v1/files/list",
+                  status_code == 200
+                  and any(e["name"] == "BRIDGE_API.md" for e in listing.get("entries", [])))
+
+            status_code, read = call(
+                "GET", "/v1/files/read?root=%s&path=NexAIHub/docs/BRIDGE_API.md"
+                % root_name, token)
+            check("GET /v1/files/read (markdown)",
+                  status_code == 200 and read.get("language") == "markdown")
+
+            status_code, bad_path = call(
+                "GET", "/v1/files/read?root=%s&path=../secret.txt" % root_name, token)
+            check("path traversal rejected (403/404)", status_code in (403, 404))
+
+            rel = "NexAIHub/bridge/data/_bridge_write_test.txt"
+            status_code, wr = call("POST", "/v1/files/write", token,
+                                   {"root": root_name, "path": rel,
+                                    "content": "bridge write test\n",
+                                    "expected_modified": None})
+            check("POST /v1/files/write (new file)",
+                  status_code == 200 and wr.get("ok"))
+
+            status_code, back = call(
+                "GET", "/v1/files/read?root=%s&path=%s" % (root_name, rel), token)
+            check("read back the written file",
+                  status_code == 200 and back.get("content") == "bridge write test\n")
+
+            status_code, conf = call("POST", "/v1/files/write", token,
+                                     {"root": root_name, "path": rel,
+                                      "content": "x", "expected_modified": 0})
+            check("stale expected_modified -> 409", status_code == 409)
+
+            if root_path:
+                try:
+                    os.remove(os.path.join(root_path, rel.replace("/", os.sep)))
+                except OSError:
+                    pass
+            step("files ok")
+
+        status_code, convs = call("GET", "/v1/conversations?since=0", token)
+        check("GET /v1/conversations", status_code == 200 and "items" in convs)
+
+        now = time.time()
+        status_code, put = call("PUT", "/v1/conversations/conv-test-1", token,
+                                {"id": "conv-test-1", "title": "Sync test",
+                                 "updated_at": now})
+        check("PUT conversation", status_code == 200 and put.get("ok"))
+
+        status_code, older = call("PUT", "/v1/conversations/conv-test-1", token,
+                                  {"id": "conv-test-1", "title": "Older",
+                                   "updated_at": now - 100})
+        check("PUT older -> 409 conflict", status_code == 409 and "server" in older)
+
+        status_code, get_conv = call("GET", "/v1/conversations/conv-test-1", token)
+        check("GET conversation",
+              status_code == 200 and get_conv["title"] == "Sync test")
+
+        status_code, dele = call("DELETE", "/v1/conversations/conv-test-1", token)
+        status_code, tomb = call("GET", "/v1/conversations/conv-test-1", token)
+        check("DELETE keeps tombstone", status_code == 200 and tomb.get("deleted") is True)
+        step("conversations ok")
+
+        status_code, ka = call("GET", "/v1/keepawake", token)
+        check("GET /v1/keepawake", status_code == 200 and "enabled" in ka)
+
+        status_code, ka_set = call("POST", "/v1/keepawake", token, {"enabled": True})
+        check("POST /v1/keepawake", status_code == 200 and ka_set.get("enabled") is True)
+
+        status_code, nf = call("GET", "/v1/chat/jobs/zzz", token)
+        check("unknown job -> 404", status_code == 404)
+
+        status_code, badjob = call("POST", "/v1/chat/jobs", token, {"model": "x"})
+        check("bad job body -> 400", status_code == 400)
+
+        # PIN lockout: wrong PINs (counting the one above) eventually replace
+        # the PIN (403 rotated) and then /v1/pair answers 429 for 60 s.
+        statuses = []
+        for _ in range(5):
+            status_code, _body = call("POST", "/v1/pair",
+                                      body={"pin": wrong_pin, "device": "tester"})
+            statuses.append(status_code)
+        check("wrong PINs rotate then lock (403 then 429)",
+              403 in statuses and statuses[-1] == 429, str(statuses))
+        status_code, locked = call("POST", "/v1/pair",
+                                   body={"pin": wrong_pin, "device": "tester"})
+        check("pair while locked -> 429", status_code == 429)
+        step("lockout ok")
+    finally:
+        proc.terminate()
+        try:
+            proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+        try:
+            trace.close()
+        except OSError:
+            pass
+
+    OUT.write("\n")
+    if FAILURES:
+        OUT.write("FAILED: " + ", ".join(FAILURES) + "\n")
+    else:
+        OUT.write("ALL BRIDGE TESTS PASSED\n")
+    sys.stdout.write(OUT.getvalue())
+    return 0 if not FAILURES else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

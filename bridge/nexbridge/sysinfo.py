@@ -1,0 +1,181 @@
+"""System sampler: GPU (nvidia-smi), CPU, RAM, battery. Windows via ctypes, degrades to null."""
+
+from __future__ import annotations
+
+import ctypes
+import os
+import subprocess
+import threading
+import time
+from collections import deque
+
+_SAMPLE_INTERVAL = 2.0          # seconds between samples
+_HISTORY_SECONDS = 30 * 60      # ring buffer: 30 minutes
+_MAX_SAMPLES = int(_HISTORY_SECONDS / _SAMPLE_INTERVAL)  # 900
+_CREATE_NO_WINDOW = 0x08000000
+
+_SMI_QUERY = ("nvidia-smi --query-gpu=name,utilization.gpu,memory.used,memory.total,"
+              "temperature.gpu,power.draw --format=csv,noheader,nounits")
+
+
+class _SystemSample:
+    """Collects one sample; unknown values stay None."""
+
+    def __init__(self) -> None:
+        self._prev_cpu: tuple[float, float, float] | None = None
+
+    def sample(self) -> dict:
+        return {
+            "t": time.time(),
+            "gpu": self._gpu(),
+            "cpu_pct": self._cpu_pct(),
+            "ram_used_mb": self._ram()[0],
+            "ram_total_mb": self._ram()[1],
+            "battery": self._battery(),
+        }
+
+    def _gpu(self) -> dict | None:
+        try:
+            kwargs: dict = {"capture_output": True, "text": True, "timeout": 3}
+            if os.name == "nt":
+                kwargs["creationflags"] = _CREATE_NO_WINDOW
+                out = subprocess.run(_SMI_QUERY, shell=True, **kwargs)
+            else:
+                out = subprocess.run(_SMI_QUERY.split(), **kwargs)
+            if out.returncode != 0 or not (out.stdout or "").strip():
+                return None
+            first = out.stdout.strip().splitlines()[0]
+            parts = [p.strip() for p in first.split(",")]
+            if len(parts) < 6:
+                return None
+
+            def _num(i: int) -> float | None:
+                try:
+                    return float(parts[i])
+                except ValueError:
+                    return None
+
+            return {
+                "name": parts[0] or None,
+                "util_pct": _num(1),
+                "vram_used_mb": _num(2),
+                "vram_total_mb": _num(3),
+                "temp_c": _num(4),
+                "power_w": _num(5),
+            }
+        except (OSError, subprocess.SubprocessError):
+            return None
+
+    def _cpu_pct(self) -> float | None:
+        if os.name != "nt":
+            return None
+        try:
+            idle, kernel, user = ctypes.c_ulonglong(), ctypes.c_ulonglong(), ctypes.c_ulonglong()
+            if not ctypes.windll.kernel32.GetSystemTimes(
+                    ctypes.byref(idle), ctypes.byref(kernel), ctypes.byref(user)):
+                return None
+            cur = (idle.value, kernel.value, user.value)
+            prev = self._prev_cpu
+            self._prev_cpu = cur
+            if prev is None:
+                return None
+            d_idle = cur[0] - prev[0]
+            d_total = (cur[1] + cur[2]) - (prev[1] + prev[2])
+            if d_total <= 0:
+                return 0.0
+            return round(max(0.0, min(100.0, 100.0 * (1.0 - d_idle / d_total))), 1)
+        except OSError:
+            return None
+    def _ram(self) -> tuple[float | None, float | None]:
+        if os.name != "nt":
+            return (None, None)
+        try:
+            class MEMORYSTATUSEX(ctypes.Structure):
+                _fields_ = [("dwLength", ctypes.c_ulong),
+                            ("dwMemoryLoad", ctypes.c_ulong),
+                            ("ullTotalPhys", ctypes.c_ulonglong),
+                            ("ullAvailPhys", ctypes.c_ulonglong),
+                            ("ullTotalPageFile", ctypes.c_ulonglong),
+                            ("ullAvailPageFile", ctypes.c_ulonglong),
+                            ("ullTotalVirtual", ctypes.c_ulonglong),
+                            ("ullAvailVirtual", ctypes.c_ulonglong),
+                            ("ullAvailExtendedVirtual", ctypes.c_ulonglong)]
+
+            status = MEMORYSTATUSEX()
+            status.dwLength = ctypes.sizeof(MEMORYSTATUSEX)
+            if not ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status)):
+                return (None, None)
+            total_mb = status.ullTotalPhys / (1024 * 1024)
+            used_mb = (status.ullTotalPhys - status.ullAvailPhys) / (1024 * 1024)
+            return (round(used_mb), round(total_mb))
+        except OSError:
+            return (None, None)
+
+    def _battery(self) -> dict | None:
+        if os.name != "nt":
+            return None
+        try:
+            class SYSTEM_POWER_STATUS(ctypes.Structure):
+                _fields_ = [("ACLineStatus", ctypes.c_ubyte),
+                            ("BatteryFlag", ctypes.c_ubyte),
+                            ("BatteryLifePercent", ctypes.c_ubyte),
+                            ("SystemStatusFlag", ctypes.c_ubyte),
+                            ("BatteryLifeTime", ctypes.c_ulong),
+                            ("BatteryFullLifeTime", ctypes.c_ulong)]
+
+            status = SYSTEM_POWER_STATUS()
+            if not ctypes.windll.kernel32.GetSystemPowerStatus(ctypes.byref(status)):
+                return None
+            percent = None if status.BatteryLifePercent == 255 else int(status.BatteryLifePercent)
+            # ACLineStatus: 0 = battery, 1 = AC, 255 = unknown.
+            on_ac = True if status.ACLineStatus == 1 else (False if status.ACLineStatus == 0 else None)
+            # BatteryFlag bit 0x08 = charging; 0x80 = no system battery (desktop).
+            no_battery = bool(status.BatteryFlag & 0x80)
+            if no_battery:
+                return {"percent": 100 if percent is None else percent,
+                        "charging": False, "on_ac": True}
+            return {"percent": percent, "charging": bool(status.BatteryFlag & 0x08),
+                    "on_ac": on_ac}
+        except OSError:
+            return None
+
+
+class Sampler:
+    """Background thread sampling every 2 s into a 30-minute ring buffer."""
+
+    def __init__(self) -> None:
+        self._collector = _SystemSample()
+        self._lock = threading.Lock()
+        self._history: deque = deque(maxlen=_MAX_SAMPLES)
+        self._stop = threading.Event()
+        self._thread = threading.Thread(target=self._loop, name="nex-sampler", daemon=True)
+
+    def start(self) -> None:
+        self._sample_now()  # first sample immediately, without waiting 2 s
+        self._thread.start()
+
+    def stop(self) -> None:
+        self._stop.set()
+
+    def _loop(self) -> None:
+        while not self._stop.wait(_SAMPLE_INTERVAL):
+            self._sample_now()
+
+    def _sample_now(self) -> None:
+        try:
+            sample = self._collector.sample()
+        except Exception:
+            sample = {"t": time.time(), "gpu": None, "cpu_pct": None,
+                      "ram_used_mb": None, "ram_total_mb": None, "battery": None}
+        with self._lock:
+            self._history.append(sample)
+
+    def latest(self) -> dict | None:
+        with self._lock:
+            return dict(self._history[-1]) if self._history else None
+
+    def history(self, seconds: int = 600) -> list:
+        cutoff = time.time() - max(1, seconds)
+        with self._lock:
+            items = [dict(s) for s in self._history if s["t"] >= cutoff]
+        return items[-_MAX_SAMPLES:]
