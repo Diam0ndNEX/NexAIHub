@@ -4,7 +4,7 @@
 - [x] M0 - Pipeline proof (repo + Build IPA green + Tests green)
 - [x] M1 - Bridge core (auth, pairing, status, system, models, chat jobs + resume, fake mode, tests)
 - [x] M2 - Bridge extras (files, conversation sync, keep-awake, scripts, tests)
-- [ ] M3 - App foundation (design system, client, SSE, connection manager, onboarding, tab shell)
+- [x] M3 - App foundation (design system, client, SSE, connection manager, onboarding, tab shell)
 - [ ] M4 - Chat core (list, streaming jobs, markdown, code, thinking, stats, persistence)
 - [ ] M5 - Chat power features (actions, presets, attachments, context meter, search, voice)
 - [ ] M6 - Models, Dashboard, Stats, Benchmark
@@ -14,13 +14,23 @@
 - [ ] M10 - Final quality pass + README
 
 ## Current milestone
-M3 - App foundation (chunks A-D written; CI confirmation in progress)
+M4 - Chat core (M3 complete: CI green on 4ed50ce, 29/29 unit tests, launch check OK)
 
 ## Next step
-Confirm the CI runs for e925523 (chunk B), 53d387d (chunk C) and the chunk-D
-[test] commit; then M4 (chat core). Non-blocking build loop per .clinerules.
+M4 (chat core): conversation list, chat screen with streaming over BridgeClient SSE
+(jobs + resume), throttled UI updates, auto-scroll + jump-to-bottom, own markdown
+renderer (headings/lists/tables/fenced code + syntax highlight + copy), thinking
+blocks, per-message stats, local JSON persistence, model picker. Done when CI green.
 
 ## Build log
+- 4ed50ce M3 test fix (Endpoint.priority) + .gitignore: Build IPA success (49140386060);
+  Tests success (49140385969) - Executed 29 tests, 0 failures, TEST SUCCEEDED,
+  LAUNCH OK after 10 s. M3 complete.
+- 05030ad M3 (missing await in path-monitor probe): Build IPA success (49139678745);
+  Tests failed only on the priority-test bug (fixed in 4ed50ce).
+- dba4850/e495a92 M3 compile fixes + scratch removal: Build IPA failure (one error
+  left: ConnectionManager pathUpdateHandler await) -> fixed by 05030ad.
+- a630389 M3 chunk D tests: Build IPA + Tests failure (app target did not compile yet).
 - 49129527642 Build IPA (chunk A 27a3ca8): success.
 - e925523 M3 chunk B: networking (BridgeClient + SSE streaming, Conversation
   models, ConnectionManager, LANScanner, ConnectionBadge).

@@ -11,4 +11,4 @@ bridge/config.json
 
 # scratch CI query files
 runs.json
-fail*.log
+*.log
