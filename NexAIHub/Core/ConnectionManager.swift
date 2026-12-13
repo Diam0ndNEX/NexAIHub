@@ -1,0 +1,245 @@
+import Foundation
+import Combine
+import Network
+
+// MARK: - Endpoint / connection / link state
+
+struct Endpoint: Codable, Hashable, Identifiable {
+    enum Kind: String, Codable, Hashable {
+        case lan
+        case tailscale
+        case tailscaleDNS = "tailscale_dns"
+        case custom
+    }
+
+    var kind: Kind
+    var host: String
+    var port: Int
+
+    var id: String { "\(kind.rawValue)|\(host)|\(port)" }
+
+    /// Lower is better: lan < tailscaleDNS < tailscale < custom.
+    var priority: Int {
+        switch kind {
+        case .lan: 0
+        case .tailscaleDNS: 1
+        case .tailscale: 2
+        case .custom: 3
+        }
+    }
+
+    var label: String {
+        switch kind {
+        case .lan: "LAN"
+        case .tailscale: "Tailscale"
+        case .tailscaleDNS: "Tailscale DNS"
+        case .custom: "Custom"
+        }
+    }
+
+    /// Maps a PairAddress.kind string from the bridge onto an Endpoint.
+    static func from(pairAddress address: PairAddress, port: Int) -> Endpoint {
+        let kind: Kind
+        switch address.kind {
+        case "tailscale_dns": kind = .tailscaleDNS
+        case "tailscale": kind = .tailscale
+        case "lan": kind = .lan
+        default: kind = .custom
+        }
+        return Endpoint(kind: kind, host: address.host, port: port)
+    }
+}
+
+struct BridgeConnection: Codable, Identifiable, Hashable {
+    var id: UUID
+    var name: String
+    var endpoints: [Endpoint]
+
+    static func == (lhs: BridgeConnection, rhs: BridgeConnection) -> Bool { lhs.id == rhs.id }
+    func hash(into hasher: inout Hasher) { hasher.combine(id) }
+}
+
+enum LinkState: Equatable {
+    case unknown
+    case connecting
+    case connected(endpoint: Endpoint, latencyMs: Int)
+    case offline(String)
+
+    var isConnected: Bool {
+        if case .connected = self { return true }
+        return false
+    }
+}
+
+// MARK: - Probe + pure selection
+
+struct ProbeResult: Hashable {
+    var endpoint: Endpoint
+    var latencyMs: Int? // nil = did not answer
+}
+
+/// Pure endpoint selection (unit tested): among endpoints that answered,
+/// pick the best by kind priority (lan < tailscaleDNS < tailscale < custom),
+/// ties broken by latency.
+func chooseEndpoint(results: [ProbeResult]) -> ProbeResult? {
+    let answered = results.filter { $0.latencyMs != nil }
+    guard let best = answered.min(by: { lhs, rhs in
+        if lhs.endpoint.priority != rhs.endpoint.priority {
+            return lhs.endpoint.priority < rhs.endpoint.priority
+        }
+        return (lhs.latencyMs ?? Int.max) < (rhs.latencyMs ?? Int.max)
+    }) else { return nil }
+    return best
+}
+
+// MARK: - ConnectionManager
+
+@MainActor
+final class ConnectionManager: ObservableObject {
+    @Published private(set) var connections: [BridgeConnection] = []
+    @Published private(set) var activeConnectionID: UUID?
+    @Published private(set) var linkState: LinkState = .unknown
+
+    private let defaults: UserDefaults
+    private static let connectionsKey = "connections.list"
+    private let pathMonitor = NWPathMonitor()
+    private var monitorStarted = false
+    private var retryLoop: Task<Void, Never>?
+
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        if let data = defaults.data(forKey: Self.connectionsKey),
+           let list = try? BridgeJSON.decoder.decode([BridgeConnection].self, from: data),
+           !list.isEmpty {
+            connections = list
+            activeConnectionID = list.first?.id
+        }
+    }
+
+    var activeConnection: BridgeConnection? {
+        if let id = activeConnectionID,
+           let match = connections.first(where: { $0.id == id }) {
+            return match
+        }
+        return connections.first
+    }
+
+    /// Client for the active connection, or nil when offline / not paired yet.
+    var client: BridgeClient? {
+        guard case .connected(let endpoint, _) = linkState,
+              let connection = activeConnection,
+              let token = KeychainStore.read(account: connection.id.uuidString),
+              !token.isEmpty else { return nil }
+        return BridgeClient(host: endpoint.host, port: endpoint.port, token: token)
+    }
+
+    // MARK: - Lifecycle
+
+    /// Call once at launch / scenePhase active.
+    func start() {
+        startMonitoring()
+        guard retryLoop == nil else { return }
+        retryLoop = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 30_000_000_000)
+                guard let self else { return }
+                if case .offline = self.linkState { await self.probe() }
+            }
+        }
+    }
+
+    // MARK: - Persistence
+
+    /// Saves a paired laptop. Re-pairing the same host+port updates in place.
+    func addConnection(name: String, endpoints: [Endpoint], token: String) {
+        let hostKey = endpoints.first.map { "\($0.host):\($0.port)" } ?? name
+        if let index = connections.firstIndex(where: {
+            $0.endpoints.first.map { "\($0.host):\($0.port)" } == hostKey
+        }) {
+            var updated = connections[index]
+            updated.name = name
+            updated.endpoints = endpoints
+            connections[index] = updated
+            activeConnectionID = updated.id
+            KeychainStore.save(token, account: updated.id.uuidString)
+        } else {
+            let connection = BridgeConnection(id: UUID(), name: name, endpoints: endpoints)
+            connections.append(connection)
+            activeConnectionID = connection.id
+            KeychainStore.save(token, account: connection.id.uuidString)
+        }
+        persist()
+    }
+
+    func removeConnection(id: UUID) {
+        connections.removeAll { $0.id == id }
+        KeychainStore.delete(account: id.uuidString)
+        if activeConnectionID == id { activeConnectionID = connections.first?.id }
+        persist()
+        linkState = .unknown
+    }
+
+    func setActive(id: UUID) {
+        guard connections.contains(where: { $0.id == id }) else { return }
+        activeConnectionID = id
+        linkState = .unknown
+        Task { await probe() }
+    }
+
+    private func persist() {
+        if let data = try? BridgeJSON.encoder.encode(connections) {
+            defaults.set(data, forKey: Self.connectionsKey)
+        }
+    }
+
+    // MARK: - Probing
+
+    func probe() async {
+        linkState = .connecting
+        let endpoints = activeConnection?.endpoints ?? []
+        guard !endpoints.isEmpty else {
+            linkState = .offline("No connection saved yet.")
+            return
+        }
+        var results: [ProbeResult] = []
+        await withTaskGroup(of: ProbeResult.self) { group in
+            for endpoint in endpoints {
+                group.addTask { await Self.probeEndpoint(endpoint) }
+            }
+            for await result in group { results.append(result) }
+        }
+        if let best = chooseEndpoint(results: results), let latency = best.latencyMs {
+            linkState = .connected(endpoint: best.endpoint, latencyMs: latency)
+        } else {
+            linkState = .offline("Your laptop did not answer the ping.")
+        }
+    }
+
+    private static func probeEndpoint(_ endpoint: Endpoint) async -> ProbeResult {
+        let start = Date()
+        do {
+            _ = try await BridgeClient.ping(host: endpoint.host, port: endpoint.port,
+                                            timeout: 2.5)
+            let ms = Int(Date().timeIntervalSince(start) * 1000)
+            return ProbeResult(endpoint: endpoint, latencyMs: max(0, ms))
+        } catch {
+            return ProbeResult(endpoint: endpoint, latencyMs: nil)
+        }
+    }
+
+    /// Call after any request fails with a connection error.
+    func noteRequestFailure() {
+        Task { await probe() }
+    }
+
+    // MARK: - NWPathMonitor
+
+    private func startMonitoring() {
+        guard !monitorStarted else { return }
+        monitorStarted = true
+        pathMonitor.pathHandler = { [weak self] _ in
+            Task { @MainActor in self?.probe() }
+        }
+        pathMonitor.start(queue: DispatchQueue(label: "nex.pathmonitor"))
+    }
+}

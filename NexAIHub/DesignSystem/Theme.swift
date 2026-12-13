@@ -37,6 +37,15 @@ enum Theme {
                        startPoint: .topLeading, endPoint: .bottomTrailing)
     }
 
+    /// Background gradient for the current color scheme (DESIGN.md section 1).
+    static func background(scheme: ColorScheme) -> LinearGradient {
+        scheme == .dark
+            ? LinearGradient(colors: [bgDarkTop, bgDarkBottom],
+                             startPoint: .topLeading, endPoint: .bottomTrailing)
+            : LinearGradient(colors: [bgLightTop, bgLightBottom],
+                             startPoint: .topLeading, endPoint: .bottomTrailing)
+    }
+
     static var accentGradient: LinearGradient {
         LinearGradient(colors: [accentCyan, accentViolet],
                        startPoint: .topLeading, endPoint: .bottomTrailing)
