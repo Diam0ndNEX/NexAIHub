@@ -1,0 +1,69 @@
+import SwiftUI
+
+/// Onboarding flow: welcome -> find laptop -> PIN entry -> done card.
+/// `onFinished` flips the root to the main tab shell.
+struct OnboardingFlowView: View {
+    @EnvironmentObject private var connectionManager: ConnectionManager
+    @Environment(\.colorScheme) private var colorScheme
+
+    let onFinished: () -> Void
+
+    private enum Step: Equatable {
+        case welcome
+        case find
+        case pin(FoundBridge)
+        case paired(PairResponse)
+    }
+
+    @State private var step: Step = .welcome
+    @State private var showManual = false
+
+    var body: some View {
+        ZStack {
+            Theme.background(scheme: colorScheme).ignoresSafeArea()
+            switch step {
+            case .welcome:
+                WelcomeView(onContinue: { step = .find })
+            case .find:
+                FindLaptopView(
+                    onFound: { found in step = .pin(found) },
+                    onManual: { showManual = true })
+            case .pin(let bridge):
+                PinEntryView(bridge: bridge) { response in
+                    let endpoints = response.addresses.isEmpty
+                        ? [Endpoint(kind: .lan, host: bridge.host, port: bridge.port)]
+                        : response.addresses.map {
+                            Endpoint.from(pairAddress: $0, port: response.port)
+                        }
+                    connectionManager.addConnection(name: response.name,
+                                                    endpoints: endpoints,
+                                                    token: response.token)
+                    step = .paired(response)
+                }
+            case .paired(let response):
+                PairedDoneView(response: response, onFinished: onFinished)
+            }
+        }
+        .sheet(isPresented: $showManual) {
+            ManualConnectView {
+                showManual = false
+            }
+        }
+    }
+}
+
+/// Root: onboarding until a connection exists and onboarding is finished.
+struct RootView: View {
+    @EnvironmentObject private var connectionManager: ConnectionManager
+    @AppStorage("onboarding.done") private var onboardingDone = false
+
+    var body: some View {
+        Group {
+            if onboardingDone && !connectionManager.connections.isEmpty {
+                MainTabView()
+            } else {
+                OnboardingFlowView(onFinished: { onboardingDone = true })
+            }
+        }
+    }
+}
