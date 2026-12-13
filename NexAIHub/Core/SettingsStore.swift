@@ -1,0 +1,96 @@
+import Foundation
+import Combine
+import SwiftUI
+
+// MARK: - Settings enums
+
+enum ThemePreference: String, Codable, CaseIterable, Identifiable {
+    case system, dark, light
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .system: "System"
+        case .dark: "Dark"
+        case .light: "Light"
+        }
+    }
+
+    /// nil = follow the system (DESIGN.md: dark is the default theme).
+    var colorScheme: ColorScheme? {
+        switch self {
+        case .system: nil
+        case .dark: .dark
+        case .light: .light
+        }
+    }
+}
+
+enum ChatTextSize: String, Codable, CaseIterable, Identifiable {
+    case small, medium, large, xLarge
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .small: "S"
+        case .medium: "M"
+        case .large: "L"
+        case .xLarge: "XL"
+        }
+    }
+
+    /// Message body font size for the default (.medium) case.
+    var bodyFontSize: CGFloat {
+        switch self {
+        case .small: 14
+        case .medium: 16
+        case .large: 18
+        case .xLarge: 21
+        }
+    }
+}
+
+// MARK: - SettingsStore
+
+/// UserDefaults-backed @Published settings. Token lives in Keychain, NOT here.
+@MainActor
+final class SettingsStore: ObservableObject {
+    private enum Keys {
+        static let theme = "settings.themePreference"
+        static let haptics = "settings.hapticsEnabled"
+        static let chatTextSize = "settings.chatTextSize"
+        static let codeFontSize = "settings.codeFontSize"
+        static let sendWithReturn = "settings.sendWithReturn"
+    }
+
+    private let defaults: UserDefaults
+
+    @Published var themePreference: ThemePreference {
+        didSet { defaults.set(themePreference.rawValue, forKey: Keys.theme) }
+    }
+    @Published var hapticsEnabled: Bool {
+        didSet {
+            defaults.set(hapticsEnabled, forKey: Keys.haptics)
+            Haptics.isEnabled = hapticsEnabled
+        }
+    }
+    @Published var chatTextSize: ChatTextSize {
+        didSet { defaults.set(chatTextSize.rawValue, forKey: Keys.chatTextSize) }
+    }
+    @Published var codeFontSize: Double {
+        didSet { defaults.set(codeFontSize, forKey: Keys.codeFontSize) }
+    }
+    @Published var sendWithReturn: Bool {
+        didSet { defaults.set(sendWithReturn, forKey: Keys.sendWithReturn) }
+    }
+
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        themePreference = ThemePreference(rawValue: defaults.string(forKey: Keys.theme) ?? "") ?? .dark
+        hapticsEnabled = defaults.object(forKey: Keys.haptics) as? Bool ?? true
+        chatTextSize = ChatTextSize(rawValue: defaults.string(forKey: Keys.chatTextSize) ?? "") ?? .medium
+        codeFontSize = defaults.object(forKey: Keys.codeFontSize) as? Double ?? 13
+        sendWithReturn = defaults.object(forKey: Keys.sendWithReturn) as? Bool ?? false
+        Haptics.isEnabled = hapticsEnabled
+    }
+}

@@ -14,11 +14,12 @@
 - [ ] M10 - Final quality pass + README
 
 ## Current milestone
-M3 (bridge M1+M2 complete and verified)
+M3 - App foundation (IN PROGRESS; M1+M2 bridge complete and verified)
 
 ## Next step
-Read ARCHITECTURE.md and DESIGN.md fully, then start M3: design system,
-BridgeClient/SSEParser/ConnectionManager, onboarding/pairing, tab shell.
+M3 chunks: (A) DesignSystem + Core pure files, (B) networking (BridgeClient,
+ConnectionManager, LANScanner), (C) app shell + onboarding, (D) unit tests
+with [test] in the last commit. Non-blocking build loop per .clinerules.
 
 ## Build log
 - 49101673337 Build IPA (initial push 4095d10): success, artifact NexAIHub-ipa uploaded. M0 build condition met.
