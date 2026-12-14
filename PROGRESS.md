@@ -14,23 +14,38 @@
 - [ ] M10 - Final quality pass + README
 
 ## Current milestone
-M4 - Chat core (all code written; wiring done in 2f2cfe7: stores injected in
-NexAIHubApp, MainTabView uses ChatsView, ChatsView refreshes models on appear.
-Chat-UI commit 257a0d1 Build IPA green - run 49217109988. Awaiting the
-wiring build + the final [test] run).
+M4 - Chat core (all code + wiring green: 257a0d1 -> Build 49217109988,
+2f2cfe7 -> Build 49225049677, 242b0d4 -> Build 49226100890. The final M4
+[test] run 49226100876 FAILED on 1 of 55 tests: ConversationCodecTests.
+testChatMessageRoundTrip. Fixed in the next commit; M4 is DONE only when
+that [test] run is green).
 
 ## Next step
-1. Check the Build IPA run for 2f2cfe7 (wiring). Green -> commit PROGRESS +
-   `[test]` and push to trigger Tests; M4 done when Tests green.
-2. Then tick M4 in the milestone list and start M5 (chat power features):
-   message actions, presets, attachments, context meter, search extras, voice.
+1. Check the [test] run for the M4 fix4 commit
+   (`gh run list --workflow test.yml --limit 1 --json status,conclusion`).
+   Green -> tick M4 in the milestone list, update this file in the first M5
+   commit, and start M5 (chat power features): message actions, presets,
+   attachments, context meter, search extras, export, voice input.
+2. While Tests runs, read SWIFT_PITFALLS.md + DESIGN.md and write the M5
+   files locally - do not push new-milestone code until M4's [test] is green.
 
 ## Build log
-- (pending) 2f2cfe7 M4 wiring: NexAIHubApp creates ConversationStore/StatsStore/
+- (pending) M4 fix4: testChatMessageRoundTrip uses a fixed whole-second
+  createdAt (JSONEncoder .secondsSince1970 loses Date() sub-second
+  precision; descriptions looked identical to the second). Final M4
+  [test] run awaiting.
+- 242b0d4 M4 [test]: Build IPA SUCCESS (49226100890); Tests FAILED
+  (49226100876): Executed 55 tests, 1 failure -
+  ConversationCodecTests.testChatMessageRoundTrip: XCTAssertEqual(decoded,
+  message) false while both descriptions print identically -> Date() has
+  sub-second precision that .secondsSince1970 JSON round-trip loses.
+  -> fixed by the pending commit above.
+- 2f2cfe7 M4 wiring: NexAIHubApp creates ConversationStore/StatsStore/
   ModelStore/ChatController as shared instances (local constants per
   SWIFT_PITFALLS #3), injects all as environmentObjects, loads conversations on
   launch; MainTabView uses ChatsView (placeholder deleted); ChatsView adds
-  `.task { await modelStore.refresh() }`.
+  `.task { await modelStore.refresh() }`. Build IPA SUCCESS (49225049677).
+  Tests skipped (no [test]).
 - 257a0d1 M4 chat UI (ChatsView/ChatView/MessageRowView): Build IPA SUCCESS
   (49217109988). Tests skipped (no [test] in message).
 - (pending) M4 chat UI: Features/Chats/{ChatsView,ChatView,MessageRowView}.swift

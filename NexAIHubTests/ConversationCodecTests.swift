@@ -3,8 +3,12 @@ import XCTest
 
 final class ConversationCodecTests: XCTestCase {
     func testChatMessageRoundTrip() throws {
+        // Fixed whole-second date: .secondsSince1970 JSON encoding loses the
+        // sub-second precision of Date(), which would break equality.
         let message = ChatMessage(role: .assistant, content: "Hello",
-                                  reasoning: "think", jobId: "j1",
+                                  reasoning: "think",
+                                  createdAt: Date(timeIntervalSince1970: 1765693565),
+                                  jobId: "j1",
                                   state: .error("boom"))
         let data = try BridgeJSON.encoder.encode(message)
         let decoded = try BridgeJSON.decoder.decode(ChatMessage.self, from: data)
