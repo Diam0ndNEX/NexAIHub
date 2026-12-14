@@ -23,6 +23,11 @@ renderer (headings/lists/tables/fenced code + syntax highlight + copy), thinking
 blocks, per-message stats, local JSON persistence, model picker. Done when CI green.
 
 ## Build log
+- M4 chunk 1 (markdown + think + highlighter + unit tests): parsers were written
+  last session but never committed; two files had interleaved two-part writes
+  (MarkdownParser listItem tail, SyntaxHighlighter block-comment + firstIsUppercase
+  tails dangling outside their enums) and ThinkSplitterTests had a stale duplicate
+  tail. All repaired; pushing as the first M4 build.
 - 4ed50ce M3 test fix (Endpoint.priority) + .gitignore: Build IPA success (49140386060);
   Tests success (49140385969) - Executed 29 tests, 0 failures, TEST SUCCEEDED,
   LAUNCH OK after 10 s. M3 complete.
