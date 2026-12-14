@@ -68,8 +68,7 @@ struct ExportedChat: Transferable, Identifiable, Hashable {
     var fileName: String { ChatExporter.shareFileName(for: title) }
 
     static var transferRepresentation: some TransferRepresentation {
-        DataRepresentation(exportedContentType: .plainText,
-                           exportedFileName: \.fileName) { item in
+        DataRepresentation(contentType: .plainText) { item in
             Data(item.markdown.utf8)
         }
     }

@@ -34,10 +34,11 @@ then the final M5 [test] commit.
    sheet + context meter), chunk 4 (voice), final [test].
 
 ## Build log
-- (pending) M5 chunk 1: message actions (copy/share/edit&resend/regenerate/
-  delete/read aloud), Markdown export (ChatExporter, ExportedChat, share
-  sheet), ChatController startJob refactor + ChatExporterTests; PROGRESS
-  ticks M4.
+- (pending) M5 chunk 1 fix: DataRepresentation(exportedContentType:
+  exportedFileName:) does not exist -> DataRepresentation(contentType:) { }.
+  Build 49252886621 failed on ChatExporter.swift:71 (exportedFileName
+  keypath) + cascade at :87; fixed. Awaiting rerun.
+- 56f64d6 M5 chunk 1: Build IPA FAILED (49252886621) - see fix above.
 - 51bc19c M4 fix4 (testChatMessageRoundTrip fixed whole-second createdAt):
   Build IPA SUCCESS (49238788736) + Tests SUCCESS (49238788667). M4 DONE.
 - 242b0d4 M4 [test]: Build IPA SUCCESS (49226100890); Tests FAILED
@@ -87,6 +88,10 @@ then the final M5 [test] commit.
 - Bridge tests (local, `python bridge/test_bridge.py`, --fake-llm): 41/41 checks PASS -> `ALL BRIDGE TESTS PASSED`. Covers: PIN pairing + 401/403, status, system + history, models list/load/unload, job submit, SSE stream, disconnect after 10 deltas, resume with from=10 (text equals GET job content), stats, cancel, files roots/list/read/write + traversal 403/404 + 409 conflict, conversations list/put/409/get/delete-tombstone, keepawake get/set, 404/400 errors, PIN lockout (rotate + 429).
 
 ## Decisions
+- Export share sheet: `DataRepresentation(exportedContentType:exportedFileName:)`
+  does not compile on iOS 18.5 SDK; using `DataRepresentation(contentType:
+  .plainText) { }` instead. The .md filename still shows in the share button
+  label but the system may name the shared file generically.
 - Message actions are long-press context menus only: messages live in a
   ScrollView/LazyVStack where `.swipeActions` would not work; swipe actions
   are deferred to M8 polish (TASK.md says "context menu + swipe/long-press").
