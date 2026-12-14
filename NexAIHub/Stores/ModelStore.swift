@@ -1,6 +1,5 @@
-        return pieces.isEmpty ? nil : pieces.joined(separator: " \u{00B7} ")
-    }
-}
+import Foundation
+import Combine
 
 // MARK: - ModelStore
 
@@ -104,6 +103,8 @@ final class ModelStore: ObservableObject {
             await refresh()
         } catch let bridgeError as BridgeError {
             error = bridgeError.errorDescription
+        } catch {
+            self.error = error.localizedDescription
         }
     }
 }

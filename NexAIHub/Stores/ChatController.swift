@@ -94,12 +94,6 @@ final class ChatController: ObservableObject {
     /// override wins), then all finished messages before the placeholder.
     private static func makeRequest(conversation: Conversation, preset: Preset,
                                     assistantID: UUID) -> ChatJobCreateRequest {
-        var request = ChatJobCreateRequest()
-        request.model = conversation.model
-        request.params = conversation.params ?? (preset.params.isEmpty ? nil : preset.params)
-        request.conversationId = conversation.id.uuidString
-        request.messageId = assistantID.uuidString
-
         var messages: [ChatRequestMessage] = []
         let system = conversation.systemPrompt ?? preset.systemPrompt
         if let system, !system.isEmpty {
@@ -111,8 +105,12 @@ final class ChatController: ObservableObject {
             messages.append(ChatRequestMessage(role: message.role.rawValue,
                                                content: .text(text)))
         }
-        request.messages = messages
-        return request
+        return ChatJobCreateRequest(
+            model: conversation.model,
+            messages: messages,
+            params: conversation.params ?? (preset.params.isEmpty ? nil : preset.params),
+            conversationId: conversation.id.uuidString,
+            messageId: assistantID.uuidString)
     }
 
     // MARK: - Stream
@@ -129,7 +127,7 @@ final class ChatController: ObservableObject {
                 case .stats(let payload):
                     statsStore.update(payload)
                 case .done(let payload):
-                    finish(conversationID, payload: payload)
+                    finish(conversationID: conversationID, payload: payload)
                     return
                 case .failed(let message):
                     fail(conversationID, message: message)
@@ -137,7 +135,7 @@ final class ChatController: ObservableObject {
                 }
             }
             // Stream ended without done/error: keep whatever we received.
-            finish(conversationID, payload: nil)
+            finish(conversationID: conversationID, payload: nil)
         } catch {
             guard !Task.isCancelled else { return }
             fail(conversationID, message: (error as? BridgeError)?.errorDescription
@@ -229,7 +227,8 @@ final class ChatController: ObservableObject {
         statsStore.begin()
         let from = lastDeltaIndex[conversationID] ?? 0
         let task = Task { [weak self] in
-            await self?.stream(conversationID, client: client, jobID: jobID, from: from)
+            guard let self else { return }
+            await self.stream(conversationID, client: client, jobID: jobID, from: from)
         }
         streamTasks[conversationID] = task
     }
