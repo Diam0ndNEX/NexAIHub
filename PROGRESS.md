@@ -97,10 +97,20 @@ context meter, 4 voice input. Next: the final M5 [test] commit
 CI) and tick M5.
 
 ## Next step
-Final M5 [test] commit: record chunk 3 + 4 green in PROGRESS.md, tick
-M5, then start M6 (Models, Dashboard, Stats, Benchmark).
+M6 - Models, Dashboard, Stats, Benchmark (plan chunked like M4/M5):
+1. Models tab: ModelsView (list rows, Loaded/Vision badges) + LoadModelSheet
+   (context-length presets + warning + progress + result).
+2. Dashboard tab: DashboardView with LiveTilesGrid (GPU %, VRAM, temp,
+   power, CPU %, RAM, battery, speed) + HistoryChartsView (Swift Charts)
+   + WarningsBanner + keep-awake toggle.
+3. Stats tab: StatsView (per-model averages, tokens today/week, tok/s
+   chart) + BenchmarkView (short/medium fixed prompts, TTFT + tok/s,
+   compare with previous runs).
 
 ## Build log
+- dc037b2 [test] re-trigger (acd1fda + acd1fda pair was cancelled in
+  queue): Build IPA SUCCESS (49329061466) + Tests SUCCESS (49329061371)
+  - Executed 74 tests, 0 failures, LAUNCH OK after 10 s. M5 COMPLETE.
 - 96558ed M5 chunk 4 fix: Build IPA SUCCESS (49324875020). M5 DONE.
 - d05c11c M5 chunk 4 voice input: Build IPA FAILED (49322876547) -
   missing PhotosUI import, onFinal not a stored property, liveText
