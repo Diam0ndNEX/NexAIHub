@@ -265,9 +265,8 @@ struct LoadModelSheet: View {
     private var metaSummary: String? {
         var pieces: [String] = []
         if let quant = model.quant, !quant.isEmpty { pieces.append(quant) }
-        if let size = model.sizeBytes, size > 0,
-           let formatted = ByteFormatter.string(for: size) {
-            pieces.append(formatted)
+        if let size = model.sizeBytes, size > 0 {
+            pieces.append(Self.formatBytes(size))
         }
         if let params = model.params, !params.isEmpty { pieces.append(params) }
         return pieces.isEmpty ? nil : pieces.joined(separator: " · ")
@@ -392,12 +391,21 @@ struct ModelRowView: View {
     private var metaLine: String {
         var pieces: [String] = []
         if let quant = model.quant, !quant.isEmpty { pieces.append(quant) }
-        if let size = model.sizeBytes, size > 0,
-           let formatted = ByteFormatter.string(for: size) {
-            pieces.append(formatted)
+        if let size = model.sizeBytes, size > 0 {
+            pieces.append(Self.formatBytes(size))
         }
         if let params = model.params, !params.isEmpty { pieces.append(params) }
         return pieces.joined(separator: " · ")
+    }
+
+    /// Human-readable byte size, e.g. "4.7 GB" / "512 MB".
+    static func formatBytes(_ bytes: Int64) -> String {
+        let mb = Double(bytes) / 1_048_576.0
+        if mb >= 1024 {
+            let gb = mb / 1024.0
+            return String(format: "%.1f GB", gb)
+        }
+        return String(format: "%.0f MB", mb)
     }
 
     var body: some View {
@@ -432,7 +440,8 @@ struct ModelRowView: View {
             Spacer(minLength: Spacing.xs)
             Image(systemName: model.loaded == true
                 ? "checkmark.seal.fill" : "square.and.arrow.down")
-                .foregroundStyle(model.loaded == true ? Theme.success : .tertiary)
+                .foregroundStyle(model.loaded == true
+                    ? Theme.success : Color.secondary.opacity(0.5))
                 .accessibilityHidden(true)
         }
         .padding(.vertical, 2)
