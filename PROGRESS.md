@@ -47,37 +47,45 @@ M5 chunks left: 3) chat settings sheet (preset + params) + context
 meter, 4) voice input (SFSpeechRecognizer) - droppable per escape rule,
 then the final M5 [test] commit.
 
+M5 chunk 3 (settings sheet + context meter) is DONE - Build IPA
+49315729960 SUCCESS (e9247b9):
+- Features/Chats/ContextMeter.swift: pure enum (estimate = chars/4 per
+  message + system prompt + 64 per image attachment; contextLimit =
+  loadedContext when loaded else maxContext, nil = hidden; fraction;
+  overThreshold at 0.85; trimmed drops oldest whole exchanges but keeps
+  at least the last exchange; effectiveSystemPrompt; summaryRequest =
+  the model writes the summary, no local heuristic) + ContextMeterBanner
+  (meter + "Trim oldest" / "New chat with summary" buttons) +
+  ContextMeterRow (settings-sheet row, colors at 70% / 85%).
+- Features/Chats/ChatSettingsSheet.swift: preset picker (switching a
+  preset resets the params override to that preset's params),
+  system-prompt TextEditor override + "Clear override", parameter
+  sliders (temp, topP, topK, minP, repeatPenalty, maxTokens with
+  0 = Unset) via a paramSlider get/set-closure helper + "Reset to
+  preset" (disabled when already equal), Context section with
+  ContextMeterRow; edits persist through ConversationStore.update
+  (debounced), preset switch uses debounce: false.
+- ChatView: slider.horizontal.3 toolbar button opens the sheet;
+  contextState computed property; ContextMeterBanner above the composer
+  when >= 85%; trimOldest / newChatWithSummary actions (new chat gets
+  the summary draft and sends it, then the openConversation hook
+  navigates there); preset(for:) now delegates to PresetLibrary.resolve.
+- ChatsView: passes openConversation { selectedConversation = $0 }
+  into ChatView at both call sites.
+- NexAIHubTests/ContextMeterTests.swift: 8 tests covering estimate
+  (chars/4, attachments, system prompt, empty), contextLimit
+  (loadedContext preference, maxContext fallback, unknown/nil keys),
+  fraction/threshold edge cases and all three trimmed scenarios.
+
 ## Next step
-Write M5 chunk 3 - chat settings sheet + context meter (plan agreed
-with DESIGN.md section "Chat", lines 60-70):
-1. New file `Features/Chats/ChatSettingsSheet.swift`:
-   - Preset picker over `PresetLibrary.builtIns` -> sets
-     `conversation.presetID` (Preset.resolve already reads it).
-   - System prompt editor (TextEditor) -> `conversation.systemPrompt`
-     override (makeRequest already prefers it over preset.systemPrompt).
-   - Parameter sliders for GenerationParams: temperature (0...2),
-     topP (0...1), topK (1...100), minP (0...0.5), repeatPenalty
-     (0.8...1.5), maxTokens (0...8192, 0/nil = unset) + "Reset to
-     preset" button. Save via `conversationStore.update(..., debounce: false)`.
-   - ChatView: gear ToolbarItem opens it as a sheet; keep ChatView
-     under ~400 lines (move more composer helpers into the new file if
-     needed).
-2. Context meter (pure logic, unit tested in a new
-   `NexAIHubTests/ContextMeterTests.swift`):
-   - `ContextMeter.estimatedTokens(conversation:) -> Int`:
-     chars/4 per message + system prompt + 64 per image attachment.
-   - Context length: effective model key -> `ModelStore.models`
-     `maxContext` (or `loadedContext` when loaded); nil -> meter hidden.
-   - Over 85%: banner above the composer with "Trim oldest" (drop
-     oldest messages until under 85%, keep at least the last exchange)
-     and "New chat with summary" (newConversation + draft a summary
-     request + send it; decision: model writes the summary, no local
-     heuristic). DESIGN.md wants a progress ring around the attach
-     button (colors at 70%/85%) - acceptable simplification: thin
-     linear meter in the banner + gear-sheet row; note under Decisions.
-3. Then chunk 4 (voice input, droppable) and the final M5 [test].
+M5 chunk 4: voice input (SFSpeechRecognizer mic button in the
+composer, appends the transcript to the draft) - droppable per escape
+rule - then the final M5 [test] commit and tick M5.
 
 ## Build log
+- e9247b9 M5 chunk 3: ContextMeter + ChatSettingsSheet +
+  ContextMeterTests + ChatView/ChatsView wiring: Build IPA SUCCESS
+  (49315729960). Tests job skipped (no [test] in message).
 - 9d15dc5 M5 chunk 2 attachments: Build IPA SUCCESS (49271041995).
 - (pending) M5 chunk 2 attachments: AttachmentVault + ChatRequestBuilder
   + composer UI + user-message rendering + 6 unit tests. Awaiting run.
