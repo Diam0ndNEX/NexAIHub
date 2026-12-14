@@ -15,25 +15,42 @@
 
 ## Current milestone
 M5 - Chat power features. M4 is DONE (fix4 -> Tests 49238788667 green,
-Build 49238788736 green). M5 chunk 1 written and pushed: message actions
-(long-press context menu: copy, share, edit & resend, regenerate, delete,
-read aloud via MessageSpeaker/AVSpeechSynthesizer), Markdown export
-(ChatExporter + ExportedChat Transferable + ShareLink sheet + Export entry
-in the chats-list context menu), ChatController refactor (send -> startJob
-+ regenerate/editResend/deleteMessage), PresetLibrary.resolve,
-ChatExporterTests.
-M5 chunks left: 2) attachments (fileImporter text, PhotosPicker images,
-vision warning, paste), 3) chat settings sheet (preset + params) + context
-meter, 4) voice input (SFSpeechRecognizer) - droppable per escape rule,
-then the final M5 [test] commit.
+Build 49238788736 green - both verified on disk). M5 chunk 1 written and
+pushed: message actions (long-press context menu: copy, share, edit &
+resend, regenerate, delete, read aloud via MessageSpeaker/
+AVSpeechSynthesizer), Markdown export (ChatExporter + ExportedChat +
+ShareLink sheet + Export entry in the chats-list context menu),
+ChatController refactor (send -> startJob + regenerate/editResend/
+deleteMessage), PresetLibrary.resolve, ChatExporterTests.
+
+Chunk 1 has failed Build IPA twice on the export share type:
+- 49252886621 (56f64d6): DataRepresentation(exportedContentType:
+  exportedFileName:) wrong labels.
+- 49254754415 (2eafe4d): DataRepresentation(contentType:) resolved to the
+  `importing:` overload -> "missing argument for parameter 'importing'".
+Fix2 (this push): drop Transferable/DataRepresentation entirely;
+ExportedChat writes a temp .md file and ExportShareView uses
+`ShareLink(item: URL, preview: SharePreview(...))` - stable iOS 16+ API,
+no overload guessing. Awaiting Build IPA for fix2.
+
+M5 chunks left after chunk 1 goes green: 2) attachments (fileImporter
+text, PhotosPicker images, vision warning, paste), 3) chat settings sheet
+(preset + params) + context meter, 4) voice input (SFSpeechRecognizer) -
+droppable per escape rule, then the final M5 [test] commit.
 
 ## Next step
-1. Check the Build IPA + Tests runs for the M5 chunk 1 push
-   (`gh run list --workflow build.yml --limit 1 --json status,conclusion`).
+1. Check the Build IPA run for the fix2 push
+   (`gh run list --workflow build.yml --limit 1 --json databaseId,status,conclusion`).
 2. Green -> write chunk 2 (attachments) and push; then chunk 3 (preset
    sheet + context meter), chunk 4 (voice), final [test].
 
 ## Build log
+- (pending) M5 chunk 1 fix2: export via temp .md file URL +
+  ShareLink(item: URL, preview: SharePreview). Replaces both failed
+  DataRepresentation attempts (49252886621, 49254754415). Awaiting run.
+- 2eafe4d M5 chunk 1 fix: Build IPA FAILED (49254754415) -
+  DataRepresentation(contentType:) resolved to the importing: overload;
+  ShareLink(item: ExportedChat) no exact match. -> fixed by fix2 above.
 - (pending) M5 chunk 1 fix: DataRepresentation(exportedContentType:
   exportedFileName:) does not exist -> DataRepresentation(contentType:) { }.
   Build 49252886621 failed on ChatExporter.swift:71 (exportedFileName
@@ -88,10 +105,11 @@ then the final M5 [test] commit.
 - Bridge tests (local, `python bridge/test_bridge.py`, --fake-llm): 41/41 checks PASS -> `ALL BRIDGE TESTS PASSED`. Covers: PIN pairing + 401/403, status, system + history, models list/load/unload, job submit, SSE stream, disconnect after 10 deltas, resume with from=10 (text equals GET job content), stats, cancel, files roots/list/read/write + traversal 403/404 + 409 conflict, conversations list/put/409/get/delete-tombstone, keepawake get/set, 404/400 errors, PIN lockout (rotate + 429).
 
 ## Decisions
-- Export share sheet: `DataRepresentation(exportedContentType:exportedFileName:)`
-  does not compile on iOS 18.5 SDK; using `DataRepresentation(contentType:
-  .plainText) { }` instead. The .md filename still shows in the share button
-  label but the system may name the shared file generically.
+- Export share sheet: `DataRepresentation` label roulette (exportedContentType
+  vs contentType, exporting vs importing) failed twice on the iOS 18.5 SDK.
+  Final approach: `ExportedChat.writeTemporaryFile()` writes a temp .md and
+  `ShareLink(item: URL, preview: SharePreview(...))` shares it - real .md
+  filename, stable API, no Transferable conformance needed.
 - Message actions are long-press context menus only: messages live in a
   ScrollView/LazyVStack where `.swipeActions` would not work; swipe actions
   are deferred to M8 polish (TASK.md says "context menu + swipe/long-press").

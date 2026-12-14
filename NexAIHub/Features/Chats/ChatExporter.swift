@@ -52,8 +52,10 @@ enum ChatExporter {
 
 // MARK: - ExportedChat (ShareLink item)
 
-/// Transferable wrapper so `ShareLink` can export a chat as a .md file.
-struct ExportedChat: Transferable, Identifiable, Hashable {
+/// Plain value describing a chat export. Sharing goes through a temporary
+/// `.md` file URL (`writeTemporaryFile`), which avoids every
+/// `DataRepresentation`/`Transferable` overload-resolution pitfall.
+struct ExportedChat: Identifiable, Hashable {
     var conversationID: UUID
     var title: String
     var markdown: String
@@ -67,9 +69,15 @@ struct ExportedChat: Transferable, Identifiable, Hashable {
     var id: UUID { conversationID }
     var fileName: String { ChatExporter.shareFileName(for: title) }
 
-    static var transferRepresentation: some TransferRepresentation {
-        DataRepresentation(contentType: .plainText) { item in
-            Data(item.markdown.utf8)
+    /// Writes the markdown to a temporary .md file and returns its URL.
+    /// Returns nil only if the disk write fails.
+    func writeTemporaryFile() -> URL? {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(fileName)
+        do {
+            try markdown.write(to: url, atomically: true, encoding: .utf8)
+            return url
+        } catch {
+            return nil
         }
     }
 }
@@ -80,18 +88,25 @@ struct ExportedChat: Transferable, Identifiable, Hashable {
 /// hands the markdown file to the system share sheet.
 struct ExportShareView: View {
     let item: ExportedChat
+    @State private var fileURL: URL?
 
     var body: some View {
         VStack(spacing: Spacing.md) {
-            ShareLink(item: item) {
-                Label("Share \(item.fileName)", systemImage: "square.and.arrow.up")
-                    .font(.body.weight(.semibold))
-                    .padding(.horizontal, Spacing.lg)
-                    .padding(.vertical, Spacing.sm + 2)
-                    .background(Theme.accentGradient,
-                                in: RoundedRectangle(cornerRadius: Radii.button,
-                                                     style: .continuous))
-                    .foregroundStyle(.white)
+            if let fileURL {
+                ShareLink(item: fileURL,
+                          preview: SharePreview(item.fileName,
+                                                image: Image(systemName: "doc.text"))) {
+                    Label("Share \(item.fileName)", systemImage: "square.and.arrow.up")
+                        .font(.body.weight(.semibold))
+                        .padding(.horizontal, Spacing.lg)
+                        .padding(.vertical, Spacing.sm + 2)
+                        .background(Theme.accentGradient,
+                                    in: RoundedRectangle(cornerRadius: Radii.button,
+                                                         style: .continuous))
+                        .foregroundStyle(.white)
+                }
+            } else {
+                ProgressView()
             }
             Text("Markdown export of “\(item.title)”")
                 .font(.caption)
@@ -99,5 +114,6 @@ struct ExportShareView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(AppBackground())
+        .task { fileURL = item.writeTemporaryFile() }
     }
 }
