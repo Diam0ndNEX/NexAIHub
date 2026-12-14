@@ -14,6 +14,7 @@ struct ChatsView: View {
     @State private var deletedForUndo: Conversation?
     @State private var showUndo = false
     @State private var selectedConversation: UUID?
+    @State private var exportItem: ExportedChat?
 
     var body: some View {
         NavigationStack {
@@ -52,6 +53,10 @@ struct ChatsView: View {
         } message: {
             Text("Give this chat a recognisable title.")
         }
+        .sheet(item: $exportItem) { item in
+            ExportShareView(item: item)
+                .presentationDetents([.height(160)])
+        }
     }
 
     // MARK: - List
@@ -79,6 +84,12 @@ struct ChatsView: View {
                                 renaming = conversation
                             } label: {
                                 Label("Rename", systemImage: "text.cursor")
+                            }
+                            Button {
+                                Haptics.tap()
+                                exportItem = ExportedChat(conversation: conversation)
+                            } label: {
+                                Label("Export", systemImage: "square.and.arrow.up")
                             }
                             Button(role: .destructive) {
                                 deleteWithUndo(conversation)

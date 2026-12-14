@@ -5,7 +5,7 @@
 - [x] M1 - Bridge core (auth, pairing, status, system, models, chat jobs + resume, fake mode, tests)
 - [x] M2 - Bridge extras (files, conversation sync, keep-awake, scripts, tests)
 - [x] M3 - App foundation (design system, client, SSE, connection manager, onboarding, tab shell)
-- [ ] M4 - Chat core (list, streaming jobs, markdown, code, thinking, stats, persistence)
+- [x] M4 - Chat core (list, streaming jobs, markdown, code, thinking, stats, persistence)
 - [ ] M5 - Chat power features (actions, presets, attachments, context meter, search, voice)
 - [ ] M6 - Models, Dashboard, Stats, Benchmark
 - [ ] M7 - Files
@@ -14,26 +14,32 @@
 - [ ] M10 - Final quality pass + README
 
 ## Current milestone
-M4 - Chat core (all code + wiring green: 257a0d1 -> Build 49217109988,
-2f2cfe7 -> Build 49225049677, 242b0d4 -> Build 49226100890. The final M4
-[test] run 49226100876 FAILED on 1 of 55 tests: ConversationCodecTests.
-testChatMessageRoundTrip. Fixed in the next commit; M4 is DONE only when
-that [test] run is green).
+M5 - Chat power features. M4 is DONE (fix4 -> Tests 49238788667 green,
+Build 49238788736 green). M5 chunk 1 written and pushed: message actions
+(long-press context menu: copy, share, edit & resend, regenerate, delete,
+read aloud via MessageSpeaker/AVSpeechSynthesizer), Markdown export
+(ChatExporter + ExportedChat Transferable + ShareLink sheet + Export entry
+in the chats-list context menu), ChatController refactor (send -> startJob
++ regenerate/editResend/deleteMessage), PresetLibrary.resolve,
+ChatExporterTests.
+M5 chunks left: 2) attachments (fileImporter text, PhotosPicker images,
+vision warning, paste), 3) chat settings sheet (preset + params) + context
+meter, 4) voice input (SFSpeechRecognizer) - droppable per escape rule,
+then the final M5 [test] commit.
 
 ## Next step
-1. Check the [test] run for the M4 fix4 commit
-   (`gh run list --workflow test.yml --limit 1 --json status,conclusion`).
-   Green -> tick M4 in the milestone list, update this file in the first M5
-   commit, and start M5 (chat power features): message actions, presets,
-   attachments, context meter, search extras, export, voice input.
-2. While Tests runs, read SWIFT_PITFALLS.md + DESIGN.md and write the M5
-   files locally - do not push new-milestone code until M4's [test] is green.
+1. Check the Build IPA + Tests runs for the M5 chunk 1 push
+   (`gh run list --workflow build.yml --limit 1 --json status,conclusion`).
+2. Green -> write chunk 2 (attachments) and push; then chunk 3 (preset
+   sheet + context meter), chunk 4 (voice), final [test].
 
 ## Build log
-- (pending) M4 fix4: testChatMessageRoundTrip uses a fixed whole-second
-  createdAt (JSONEncoder .secondsSince1970 loses Date() sub-second
-  precision; descriptions looked identical to the second). Final M4
-  [test] run awaiting.
+- (pending) M5 chunk 1: message actions (copy/share/edit&resend/regenerate/
+  delete/read aloud), Markdown export (ChatExporter, ExportedChat, share
+  sheet), ChatController startJob refactor + ChatExporterTests; PROGRESS
+  ticks M4.
+- 51bc19c M4 fix4 (testChatMessageRoundTrip fixed whole-second createdAt):
+  Build IPA SUCCESS (49238788736) + Tests SUCCESS (49238788667). M4 DONE.
 - 242b0d4 M4 [test]: Build IPA SUCCESS (49226100890); Tests FAILED
   (49226100876): Executed 55 tests, 1 failure -
   ConversationCodecTests.testChatMessageRoundTrip: XCTAssertEqual(decoded,
@@ -81,6 +87,9 @@ that [test] run is green).
 - Bridge tests (local, `python bridge/test_bridge.py`, --fake-llm): 41/41 checks PASS -> `ALL BRIDGE TESTS PASSED`. Covers: PIN pairing + 401/403, status, system + history, models list/load/unload, job submit, SSE stream, disconnect after 10 deltas, resume with from=10 (text equals GET job content), stats, cancel, files roots/list/read/write + traversal 403/404 + 409 conflict, conversations list/put/409/get/delete-tombstone, keepawake get/set, 404/400 errors, PIN lockout (rotate + 429).
 
 ## Decisions
+- Message actions are long-press context menus only: messages live in a
+  ScrollView/LazyVStack where `.swipeActions` would not work; swipe actions
+  are deferred to M8 polish (TASK.md says "context menu + swipe/long-press").
 - Repo created public via `gh repo create --source=. --push`; git identity set locally (Diam0ndNEX / diam0ndnex@users.noreply.github.com).
 - Bridge split into a small package `bridge/nexbridge/` (config, sysinfo, lmstudio, jobs, handler) + `nex_bridge.py` entry, to keep files under ~400 lines.
 - Test harness: daemon reader thread + queue so the deadline loop never blocks on readline; free port via socket.bind(0); faulthandler 120 s hang dump.

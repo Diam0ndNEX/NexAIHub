@@ -13,6 +13,8 @@ struct ChatView: View {
     @EnvironmentObject private var chatController: ChatController
     @EnvironmentObject private var statsStore: StatsStore
 
+    @StateObject private var speaker = MessageSpeaker()
+
     @State private var autoFollow = true
     @State private var showJumpButton = false
 
@@ -43,6 +45,7 @@ struct ChatView: View {
         .navigationTitle(conversation?.title ?? "Chat")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar { modelPickerToolbar }
+        .environmentObject(speaker)
         .task { await modelStore.refresh() }
         .onAppear { chatController.resume(conversationID) }
     }
@@ -55,7 +58,7 @@ struct ChatView: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: Spacing.md) {
                     ForEach(conversation.messages) { message in
-                        MessageRowView(message: message)
+                        MessageRowView(message: message, conversationID: conversationID)
                             .id(message.id)
                     }
                     Color.clear

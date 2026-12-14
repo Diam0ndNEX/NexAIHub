@@ -63,13 +63,28 @@ final class ChatController: ObservableObject {
         }
         conversationStore.update(updated, debounce: false)
 
-        // 2. Append the streaming assistant placeholder.
+        // 2. Append the placeholder and start the job.
+        startJob(conversationID, preset: preset, modelKey: modelKey)
+    }
+
+    /// Appends the streaming assistant placeholder, builds the request and
+    /// starts the SSE stream. Used by send, regenerate and edit & resend.
+    private func startJob(_ conversationID: UUID, preset: Preset, modelKey: String?) {
+        guard let conversation = conversationStore.conversation(id: conversationID),
+              connectionManager.linkState.isConnected,
+              let client = connectionManager.client else {
+            if connectionManager.client == nil {
+                lastError = BridgeError.offline.errorDescription
+            }
+            return
+        }
+
+        var updated = conversation
         var assistant = ChatMessage(role: .assistant, content: "", state: .streaming)
         assistant.model = modelKey
         updated.messages.append(assistant)
         conversationStore.update(updated, debounce: false)
 
-        // 3. Create the job and stream.
         let request = Self.makeRequest(conversation: updated, preset: preset,
                                        assistantID: assistant.id)
         generating = true
@@ -88,6 +103,41 @@ final class ChatController: ObservableObject {
             }
         }
         streamTasks[conversationID] = task
+    }
+
+    // MARK: - Message actions (M5)
+
+    /// Drops the trailing assistant message and regenerates the answer.
+    func regenerate(_ conversationID: UUID, preset: Preset, modelKey: String?) {
+        guard !isGenerating(conversationID),
+              var updated = conversationStore.conversation(id: conversationID),
+              let last = updated.messages.last, last.role == .assistant else { return }
+        updated.messages.removeLast()
+        conversationStore.update(updated, debounce: false)
+        startJob(conversationID, preset: preset, modelKey: modelKey)
+    }
+
+    /// Replaces a user message with edited text, drops everything after it
+    /// and re-runs the generation.
+    func editResend(_ conversationID: UUID, messageID: UUID, text: String,
+                    preset: Preset, modelKey: String?) {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, !isGenerating(conversationID),
+              var updated = conversationStore.conversation(id: conversationID),
+              let index = updated.messages.firstIndex(where: { $0.id == messageID }),
+              updated.messages[index].role == .user else { return }
+        updated.messages[index].content = trimmed
+        if index + 1 < updated.messages.count {
+            updated.messages.removeSubrange((index + 1)...)
+        }
+        conversationStore.update(updated, debounce: false)
+        startJob(conversationID, preset: preset, modelKey: modelKey)
+    }
+
+    func deleteMessage(_ conversationID: UUID, messageID: UUID) {
+        guard var updated = conversationStore.conversation(id: conversationID) else { return }
+        updated.messages.removeAll { $0.id == messageID }
+        conversationStore.update(updated)
     }
 
     /// Builds the API request: system prompt from the preset (per-chat

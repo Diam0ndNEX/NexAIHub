@@ -68,4 +68,10 @@ enum PresetLibrary {
         builtIn: true)
 
     static let builtIns: [Preset] = [defaultPreset, coding, precise, creative]
+
+    /// The preset a conversation resolves to: its saved presetID when it
+    /// matches a built-in, else the default. (User presets join in M5 sheet.)
+    static func resolve(_ conversation: Conversation) -> Preset {
+        builtIns.first(where: { $0.id == conversation.presetID }) ?? defaultPreset
+    }
 }
