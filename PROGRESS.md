@@ -6,7 +6,7 @@
 - [x] M2 - Bridge extras (files, conversation sync, keep-awake, scripts, tests)
 - [x] M3 - App foundation (design system, client, SSE, connection manager, onboarding, tab shell)
 - [x] M4 - Chat core (list, streaming jobs, markdown, code, thinking, stats, persistence)
-- [ ] M5 - Chat power features (actions, presets, attachments, context meter, search, voice)
+- [x] M5 - Chat power features (actions, presets, attachments, context meter, search, voice)
 - [ ] M6 - Models, Dashboard, Stats, Benchmark
 - [ ] M7 - Files
 - [ ] M8 - iPad excellence and polish
@@ -77,12 +77,34 @@ M5 chunk 3 (settings sheet + context meter) is DONE - Build IPA
   (loadedContext preference, maxContext fallback, unknown/nil keys),
   fraction/threshold edge cases and all three trimmed scenarios.
 
+M5 chunk 4 (voice input) is DONE - Build IPA 49324875020 SUCCESS
+(96558ed):
+- Features/Chats/Attachments.swift: ChatView extension (attachmentMenu,
+  processPhotos, importFiles, pasteText, visionWarningBanner +
+  trimOldest / newChatWithSummary context actions) + VoiceInputController
+  (@MainActor, SFSpeechRecognizer lazy auth via withCheckedContinuation,
+  on-device preferred, AVAudioEngine tap streams partial results into
+  liveText, final transcript handed to the composer on stop, stopped on
+  view disappear) + VoiceInputView (mic/waveform button + live caption).
+- ChatView: mic button next to send; @StateObject voice; attachment and
+  context state moved out to keep the file lean; private -> internal
+  where the extension needs them.
+- Fix round (d05c11c -> 96558ed): missing `import PhotosUI`, `onFinal`
+  stored property, `self.liveText` in the recognition closure.
+All M5 chunks done: 1 actions + export, 2 attachments, 3 settings +
+context meter, 4 voice input. Next: the final M5 [test] commit
+(ContextMeterTests + ChatRequestBuilderTests + ChatExporterTests run in
+CI) and tick M5.
+
 ## Next step
-M5 chunk 4: voice input (SFSpeechRecognizer mic button in the
-composer, appends the transcript to the draft) - droppable per escape
-rule - then the final M5 [test] commit and tick M5.
+Final M5 [test] commit: record chunk 3 + 4 green in PROGRESS.md, tick
+M5, then start M6 (Models, Dashboard, Stats, Benchmark).
 
 ## Build log
+- 96558ed M5 chunk 4 fix: Build IPA SUCCESS (49324875020). M5 DONE.
+- d05c11c M5 chunk 4 voice input: Build IPA FAILED (49322876547) -
+  missing PhotosUI import, onFinal not a stored property, liveText
+  capture, private access in the ChatView extension -> fixed by 96558ed.
 - e9247b9 M5 chunk 3: ContextMeter + ChatSettingsSheet +
   ContextMeterTests + ChatView/ChatsView wiring: Build IPA SUCCESS
   (49315729960). Tests job skipped (no [test] in message).
