@@ -27,7 +27,8 @@ Chunk 1 is now GREEN: fix2 Build IPA 49262114364 SUCCESS (export via
 temp .md file URL + ShareLink(item: URL, preview: SharePreview) - no
 Transferable needed).
 
-M5 chunk 2 (attachments) written and pushed:
+M5 chunk 2 (attachments) is DONE - Build IPA 49271041995 SUCCESS
+(9d15dc5):
 - Features/Chats/Attachments.swift: AttachmentVault (image JPEG storage
   in Application Support/Images, 1024 px downscale via UIGraphicsImageRenderer),
   ChatRequestBuilder (pure: text attachments -> fenced blocks with the
@@ -41,20 +42,43 @@ M5 chunk 2 (attachments) written and pushed:
   warning banner when the effective model has vision == false, send
   enabled with attachments only.
 - MessageRowView: user messages render image thumbnails + file chips.
-- NexAIHubTests/ChatRequestBuilderTests.swift: 6 tests (plain text stays
-  string, fenced block, data-URL part, missing image skipped, mixed
-  parts, empty -> nil).
+- NexAIHubTests/ChatRequestBuilderTests.swift: 6 tests, all green.
 M5 chunks left: 3) chat settings sheet (preset + params) + context
 meter, 4) voice input (SFSpeechRecognizer) - droppable per escape rule,
 then the final M5 [test] commit.
 
 ## Next step
-1. Check the Build IPA run for the chunk 2 push
-   (`gh run list --workflow build.yml --limit 1 --json databaseId,status,conclusion`).
-2. Green -> write chunk 3 (preset sheet + context meter) and push; then
-   chunk 4 (voice), final [test].
+Write M5 chunk 3 - chat settings sheet + context meter (plan agreed
+with DESIGN.md section "Chat", lines 60-70):
+1. New file `Features/Chats/ChatSettingsSheet.swift`:
+   - Preset picker over `PresetLibrary.builtIns` -> sets
+     `conversation.presetID` (Preset.resolve already reads it).
+   - System prompt editor (TextEditor) -> `conversation.systemPrompt`
+     override (makeRequest already prefers it over preset.systemPrompt).
+   - Parameter sliders for GenerationParams: temperature (0...2),
+     topP (0...1), topK (1...100), minP (0...0.5), repeatPenalty
+     (0.8...1.5), maxTokens (0...8192, 0/nil = unset) + "Reset to
+     preset" button. Save via `conversationStore.update(..., debounce: false)`.
+   - ChatView: gear ToolbarItem opens it as a sheet; keep ChatView
+     under ~400 lines (move more composer helpers into the new file if
+     needed).
+2. Context meter (pure logic, unit tested in a new
+   `NexAIHubTests/ContextMeterTests.swift`):
+   - `ContextMeter.estimatedTokens(conversation:) -> Int`:
+     chars/4 per message + system prompt + 64 per image attachment.
+   - Context length: effective model key -> `ModelStore.models`
+     `maxContext` (or `loadedContext` when loaded); nil -> meter hidden.
+   - Over 85%: banner above the composer with "Trim oldest" (drop
+     oldest messages until under 85%, keep at least the last exchange)
+     and "New chat with summary" (newConversation + draft a summary
+     request + send it; decision: model writes the summary, no local
+     heuristic). DESIGN.md wants a progress ring around the attach
+     button (colors at 70%/85%) - acceptable simplification: thin
+     linear meter in the banner + gear-sheet row; note under Decisions.
+3. Then chunk 4 (voice input, droppable) and the final M5 [test].
 
 ## Build log
+- 9d15dc5 M5 chunk 2 attachments: Build IPA SUCCESS (49271041995).
 - (pending) M5 chunk 2 attachments: AttachmentVault + ChatRequestBuilder
   + composer UI + user-message rendering + 6 unit tests. Awaiting run.
 - 957896b M5 chunk 1 fix2: Build IPA SUCCESS (49262114364). Chunk 1 done.
