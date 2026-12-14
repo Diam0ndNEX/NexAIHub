@@ -59,7 +59,7 @@ final class ModelStore: ObservableObject {
     /// Loads a model (synchronous on the laptop, up to 620 s). Returns true
     /// on success. Concurrent calls replace the previous one.
     @discardableResult
-    func load(key: String) async -> Bool {
+    func load(key: String, contextLength: Int? = nil) async -> Bool {
         guard let client = connectionManager?.client else {
             error = BridgeError.offline.errorDescription
             return false
@@ -70,7 +70,8 @@ final class ModelStore: ObservableObject {
         let task = Task { [weak self] in
             guard let self else { return }
             do {
-                let result = try await client.loadModel(key: key)
+                let result = try await client.loadModel(key: key,
+                                                        contextLength: contextLength)
                 guard !Task.isCancelled else { return }
                 self.loadedKey = result.ok ? key : self.loadedKey
                 self.loadProgress = nil

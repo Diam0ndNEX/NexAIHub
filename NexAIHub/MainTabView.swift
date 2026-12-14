@@ -18,7 +18,7 @@ struct MainTabView: View {
             ChatsView()
                 .tabItem { Label("Chats", systemImage: "bubble.left.and.text.bubble.right") }
                 .tag(AppTab.chats)
-            ModelsPlaceholderView()
+            ModelsView()
                 .tabItem { Label("Models", systemImage: "cpu") }
                 .tag(AppTab.models)
             DashboardPlaceholderView()
