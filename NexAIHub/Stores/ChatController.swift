@@ -41,9 +41,10 @@ final class ChatController: ObservableObject {
 
     // MARK: - Send
 
-    func send(_ conversationID: UUID, preset: Preset, modelKey: String?) {
+    func send(_ conversationID: UUID, preset: Preset, modelKey: String?,
+              attachments: [Attachment] = []) {
         let text = (drafts[conversationID] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { return }
+        guard !text.isEmpty || !attachments.isEmpty else { return }
         guard let conversation = conversationStore.conversation(id: conversationID) else { return }
         guard connectionManager.linkState.isConnected,
               let client = connectionManager.client else {
@@ -55,11 +56,12 @@ final class ChatController: ObservableObject {
 
         // 1. Append the user message (+ auto title) and persist immediately.
         var updated = conversation
-        var userMessage = ChatMessage(role: .user, content: text)
+        var userMessage = ChatMessage(role: .user, content: text, attachments: attachments)
         userMessage.model = modelKey
         updated.messages.append(userMessage)
         if updated.title == "New chat" {
-            updated.title = ConversationTitles.autoTitle(from: text)
+            let seed = text.isEmpty ? (attachments.first?.name ?? "Attachment") : text
+            updated.title = ConversationTitles.autoTitle(from: seed)
         }
         conversationStore.update(updated, debounce: false)
 
@@ -150,10 +152,18 @@ final class ChatController: ObservableObject {
             messages.append(ChatRequestMessage(role: "system", content: .text(system)))
         }
         for message in conversation.messages where message.state != .streaming {
-            let text = message.content.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !text.isEmpty else { continue }
+            let content: ChatMessageContent
+            if message.attachments.isEmpty {
+                let text = message.content.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !text.isEmpty else { continue }
+                content = .text(text)
+            } else {
+                guard let built = ChatRequestBuilder.content(
+                        for: message, imageData: AttachmentVault.data) else { continue }
+                content = built
+            }
             messages.append(ChatRequestMessage(role: message.role.rawValue,
-                                               content: .text(text)))
+                                               content: content))
         }
         return ChatJobCreateRequest(
             model: conversation.model,

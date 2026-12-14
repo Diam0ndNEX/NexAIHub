@@ -23,28 +23,41 @@ ShareLink sheet + Export entry in the chats-list context menu),
 ChatController refactor (send -> startJob + regenerate/editResend/
 deleteMessage), PresetLibrary.resolve, ChatExporterTests.
 
-Chunk 1 has failed Build IPA twice on the export share type:
-- 49252886621 (56f64d6): DataRepresentation(exportedContentType:
-  exportedFileName:) wrong labels.
-- 49254754415 (2eafe4d): DataRepresentation(contentType:) resolved to the
-  `importing:` overload -> "missing argument for parameter 'importing'".
-Fix2 (this push): drop Transferable/DataRepresentation entirely;
-ExportedChat writes a temp .md file and ExportShareView uses
-`ShareLink(item: URL, preview: SharePreview(...))` - stable iOS 16+ API,
-no overload guessing. Awaiting Build IPA for fix2.
+Chunk 1 is now GREEN: fix2 Build IPA 49262114364 SUCCESS (export via
+temp .md file URL + ShareLink(item: URL, preview: SharePreview) - no
+Transferable needed).
 
-M5 chunks left after chunk 1 goes green: 2) attachments (fileImporter
-text, PhotosPicker images, vision warning, paste), 3) chat settings sheet
-(preset + params) + context meter, 4) voice input (SFSpeechRecognizer) -
-droppable per escape rule, then the final M5 [test] commit.
+M5 chunk 2 (attachments) written and pushed:
+- Features/Chats/Attachments.swift: AttachmentVault (image JPEG storage
+  in Application Support/Images, 1024 px downscale via UIGraphicsImageRenderer),
+  ChatRequestBuilder (pure: text attachments -> fenced blocks with the
+  file name, images -> image_url data-URL parts, skipped when data is
+  gone), PendingAttachmentsRow chips with remove.
+- ChatController: send(..., attachments:), title seed falls back to the
+  attachment name; makeRequest builds attachment content via
+  ChatRequestBuilder.
+- ChatView: paperclip menu (File… via fileImporter text types, Paste
+  text), PhotosPicker (max 4), staged-attachment chip row, vision
+  warning banner when the effective model has vision == false, send
+  enabled with attachments only.
+- MessageRowView: user messages render image thumbnails + file chips.
+- NexAIHubTests/ChatRequestBuilderTests.swift: 6 tests (plain text stays
+  string, fenced block, data-URL part, missing image skipped, mixed
+  parts, empty -> nil).
+M5 chunks left: 3) chat settings sheet (preset + params) + context
+meter, 4) voice input (SFSpeechRecognizer) - droppable per escape rule,
+then the final M5 [test] commit.
 
 ## Next step
-1. Check the Build IPA run for the fix2 push
+1. Check the Build IPA run for the chunk 2 push
    (`gh run list --workflow build.yml --limit 1 --json databaseId,status,conclusion`).
-2. Green -> write chunk 2 (attachments) and push; then chunk 3 (preset
-   sheet + context meter), chunk 4 (voice), final [test].
+2. Green -> write chunk 3 (preset sheet + context meter) and push; then
+   chunk 4 (voice), final [test].
 
 ## Build log
+- (pending) M5 chunk 2 attachments: AttachmentVault + ChatRequestBuilder
+  + composer UI + user-message rendering + 6 unit tests. Awaiting run.
+- 957896b M5 chunk 1 fix2: Build IPA SUCCESS (49262114364). Chunk 1 done.
 - (pending) M5 chunk 1 fix2: export via temp .md file URL +
   ShareLink(item: URL, preview: SharePreview). Replaces both failed
   DataRepresentation attempts (49252886621, 49254754415). Awaiting run.

@@ -1,4 +1,6 @@
 import SwiftUI
+import PhotosUI
+import UniformTypeIdentifiers
 
 // MARK: - ChatView
 
@@ -17,6 +19,12 @@ struct ChatView: View {
 
     @State private var autoFollow = true
     @State private var showJumpButton = false
+
+    // M5 attachments (chunk 2)
+    @State private var pendingAttachments: [Attachment] = []
+    @State private var photoPickerItems: [PhotosPickerItem] = []
+    @State private var showFileImporter = false
+    @State private var attachmentError: String?
 
     private static let bottomID = "chat.bottom"
 
@@ -140,7 +148,30 @@ struct ChatView: View {
             if let error = chatController.lastError {
                 errorBanner(error)
             }
+            if let error = attachmentError {
+                errorBanner(error)
+            }
+            if visionWarningVisible {
+                visionWarningBanner
+            }
+            if !pendingAttachments.isEmpty {
+                PendingAttachmentsRow(attachments: pendingAttachments) { attachment in
+                    pendingAttachments.removeAll { $0.id == attachment.id }
+                }
+            }
             HStack(alignment: .bottom, spacing: Spacing.xs) {
+                attachmentMenu
+                PhotosPicker(selection: $photoPickerItems, maxSelectionCount: 4,
+                             matching: .images) {
+                    Image(systemName: "photo")
+                        .font(.system(size: 20))
+                        .foregroundStyle(Theme.accentCyan)
+                        .frame(width: 34, height: 34)
+                }
+                .accessibilityLabel("Attach photo")
+                .onChange(of: photoPickerItems) { _, items in
+                    processPhotos(items)
+                }
                 TextField("Message…", text: draftBinding, axis: .vertical)
                     .lineLimit(1...6)
                     .padding(.horizontal, Spacing.sm + 2)
@@ -159,6 +190,109 @@ struct ChatView: View {
         .padding(.horizontal, Spacing.sm)
         .padding(.vertical, Spacing.xs)
         .background(.bar)
+        .fileImporter(isPresented: $showFileImporter,
+                      allowedContentTypes: AttachmentVault.importableContentTypes,
+                      allowsMultipleSelection: true) { result in
+            importFiles(result)
+        }
+    }
+
+    // MARK: Attachments (M5 chunk 2)
+
+    private var attachmentMenu: some View {
+        Menu {
+            Button {
+                Haptics.tap()
+                showFileImporter = true
+            } label: {
+                Label("File…", systemImage: "doc")
+            }
+            Button {
+                pasteText()
+            } label: {
+                Label("Paste text", systemImage: "doc.on.clipboard")
+            }
+            .disabled(UIPasteboard.general.string?
+                .trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+        } label: {
+            Image(systemName: "paperclip")
+                .font(.system(size: 20))
+                .foregroundStyle(Theme.accentCyan)
+                .frame(width: 34, height: 34)
+        }
+        .accessibilityLabel("Add attachment")
+    }
+
+    private var effectiveModelKey: String? {
+        modelStore.modelKey(for: conversation?.model)
+    }
+
+    private var visionWarningVisible: Bool {
+        guard pendingAttachments.contains(where: { $0.kind == .image }) else { return false }
+        guard let key = effectiveModelKey else { return false }
+        return modelStore.models.first(where: { $0.key == key })?.vision == false
+    }
+
+    private var visionWarningBanner: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "eye.slash.fill")
+                .font(.caption)
+            Text("The selected model is not vision-capable; images may be ignored.")
+                .font(.caption)
+                .lineLimit(2)
+            Spacer()
+        }
+        .foregroundStyle(Theme.warning)
+        .padding(.horizontal, Spacing.xs)
+    }
+
+    private func pasteText() {
+        Haptics.tap()
+        guard let string = UIPasteboard.general.string,
+              !string.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        pendingAttachments.append(Attachment(id: UUID(), kind: .text,
+                                             name: "Pasted text", text: string,
+                                             imageFile: nil))
+    }
+
+    private func processPhotos(_ items: [PhotosPickerItem]) {
+        guard !items.isEmpty else { return }
+        photoPickerItems = []
+        Task {
+            var index = pendingAttachments.count
+            for item in items {
+                guard let data = try? await item.loadTransferable(type: Data.self) else {
+                    continue
+                }
+                index += 1
+                if let attachment = AttachmentVault.saveImage(data, name: "Photo \(index)") {
+                    pendingAttachments.append(attachment)
+                } else {
+                    attachmentError = "Could not read the picked photo"
+                }
+            }
+        }
+    }
+
+    private func importFiles(_ result: Result<[URL], Error>) {
+        Haptics.tap()
+        switch result {
+        case .success(let urls):
+            for url in urls {
+                let scoped = url.startAccessingSecurityScopedResource()
+                defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+                if let text = try? String(contentsOf: url, encoding: .utf8),
+                   text.count <= AttachmentVault.maxTextBytes {
+                    pendingAttachments.append(Attachment(
+                        id: UUID(), kind: .text,
+                        name: url.lastPathComponent, text: text, imageFile: nil))
+                } else {
+                    attachmentError = "Could not read \(url.lastPathComponent) (too large or not UTF-8)"
+                }
+            }
+        case .failure:
+            attachmentError = "File import failed"
+        }
     }
 
     private var liveStatsChip: some View {
@@ -216,19 +350,23 @@ struct ChatView: View {
         } else {
             let draftEmpty = chatController.draft(for: conversationID)
                 .trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            let canSend = !draftEmpty || !pendingAttachments.isEmpty
             Button {
                 Haptics.tap()
+                let attachments = pendingAttachments
+                pendingAttachments = []
                 chatController.send(conversationID,
                                     preset: preset(for: conversation),
-                                    modelKey: modelStore.modelKey(for: conversation.model))
+                                    modelKey: modelStore.modelKey(for: conversation.model),
+                                    attachments: attachments)
             } label: {
                 Image(systemName: "arrow.up.circle.fill")
                     .font(.system(size: 30))
-                    .foregroundStyle(draftEmpty || !chatController.isConnected
-                        ? Theme.accent.opacity(0.4) : Theme.accentCyan)
+                    .foregroundStyle(canSend && chatController.isConnected
+                        ? Theme.accentCyan : Theme.accent.opacity(0.4))
             }
             .buttonStyle(.plain)
-            .disabled(draftEmpty || !chatController.isConnected)
+            .disabled(!canSend || !chatController.isConnected)
             .accessibilityLabel("Send")
         }
     }

@@ -20,6 +20,9 @@ You are running on LM Studio on this laptop. NEVER run `lms load`, `lms unload`,
 `--fake-llm` for tests. Allowed: `lms --help`, `lms <cmd> --help`, `lms ls --json`, `lms ps --json`, `lms version`.
 
 ## Tools on this Windows laptop
+- `editor` tool: new_text limit is ~15000 characters (not 6000). Do NOT
+  split an edit just because it passes 6000; only split clearly larger
+  payloads (e.g. ~2000 chars over is fine to keep as one edit).
 - Shell is PowerShell. Use `;` not `&&` to chain if `&&` fails.
 - GitHub CLI: `gh` may not be on PATH. Use `& 'C:\Program Files\GitHub CLI\gh.exe'` if `gh` fails.
 - `gh run watch <id> --exit-status=true` (with `=true`).

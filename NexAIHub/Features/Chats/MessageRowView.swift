@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 // MARK: - MessageRowView
 
@@ -117,14 +118,58 @@ struct MessageRowView: View {
     private var userBubble: some View {
         HStack {
             Spacer(minLength: 48)
-            Text(message.content)
-                .textSelection(.enabled)
-                .padding(.horizontal, Spacing.sm + 2)
-                .padding(.vertical, 10)
-                .background(
-                    Theme.accentGradient.opacity(0.85),
-                    in: RoundedRectangle(cornerRadius: Radii.card, style: .continuous))
-                .foregroundStyle(.white)
+            VStack(alignment: .trailing, spacing: Spacing.xs) {
+                userAttachments
+                if !message.content.isEmpty {
+                    Text(message.content)
+                        .textSelection(.enabled)
+                        .padding(.horizontal, Spacing.sm + 2)
+                        .padding(.vertical, 10)
+                        .background(
+                            Theme.accentGradient.opacity(0.85),
+                            in: RoundedRectangle(cornerRadius: Radii.card, style: .continuous))
+                        .foregroundStyle(.white)
+                }
+            }
+        }
+    }
+
+    /// M5 attachments on a sent user message: image thumbnails inline,
+    /// text files as labelled chips.
+    @ViewBuilder
+    private var userAttachments: some View {
+        if !message.attachments.isEmpty {
+            ForEach(message.attachments) { attachment in
+                switch attachment.kind {
+                case .image:
+                    userImage(attachment)
+                case .text:
+                    Label(attachment.name, systemImage: "doc.text")
+                        .font(.caption)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(.ultraThinMaterial, in: Capsule())
+                        .foregroundStyle(.secondary)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func userImage(_ attachment: Attachment) -> some View {
+        if let url = AttachmentVault.url(forFile: attachment.imageFile ?? ""),
+           let image = UIImage(contentsOfFile: url.path) {
+            Image(uiImage: image)
+                .resizable()
+                .scaledToFit()
+                .frame(maxWidth: 220, maxHeight: 220)
+                .clipShape(RoundedRectangle(cornerRadius: Radii.card,
+                                            style: .continuous))
+                .accessibilityLabel(attachment.name)
+        } else {
+            Label(attachment.name, systemImage: "photo")
+                .font(.caption)
+                .foregroundStyle(.secondary)
         }
     }
 
