@@ -2,19 +2,46 @@ import SwiftUI
 
 @main
 struct NexAIHubApp: App {
-    @StateObject private var settings = SettingsStore()
-    @StateObject private var connectionManager = ConnectionManager()
+    @StateObject private var settings: SettingsStore
+    @StateObject private var connectionManager: ConnectionManager
+    @StateObject private var conversationStore: ConversationStore
+    @StateObject private var statsStore: StatsStore
+    @StateObject private var modelStore: ModelStore
+    @StateObject private var chatController: ChatController
     @Environment(\.scenePhase) private var scenePhase
+
+    init() {
+        // Shared objects as local constants first (SWIFT_PITFALLS #3):
+        // ModelStore and ChatController must reference the SAME store
+        // instances that get injected into the views.
+        let settings = SettingsStore()
+        let connectionManager = ConnectionManager()
+        let conversationStore = ConversationStore()
+        let statsStore = StatsStore()
+        _settings = StateObject(wrappedValue: settings)
+        _connectionManager = StateObject(wrappedValue: connectionManager)
+        _conversationStore = StateObject(wrappedValue: conversationStore)
+        _statsStore = StateObject(wrappedValue: statsStore)
+        _modelStore = StateObject(wrappedValue: ModelStore(connectionManager: connectionManager))
+        _chatController = StateObject(wrappedValue: ChatController(conversationStore: conversationStore,
+                                                                   statsStore: statsStore,
+                                                                   connectionManager: connectionManager))
+    }
 
     var body: some Scene {
         WindowGroup {
             RootView()
                 .environmentObject(settings)
                 .environmentObject(connectionManager)
+                .environmentObject(conversationStore)
+                .environmentObject(statsStore)
+                .environmentObject(modelStore)
+                .environmentObject(chatController)
                 .preferredColorScheme(settings.themePreference.colorScheme)
                 .onAppear {
                     connectionManager.start()
                     Task { await connectionManager.probe() }
+                    conversationStore.load()
                 }
                 .onOpenURL { url in
                     handlePairURL(url)

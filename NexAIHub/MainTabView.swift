@@ -15,7 +15,7 @@ struct MainTabView: View {
 
     var body: some View {
         TabView(selection: $tab) {
-            ChatsPlaceholderView()
+            ChatsView()
                 .tabItem { Label("Chats", systemImage: "bubble.left.and.text.bubble.right") }
                 .tag(AppTab.chats)
             ModelsPlaceholderView()
@@ -72,14 +72,6 @@ private struct MilestonePlaceholder: View {
         .sheet(isPresented: $showConnections) {
             ConnectionsSheet()
         }
-    }
-}
-
-struct ChatsPlaceholderView: View {
-    var body: some View {
-        MilestonePlaceholder(systemImage: "bubble.left.and.text.bubble.right",
-                             title: "No chats yet",
-                             message: "Streaming chat with your laptop arrives in M4.")
     }
 }
 

@@ -41,6 +41,7 @@ struct ChatsView: View {
                 ChatView(conversationID: id)
             }
         }
+        .task { await modelStore.refresh() }
         .alert("Rename chat", isPresented: renameBinding) {
             TextField("Title", text: $renameText)
             Button("Cancel", role: .cancel) { renaming = nil }
