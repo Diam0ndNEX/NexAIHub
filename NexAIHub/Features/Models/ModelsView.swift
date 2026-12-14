@@ -266,7 +266,7 @@ struct LoadModelSheet: View {
         var pieces: [String] = []
         if let quant = model.quant, !quant.isEmpty { pieces.append(quant) }
         if let size = model.sizeBytes, size > 0 {
-            pieces.append(Self.formatBytes(size))
+            pieces.append(ModelRowView.formatBytes(size))
         }
         if let params = model.params, !params.isEmpty { pieces.append(params) }
         return pieces.isEmpty ? nil : pieces.joined(separator: " · ")
