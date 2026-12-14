@@ -7,6 +7,9 @@ import UniformTypeIdentifiers
 /// Chat screen: message list with auto-scroll + jump-to-bottom, streaming
 /// through ChatController (bridge SSE), composer with send/stop, model
 /// picker in the header and a live stats chip while generating.
+///
+/// Attachment helpers (M5 chunk 2) and voice input (chunk 4) live in
+/// ChatView+Attachments / VoiceInputView to keep this file lean.
 struct ChatView: View {
     let conversationID: UUID
 
@@ -16,15 +19,17 @@ struct ChatView: View {
     @EnvironmentObject private var statsStore: StatsStore
 
     @StateObject private var speaker = MessageSpeaker()
+    @StateObject private var voice = VoiceInputController()
 
     @State private var autoFollow = true
     @State private var showJumpButton = false
 
-    // M5 attachments (chunk 2)
-    @State private var pendingAttachments: [Attachment] = []
-    @State private var photoPickerItems: [PhotosPickerItem] = []
-    @State private var showFileImporter = false
-    @State private var attachmentError: String?
+    // M5 attachments (chunk 2) - internal so ChatView+Attachments can drive
+    // them from the extension in Attachments.swift.
+    @State var pendingAttachments: [Attachment] = []
+    @State var photoPickerItems: [PhotosPickerItem] = []
+    @State var showFileImporter = false
+    @State var attachmentError: String?
 
     // M5 chunk 3: settings sheet + context meter
     @State private var showSettings = false
@@ -202,6 +207,7 @@ struct ChatView: View {
                     }
 
                 sendButton(conversation)
+                micButton
             }
         }
         .padding(.horizontal, Spacing.sm)
@@ -212,105 +218,10 @@ struct ChatView: View {
                       allowsMultipleSelection: true) { result in
             importFiles(result)
         }
+        .onDisappear { voice.stop() }
     }
 
-    // MARK: Attachments (M5 chunk 2)
-
-    private var attachmentMenu: some View {
-        Menu {
-            Button {
-                Haptics.tap()
-                showFileImporter = true
-            } label: {
-                Label("File…", systemImage: "doc")
-            }
-            Button {
-                pasteText()
-            } label: {
-                Label("Paste text", systemImage: "doc.on.clipboard")
-            }
-            .disabled(UIPasteboard.general.string?
-                .trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
-        } label: {
-            Image(systemName: "paperclip")
-                .font(.system(size: 20))
-                .foregroundStyle(Theme.accentCyan)
-                .frame(width: 34, height: 34)
-        }
-        .accessibilityLabel("Add attachment")
-    }
-
-    private var effectiveModelKey: String? {
-        modelStore.modelKey(for: conversation?.model)
-    }
-
-    private var visionWarningVisible: Bool {
-        guard pendingAttachments.contains(where: { $0.kind == .image }) else { return false }
-        guard let key = effectiveModelKey else { return false }
-        return modelStore.models.first(where: { $0.key == key })?.vision == false
-    }
-
-    private var visionWarningBanner: some View {
-        HStack(spacing: 6) {
-            Image(systemName: "eye.slash.fill")
-                .font(.caption)
-            Text("The selected model is not vision-capable; images may be ignored.")
-                .font(.caption)
-                .lineLimit(2)
-            Spacer()
-        }
-        .foregroundStyle(Theme.warning)
-        .padding(.horizontal, Spacing.xs)
-    }
-
-    private func pasteText() {
-        Haptics.tap()
-        guard let string = UIPasteboard.general.string,
-              !string.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
-        pendingAttachments.append(Attachment(id: UUID(), kind: .text,
-                                             name: "Pasted text", text: string,
-                                             imageFile: nil))
-    }
-
-    private func processPhotos(_ items: [PhotosPickerItem]) {
-        guard !items.isEmpty else { return }
-        photoPickerItems = []
-        Task {
-            var index = pendingAttachments.count
-            for item in items {
-                guard let data = try? await item.loadTransferable(type: Data.self) else {
-                    continue
-                }
-                index += 1
-                if let attachment = AttachmentVault.saveImage(data, name: "Photo \(index)") {
-                    pendingAttachments.append(attachment)
-                } else {
-                    attachmentError = "Could not read the picked photo"
-                }
-            }
-        }
-    }
-
-    private func importFiles(_ result: Result<[URL], Error>) {
-        Haptics.tap()
-        switch result {
-        case .success(let urls):
-            for url in urls {
-                let scoped = url.startAccessingSecurityScopedResource()
-                defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-                if let text = try? String(contentsOf: url, encoding: .utf8),
-                   text.count <= AttachmentVault.maxTextBytes {
-                    pendingAttachments.append(Attachment(
-                        id: UUID(), kind: .text,
-                        name: url.lastPathComponent, text: text, imageFile: nil))
-                } else {
-                    attachmentError = "Could not read \(url.lastPathComponent) (too large or not UTF-8)"
-                }
-            }
-        case .failure:
-            attachmentError = "File import failed"
-        }
-    }
+    // MARK: Attachments (M5 chunk 2) - moved to ChatView+Attachments
 
     private var liveStatsChip: some View {
         HStack(spacing: Spacing.xs) {
@@ -398,7 +309,7 @@ struct ChatView: View {
         PresetLibrary.resolve(conversation)
     }
 
-    // MARK: - Settings sheet (M5 chunk 3)
+    // MARK: - Settings sheet (M5 chunk 3) - trim moved to extension
 
     @ToolbarContentBuilder
     private var settingsToolbar: some ToolbarContent {
@@ -423,23 +334,14 @@ struct ChatView: View {
         return (ContextMeter.estimatedTokens(conversation: conversation), limit)
     }
 
-    private func trimOldest(_ conversation: Conversation) {
-        Haptics.tap()
-        guard let limit = contextState?.limit else { return }
-        var updated = conversation
-        updated.messages = ContextMeter.trimmed(conversation: conversation, limit: limit)
-        conversationStore.update(updated, debounce: false)
-    }
+    // MARK: - Voice input (M5 chunk 4)
 
-    private func newChatWithSummary(_ conversation: Conversation) {
-        Haptics.tap()
-        let fresh = conversationStore.newConversation(model: conversation.model)
-        chatController.setDraft(ContextMeter.summaryRequest(from: conversation),
-                                for: fresh.id)
-        chatController.send(fresh.id,
-                            preset: PresetLibrary.resolve(conversation),
-                            modelKey: modelStore.modelKey(for: conversation.model))
-        openConversation?(fresh.id)
+    private var micButton: some View {
+        VoiceInputView(controller: voice) { text in
+            let draft = chatController.draft(for: conversationID)
+            let separator = draft.isEmpty ? "" : " "
+            chatController.setDraft(draft + separator + text, for: conversationID)
+        }
     }
 
     // MARK: - Model picker (header)

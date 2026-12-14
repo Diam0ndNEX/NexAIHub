@@ -1,6 +1,8 @@
 import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
+import Speech
+import AVFoundation
 
 // MARK: - AttachmentVault
 
@@ -174,5 +176,274 @@ private struct AttachmentChip: View {
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
+    }
+}
+
+// MARK: - Voice input (M5 chunk 4)
+
+/// SFSpeechRecognizer dictation: requests authorization lazily on first
+/// press, prefers on-device recognition, streams partial transcripts into
+/// the composer. SWIFT_PITFALLS: `SFSpeechRecognizer.requestAuthorization`
+/// + `AVAudioEngine` input; stop when the view disappears.
+@MainActor
+final class VoiceInputController: NSObject, ObservableObject {
+    enum State: Equatable {
+        case idle
+        case listening
+        case denied
+    }
+
+    @Published private(set) var state: State = .idle
+    @Published private(set) var liveText = ""
+
+    private var audioEngine: AVAudioEngine?
+    private var recognizer: SFSpeechRecognizer?
+    private var request: SFSpeechAudioBufferRecognitionRequest?
+    private var task: SFSpeechRecognitionTask?
+
+    var isAvailable: Bool { recognizer?.isAvailable ?? false }
+
+    /// Tap handler: idle -> start; listening -> stop; denied -> re-request.
+    func toggle(onTranscript: @escaping (String) -> Void) {
+        switch state {
+        case .idle, .denied:
+            start(onTranscript: onTranscript)
+        case .listening:
+            stop()
+        }
+    }
+
+    private func start(onTranscript: @escaping (String) -> Void) {
+        // Authorization first; start the engine only when granted.
+        Task {
+            let auth = await Self.requestAuth()
+            guard auth else {
+                state = .denied
+                return
+            }
+            begin(onTranscript: onTranscript)
+        }
+    }
+
+    private static func requestAuth() async -> Bool {
+        await withCheckedContinuation { continuation in
+            SFSpeechRecognizer.requestAuthorization { status in
+                continuation.resume(returning: status == .authorized)
+            }
+        }
+    }
+
+    private func begin(onTranscript: @escaping (String) -> Void) {
+        let engine = AVAudioEngine()
+        let speechRequest = SFSpeechAudioBufferRecognitionRequest()
+        speechRequest.shouldReportPartialResults = true
+        let recognizer = SFSpeechRecognizer()
+        if recognizer?.supportsOnDeviceRecognition == true {
+            speechRequest.requiresOnDeviceRecognition = true
+        }
+        self.recognizer = recognizer
+        self.request = speechRequest
+        self.audioEngine = engine
+        self.onFinal = onTranscript
+
+        let input = engine.inputNode
+        input.installTap(onBus: 0, bufferSize: 1024, format: input.outputFormat(forBus: 0)) {
+            buffer, _ in speechRequest.append(buffer)
+        }
+        engine.prepare()
+        do {
+            try engine.start()
+        } catch {
+            liveText = ""
+            state = .idle
+            removeTap()
+            return
+        }
+        task = recognizer?.recognitionTask(with: speechRequest) { [weak self] result, _ in
+            guard let self else { return }
+            Task { @MainActor in
+                if let result {
+                    liveText = result.bestTranscription.formattedString
+                }
+            }
+        }
+        state = .listening
+        liveText = ""
+    }
+
+    func stop() {
+        guard state == .listening else { return }
+        task?.finish()
+        removeTap()
+        audioEngine?.stop()
+        state = .idle
+        if let onFinal, !liveText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            onFinal(liveText)
+        }
+        onFinal = nil
+        liveText = ""
+    }
+
+    private func removeTap() {
+        audioEngine?.inputNode.removeTap(onBus: 0)
+    }
+}
+
+/// Mic button + live transcript overlay, driven by VoiceInputController.
+struct VoiceInputView: View {
+    @ObservedObject var controller: VoiceInputController
+    let onTranscript: (String) -> Void
+
+    var body: some View {
+        Button {
+            Haptics.tap()
+            controller.toggle(onTranscript: onTranscript)
+        } label: {
+            Image(systemName: controller.state == .listening
+                  ? "waveform.circle.fill" : "mic")
+                .font(.system(size: controller.state == .listening ? 30 : 22))
+                .foregroundStyle(controller.state == .listening
+                                 ? Theme.accentCyan
+                                 : (controller.state == .denied ? Theme.danger
+                                    : Theme.accentCyan.opacity(0.85)))
+                .frame(width: 34, height: 34)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(controller.state == .listening
+                            ? "Stop dictation" : "Dictate a message")
+        .overlay(alignment: .bottom) {
+            if controller.state == .listening, !controller.liveText.isEmpty {
+                Text(controller.liveText)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+                    .padding(.horizontal, Spacing.xs)
+                    .padding(.bottom, 38)
+                    .frame(maxWidth: .infinity, alignment: .trailing)
+            }
+        }
+    }
+}
+
+// MARK: - ChatView helpers (attachments + context actions)
+
+extension ChatView {
+    // MARK: Attachments (M5 chunk 2)
+
+    var attachmentMenu: some View {
+        Menu {
+            Button {
+                Haptics.tap()
+                showFileImporter = true
+            } label: {
+                Label("File…", systemImage: "doc")
+            }
+            Button {
+                pasteText()
+            } label: {
+                Label("Paste text", systemImage: "doc.on.clipboard")
+            }
+            .disabled(UIPasteboard.general.string?
+                .trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+        } label: {
+            Image(systemName: "paperclip")
+                .font(.system(size: 20))
+                .foregroundStyle(Theme.accentCyan)
+                .frame(width: 34, height: 34)
+        }
+        .accessibilityLabel("Add attachment")
+    }
+
+    var effectiveModelKey: String? {
+        modelStore.modelKey(for: conversation?.model)
+    }
+
+    var visionWarningVisible: Bool {
+        guard pendingAttachments.contains(where: { $0.kind == .image }) else { return false }
+        guard let key = effectiveModelKey else { return false }
+        return modelStore.models.first(where: { $0.key == key })?.vision == false
+    }
+
+    var visionWarningBanner: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "eye.slash.fill")
+                .font(.caption)
+            Text("The selected model is not vision-capable; images may be ignored.")
+                .font(.caption)
+                .lineLimit(2)
+            Spacer()
+        }
+        .foregroundStyle(Theme.warning)
+        .padding(.horizontal, Spacing.xs)
+    }
+
+    func pasteText() {
+        Haptics.tap()
+        guard let string = UIPasteboard.general.string,
+              !string.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        pendingAttachments.append(Attachment(id: UUID(), kind: .text,
+                                             name: "Pasted text", text: string,
+                                             imageFile: nil))
+    }
+
+    func processPhotos(_ items: [PhotosPickerItem]) {
+        guard !items.isEmpty else { return }
+        photoPickerItems = []
+        Task {
+            var index = pendingAttachments.count
+            for item in items {
+                guard let data = try? await item.loadTransferable(type: Data.self) else {
+                    continue
+                }
+                index += 1
+                if let attachment = AttachmentVault.saveImage(data, name: "Photo \(index)") {
+                    pendingAttachments.append(attachment)
+                } else {
+                    attachmentError = "Could not read the picked photo"
+                }
+            }
+        }
+    }
+
+    func importFiles(_ result: Result<[URL], Error>) {
+        Haptics.tap()
+        switch result {
+        case .success(let urls):
+            for url in urls {
+                let scoped = url.startAccessingSecurityScopedResource()
+                defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+                if let text = try? String(contentsOf: url, encoding: .utf8),
+                   text.count <= AttachmentVault.maxTextBytes {
+                    pendingAttachments.append(Attachment(
+                        id: UUID(), kind: .text,
+                        name: url.lastPathComponent, text: text, imageFile: nil))
+                } else {
+                    attachmentError = "Could not read \(url.lastPathComponent) (too large or not UTF-8)"
+                }
+            }
+        case .failure:
+            attachmentError = "File import failed"
+        }
+    }
+
+    // MARK: Context meter actions (M5 chunk 3)
+
+    func trimOldest(_ conversation: Conversation) {
+        Haptics.tap()
+        guard let limit = contextState?.limit else { return }
+        var updated = conversation
+        updated.messages = ContextMeter.trimmed(conversation: conversation, limit: limit)
+        conversationStore.update(updated, debounce: false)
+    }
+
+    func newChatWithSummary(_ conversation: Conversation) {
+        Haptics.tap()
+        let fresh = conversationStore.newConversation(model: conversation.model)
+        chatController.setDraft(ContextMeter.summaryRequest(from: conversation),
+                                for: fresh.id)
+        chatController.send(fresh.id,
+                            preset: PresetLibrary.resolve(conversation),
+                            modelKey: modelStore.modelKey(for: conversation.model))
+        openConversation?(fresh.id)
     }
 }
