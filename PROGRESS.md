@@ -14,15 +14,31 @@
 - [ ] M10 - Final quality pass + README
 
 ## Current milestone
-M4 - Chat core (M3 complete: CI green on 4ed50ce, 29/29 unit tests, launch check OK)
+M4 - Chat core (stores + markdown + chat UI written; CI check pending on the
+chat-UI commit; previous commit 10f47c7 was green - app target compiles).
 
 ## Next step
-M4 (chat core): conversation list, chat screen with streaming over BridgeClient SSE
-(jobs + resume), throttled UI updates, auto-scroll + jump-to-bottom, own markdown
-renderer (headings/lists/tables/fenced code + syntax highlight + copy), thinking
-blocks, per-message stats, local JSON persistence, model picker. Done when CI green.
+M4 finish list:
+1. Wire stores into NexAIHubApp: @StateObject ConversationStore / StatsStore /
+   ModelStore(connectionManager:) / ChatController(conversationStore:statsStore:
+   connectionManager:), inject as environmentObjects, call conversationStore.load()
+   on launch.
+2. MainTabView: replace ChatsPlaceholderView() with ChatsView() (delete the
+   placeholder struct or keep for reference).
+3. CI: push, `gh run view --log-failed` until green (Build IPA + Tests).
+4. Optional: extend MarkdownParserTests/ThinkSplitterTests, ConversationCodecTests
+   already exist (M2).
+5. Then tick M4 in the milestone list.
 
 ## Build log
+- (pending) M4 chat UI: Features/Chats/{ChatsView,ChatView,MessageRowView}.swift
+  (list + sections + search + undo-delete; streaming chat screen with composer,
+  send/stop, jump-to-bottom, model picker, thinking blocks, stats sheet).
+- 10f47c7 M4 fix3 (ChatJobCreateRequest memberwise init, finish(conversationID:)
+  labels, Task<Void> in resume, ModelStore junk head + exhaustive catch):
+  Build IPA + Tests SUCCESS (49213866570). Stores/markdown/highlighter compile.
+- 6511cf1 M4 fix2 (flat table cells, String rest, heading font helper): failure
+  (49211955611) -> fixed by 10f47c7.
 - M4 chunk 1 (markdown + think + highlighter + unit tests): parsers were written
   last session but never committed; two files had interleaved two-part writes
   (MarkdownParser listItem tail, SyntaxHighlighter block-comment + firstIsUppercase
