@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import PhotosUI
 import UniformTypeIdentifiers
 import Speech
 import AVFoundation
@@ -200,6 +201,7 @@ final class VoiceInputController: NSObject, ObservableObject {
     private var recognizer: SFSpeechRecognizer?
     private var request: SFSpeechAudioBufferRecognitionRequest?
     private var task: SFSpeechRecognitionTask?
+    private var onFinal: ((String) -> Void)?
 
     var isAvailable: Bool { recognizer?.isAvailable ?? false }
 
@@ -263,7 +265,7 @@ final class VoiceInputController: NSObject, ObservableObject {
             guard let self else { return }
             Task { @MainActor in
                 if let result {
-                    liveText = result.bestTranscription.formattedString
+                    self.liveText = result.bestTranscription.formattedString
                 }
             }
         }

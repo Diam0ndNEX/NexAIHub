@@ -13,9 +13,9 @@ import UniformTypeIdentifiers
 struct ChatView: View {
     let conversationID: UUID
 
-    @EnvironmentObject private var conversationStore: ConversationStore
-    @EnvironmentObject private var modelStore: ModelStore
-    @EnvironmentObject private var chatController: ChatController
+    @EnvironmentObject var conversationStore: ConversationStore
+    @EnvironmentObject var modelStore: ModelStore
+    @EnvironmentObject var chatController: ChatController
     @EnvironmentObject private var statsStore: StatsStore
 
     @StateObject private var speaker = MessageSpeaker()
@@ -33,13 +33,21 @@ struct ChatView: View {
 
     // M5 chunk 3: settings sheet + context meter
     @State private var showSettings = false
+    var contextState: (estimated: Int, limit: Int)? {
+        guard let conversation else { return nil }
+        guard let limit = ContextMeter.contextLimit(
+                models: modelStore.models,
+                modelKey: modelStore.modelKey(for: conversation.model)),
+              limit > 0 else { return nil }
+        return (ContextMeter.estimatedTokens(conversation: conversation), limit)
+    }
 
     /// Set by ChatsView so "New chat with summary" can land in the new chat.
     var openConversation: ((UUID) -> Void)?
 
     private static let bottomID = "chat.bottom"
 
-    private var conversation: Conversation? {
+    var conversation: Conversation? {
         conversationStore.conversation(id: conversationID)
     }
 
@@ -322,16 +330,6 @@ struct ChatView: View {
             }
             .accessibilityLabel("Chat settings")
         }
-    }
-
-    /// Estimated prompt tokens + the model's context limit (nil = hidden).
-    private var contextState: (estimated: Int, limit: Int)? {
-        guard let conversation else { return nil }
-        guard let limit = ContextMeter.contextLimit(
-                models: modelStore.models,
-                modelKey: modelStore.modelKey(for: conversation.model)),
-              limit > 0 else { return nil }
-        return (ContextMeter.estimatedTokens(conversation: conversation), limit)
     }
 
     // MARK: - Voice input (M5 chunk 4)
