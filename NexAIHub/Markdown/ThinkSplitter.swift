@@ -32,7 +32,7 @@ enum ThinkSplitter {
                 } else {
                     contentPieces.append(before)
                 }
-                rest = Substring(range.upperBound...)
+                rest = String(rest[range.upperBound...])
                 inThink.toggle()
             } else {
                 if inThink {

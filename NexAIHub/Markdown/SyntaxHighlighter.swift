@@ -302,7 +302,7 @@ enum SyntaxHighlighter {
             case .type: color = colors.type
             case .function: color = colors.function
             }
-            run.foregroundColor(color)
+            run.foregroundColor = color
             result.append(run)
         }
         return result

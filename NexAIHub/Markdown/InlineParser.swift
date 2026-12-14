@@ -114,7 +114,7 @@ enum InlineParser {
                                         marker: Character) -> Int? {
         var i = from
         while i < chars.count {
-            if chars[i] == "\\", i += 2 { continue }
+            if chars[i] == "\\" { i += 2; continue }
             if chars[i] == marker, i > from, closesOK(chars, i, marker: marker) {
                 return i
             }
@@ -141,7 +141,7 @@ enum InlineParser {
                                       target: Character) -> Int? {
         var i = from
         while i < chars.count {
-            if chars[i] == "\\", i += 2 { continue }
+            if chars[i] == "\\" { i += 2; continue }
             if chars[i] == target { return i }
             i += 1
         }

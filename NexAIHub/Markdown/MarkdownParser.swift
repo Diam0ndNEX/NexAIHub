@@ -107,7 +107,8 @@ enum MarkdownParser {
                     let row = lines[j]
                     guard row.contains("|"),
                           !row.trimmingCharacters(in: .whitespaces).isEmpty else { break }
-                    rows.append(tableCells(row).map { InlineParser.parse($0) })
+                    let rowText = tableCells(row).map { InlineParser.parse($0) }
+                    rows.append(rowText)
                     j += 1
                 }
                 blocks.append(.table(header: header.map { InlineParser.parse($0) },
