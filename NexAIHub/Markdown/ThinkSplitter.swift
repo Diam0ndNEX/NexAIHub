@@ -20,7 +20,7 @@ enum ThinkSplitter {
     static func split(_ raw: String) -> Parts {
         var reasoningPieces: [String] = []
         var contentPieces: [String] = []
-        var rest = Substring(raw)
+        var rest = raw
         var inThink = false
 
         while !rest.isEmpty {

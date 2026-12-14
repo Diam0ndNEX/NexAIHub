@@ -176,16 +176,18 @@ struct MarkdownView: View {
 
     @ViewBuilder
     private func headingView(level: Int, spans: [MDInline]) -> some View {
-        let size: CGFloat
-        switch level {
-        case 1: size = bodyFontSize + 8
-        case 2: size = bodyFontSize + 5
-        case 3: size = bodyFontSize + 3
-        default: size = bodyFontSize + 1
-        }
-        Text(MDInlineRenderer.attributed(spans, fontSize: size))
-            .font(.system(size: size, weight: .bold))
+        Text(MDInlineRenderer.attributed(spans, fontSize: headingFontSize(level)))
+            .font(.system(size: headingFontSize(level), weight: .bold))
             .padding(.top, level <= 2 ? Spacing.xxs : 0)
+    }
+
+    private func headingFontSize(_ level: Int) -> CGFloat {
+        switch level {
+        case 1: bodyFontSize + 8
+        case 2: bodyFontSize + 5
+        case 3: bodyFontSize + 3
+        default: bodyFontSize + 1
+        }
     }
 
     @ViewBuilder
@@ -250,7 +252,7 @@ struct MarkdownView: View {
         HStack(spacing: 0) {
             ForEach(Array(spans.enumerated()), id: \.offset) { index, span in
                 let align = index < aligns.count ? aligns[index] : .left
-                Text(MDInlineRenderer.attributed(span, fontSize: bodyFontSize - 1))
+                Text(MDInlineRenderer.attributed([span], fontSize: bodyFontSize - 1))
                     .font(.system(size: bodyFontSize - 1,
                                   weight: isHeader ? .semibold : .regular))
                     .frame(maxWidth: .infinity, alignment: horizontalAlignment(align))

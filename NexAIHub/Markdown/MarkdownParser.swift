@@ -99,7 +99,7 @@ enum MarkdownParser {
                 continue
             }
             if line.contains("|"), i + 1 < lines.count, isTableSeparator(lines[i + 1]) {
-                let header = tableCells(line)
+                let header = tableCells(line).map { MDInline.text($0) }
                 let aligns = tableAligns(lines[i + 1])
                 var rows: [[MDInline]] = []
                 var j = i + 2
@@ -107,11 +107,11 @@ enum MarkdownParser {
                     let row = lines[j]
                     guard row.contains("|"),
                           !row.trimmingCharacters(in: .whitespaces).isEmpty else { break }
-                    let rowText = tableCells(row).map { InlineParser.parse($0) }
+                    let rowText: [MDInline] = tableCells(row).map { MDInline.text($0) }
                     rows.append(rowText)
                     j += 1
                 }
-                blocks.append(.table(header: header.map { InlineParser.parse($0) },
+                blocks.append(.table(header: header,
                                      rows: rows, alignments: aligns))
                 i = j
                 continue

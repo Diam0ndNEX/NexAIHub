@@ -1,0 +1,241 @@
+import Foundation
+import Combine
+
+// MARK: - ChatController
+
+/// Drives one conversation: send -> POST /v1/chat/jobs -> SSE stream ->
+/// update ChatMessage state. Stop cancels the job; re-open resumes from the
+/// last seen delta index via `streamJob(id:from:)` (BRIDGE_API.md section 6).
+@MainActor
+final class ChatController: ObservableObject {
+    @Published var drafts: [UUID: String] = [:]
+    @Published var lastError: String?
+    @Published private(set) var generating = false
+
+    private let conversationStore: ConversationStore
+    private let statsStore: StatsStore
+    private let connectionManager: ConnectionManager
+    private var streamTasks: [UUID: Task<Void, Never>] = [:]
+    private var lastDeltaIndex: [UUID: Int] = [:]
+
+    init(conversationStore: ConversationStore, statsStore: StatsStore,
+         connectionManager: ConnectionManager) {
+        self.conversationStore = conversationStore
+        self.statsStore = statsStore
+        self.connectionManager = connectionManager
+    }
+
+    var isConnected: Bool { connectionManager.linkState.isConnected }
+
+    func draft(for id: UUID) -> String {
+        drafts[id] ?? ""
+    }
+
+    func setDraft(_ text: String, for conversationID: UUID) {
+        drafts[conversationID] = text
+    }
+
+    func isGenerating(_ conversationID: UUID) -> Bool {
+        generating && streamTasks[conversationID] != nil
+    }
+
+    // MARK: - Send
+
+    func send(_ conversationID: UUID, preset: Preset, modelKey: String?) {
+        let text = (drafts[conversationID] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return }
+        guard let conversation = conversationStore.conversation(id: conversationID) else { return }
+        guard connectionManager.linkState.isConnected,
+              let client = connectionManager.client else {
+            lastError = BridgeError.offline.errorDescription
+            return
+        }
+
+        drafts[conversationID] = ""
+
+        // 1. Append the user message (+ auto title) and persist immediately.
+        var updated = conversation
+        var userMessage = ChatMessage(role: .user, content: text)
+        userMessage.model = modelKey
+        updated.messages.append(userMessage)
+        if updated.title == "New chat" {
+            updated.title = ConversationTitles.autoTitle(from: text)
+        }
+        conversationStore.update(updated, debounce: false)
+
+        // 2. Append the streaming assistant placeholder.
+        var assistant = ChatMessage(role: .assistant, content: "", state: .streaming)
+        assistant.model = modelKey
+        updated.messages.append(assistant)
+        conversationStore.update(updated, debounce: false)
+
+        // 3. Create the job and stream.
+        let request = Self.makeRequest(conversation: updated, preset: preset,
+                                       assistantID: assistant.id)
+        generating = true
+        lastError = nil
+        statsStore.begin()
+        let task = Task { [weak self] in
+            guard let self else { return }
+            do {
+                let created = try await client.createJob(request)
+                self.lastDeltaIndex[conversationID] = 0
+                await self.stream(conversationID, client: client, jobID: created.jobId, from: 0)
+            } catch let bridgeError as BridgeError {
+                self.fail(conversationID, message: bridgeError.errorDescription ?? "Error")
+            } catch {
+                self.fail(conversationID, message: error.localizedDescription)
+            }
+        }
+        streamTasks[conversationID] = task
+    }
+
+    /// Builds the API request: system prompt from the preset (per-chat
+    /// override wins), then all finished messages before the placeholder.
+    private static func makeRequest(conversation: Conversation, preset: Preset,
+                                    assistantID: UUID) -> ChatJobCreateRequest {
+        var request = ChatJobCreateRequest()
+        request.model = conversation.model
+        request.params = conversation.params ?? (preset.params.isEmpty ? nil : preset.params)
+        request.conversationId = conversation.id.uuidString
+        request.messageId = assistantID.uuidString
+
+        var messages: [ChatRequestMessage] = []
+        let system = conversation.systemPrompt ?? preset.systemPrompt
+        if let system, !system.isEmpty {
+            messages.append(ChatRequestMessage(role: "system", content: .text(system)))
+        }
+        for message in conversation.messages where message.state != .streaming {
+            let text = message.content.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !text.isEmpty else { continue }
+            messages.append(ChatRequestMessage(role: message.role.rawValue,
+                                               content: .text(text)))
+        }
+        request.messages = messages
+        return request
+    }
+
+    // MARK: - Stream
+
+    private func stream(_ conversationID: UUID, client: BridgeClient,
+                        jobID: String, from: Int) async {
+        do {
+            for try await event in client.streamJob(id: jobID, from: from) {
+                if Task.isCancelled { return }
+                switch event {
+                case .delta(let delta):
+                    lastDeltaIndex[conversationID] = delta.i + 1
+                    apply(delta: delta, to: conversationID)
+                case .stats(let payload):
+                    statsStore.update(payload)
+                case .done(let payload):
+                    finish(conversationID, payload: payload)
+                    return
+                case .failed(let message):
+                    fail(conversationID, message: message)
+                    return
+                }
+            }
+            // Stream ended without done/error: keep whatever we received.
+            finish(conversationID, payload: nil)
+        } catch {
+            guard !Task.isCancelled else { return }
+            fail(conversationID, message: (error as? BridgeError)?.errorDescription
+                ?? error.localizedDescription)
+        }
+    }
+
+    private func apply(delta: JobDelta, to conversationID: UUID) {
+        guard var updated = conversationStore.conversation(id: conversationID),
+              let lastIndex = updated.messages.indices.last,
+              updated.messages[lastIndex].role == .assistant,
+              updated.messages[lastIndex].state == .streaming else { return }
+        if let piece = delta.c {
+            updated.messages[lastIndex].content += piece
+        }
+        if let piece = delta.r, !piece.isEmpty {
+            updated.messages[lastIndex].reasoning =
+                (updated.messages[lastIndex].reasoning ?? "") + piece
+        }
+        conversationStore.update(updated)
+    }
+
+    private func finish(conversationID: UUID, payload: JobDonePayload?) {
+        guard var updated = conversationStore.conversation(id: conversationID),
+              let lastIndex = updated.messages.indices.last,
+              updated.messages[lastIndex].role == .assistant else { return }
+        var message = updated.messages[lastIndex]
+        message.state = .done
+        message.content = ThinkSplitter.split(message.content).content
+        if let stats = payload?.stats {
+            message.stats = GenerationStats(
+                ttftMs: stats.ttftMs, tokensPerS: stats.tokensPerS,
+                completionTokens: stats.completionTokens, promptTokens: stats.promptTokens,
+                totalMs: stats.totalMs, tokensEstimated: stats.tokensEstimated ?? false)
+        }
+        statsStore.finish(stats: payload?.stats)
+        updated.messages[lastIndex] = message
+        conversationStore.update(updated, debounce: false)
+        MarkdownCache.clear(id: message.id)
+        endGeneration(conversationID)
+    }
+
+    private func fail(_ conversationID: UUID, message: String) {
+        lastError = message
+        stopMessageState(conversationID, error: message)
+        statsStore.reset()
+        endGeneration(conversationID)
+    }
+
+    private func stopMessageState(_ conversationID: UUID, error: String) {
+        guard var updated = conversationStore.conversation(id: conversationID),
+              let lastIndex = updated.messages.indices.last,
+              updated.messages[lastIndex].role == .assistant else { return }
+        var message = updated.messages[lastIndex]
+        if message.content.isEmpty {
+            message.state = .error(error)
+        } else {
+            message.state = .done
+            message.content = ThinkSplitter.split(message.content).content
+        }
+        updated.messages[lastIndex] = message
+        conversationStore.update(updated, debounce: false)
+        MarkdownCache.clear(id: message.id)
+    }
+
+    // MARK: - Stop / resume
+
+    func stop(_ conversationID: UUID) {
+        guard let conversation = conversationStore.conversation(id: conversationID),
+              let last = conversation.messages.last, let jobID = last.jobId,
+              let client = connectionManager.client else {
+            endGeneration(conversationID)
+            return
+        }
+        streamTasks[conversationID]?.cancel()
+        Task { _ = try? await client.cancelJob(id: jobID) }
+        stopMessageState(conversationID, error: "Stopped")
+        endGeneration(conversationID)
+    }
+
+    /// Re-attaches to a running job (app re-opened mid-generation).
+    func resume(_ conversationID: UUID) {
+        guard streamTasks[conversationID] == nil,
+              let conversation = conversationStore.conversation(id: conversationID),
+              let last = conversation.messages.last, last.state == .streaming,
+              last.role == .assistant, let jobID = last.jobId,
+              let client = connectionManager.client else { return }
+        generating = true
+        statsStore.begin()
+        let from = lastDeltaIndex[conversationID] ?? 0
+        let task = Task { [weak self] in
+            await self?.stream(conversationID, client: client, jobID: jobID, from: from)
+        }
+        streamTasks[conversationID] = task
+    }
+
+    private func endGeneration(_ conversationID: UUID) {
+        streamTasks[conversationID] = nil
+        if streamTasks.isEmpty { generating = false }
+    }
+}
