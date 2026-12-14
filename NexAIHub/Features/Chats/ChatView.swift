@@ -26,6 +26,12 @@ struct ChatView: View {
     @State private var showFileImporter = false
     @State private var attachmentError: String?
 
+    // M5 chunk 3: settings sheet + context meter
+    @State private var showSettings = false
+
+    /// Set by ChatsView so "New chat with summary" can land in the new chat.
+    var openConversation: ((UUID) -> Void)?
+
     private static let bottomID = "chat.bottom"
 
     private var conversation: Conversation? {
@@ -52,10 +58,13 @@ struct ChatView: View {
         }
         .navigationTitle(conversation?.title ?? "Chat")
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar { modelPickerToolbar }
+        .toolbar { settingsToolbar; modelPickerToolbar }
         .environmentObject(speaker)
         .task { await modelStore.refresh() }
         .onAppear { chatController.resume(conversationID) }
+        .sheet(isPresented: $showSettings) {
+            ChatSettingsSheet(conversationID: conversationID)
+        }
     }
 
     // MARK: - Messages
@@ -150,6 +159,14 @@ struct ChatView: View {
             }
             if let error = attachmentError {
                 errorBanner(error)
+            }
+            if let state = contextState,
+               let fraction = ContextMeter.fraction(estimated: state.estimated,
+                                                    limit: state.limit),
+               ContextMeter.overThreshold(fraction) {
+                ContextMeterBanner(fraction: fraction,
+                                   onTrim: { trimOldest(conversation) },
+                                   onNewChatWithSummary: { newChatWithSummary(conversation) })
             }
             if visionWarningVisible {
                 visionWarningBanner
@@ -378,8 +395,51 @@ struct ChatView: View {
     }
 
     private func preset(for conversation: Conversation) -> Preset {
-        PresetLibrary.builtIns.first(where: { $0.id == conversation.presetID })
-            ?? PresetLibrary.defaultPreset
+        PresetLibrary.resolve(conversation)
+    }
+
+    // MARK: - Settings sheet (M5 chunk 3)
+
+    @ToolbarContentBuilder
+    private var settingsToolbar: some ToolbarContent {
+        ToolbarItem(placement: .primaryAction) {
+            Button {
+                Haptics.tap()
+                showSettings = true
+            } label: {
+                Image(systemName: "slider.horizontal.3")
+            }
+            .accessibilityLabel("Chat settings")
+        }
+    }
+
+    /// Estimated prompt tokens + the model's context limit (nil = hidden).
+    private var contextState: (estimated: Int, limit: Int)? {
+        guard let conversation else { return nil }
+        guard let limit = ContextMeter.contextLimit(
+                models: modelStore.models,
+                modelKey: modelStore.modelKey(for: conversation.model)),
+              limit > 0 else { return nil }
+        return (ContextMeter.estimatedTokens(conversation: conversation), limit)
+    }
+
+    private func trimOldest(_ conversation: Conversation) {
+        Haptics.tap()
+        guard let limit = contextState?.limit else { return }
+        var updated = conversation
+        updated.messages = ContextMeter.trimmed(conversation: conversation, limit: limit)
+        conversationStore.update(updated, debounce: false)
+    }
+
+    private func newChatWithSummary(_ conversation: Conversation) {
+        Haptics.tap()
+        let fresh = conversationStore.newConversation(model: conversation.model)
+        chatController.setDraft(ContextMeter.summaryRequest(from: conversation),
+                                for: fresh.id)
+        chatController.send(fresh.id,
+                            preset: PresetLibrary.resolve(conversation),
+                            modelKey: modelStore.modelKey(for: conversation.model))
+        openConversation?(fresh.id)
     }
 
     // MARK: - Model picker (header)

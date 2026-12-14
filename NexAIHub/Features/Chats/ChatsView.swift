@@ -39,7 +39,8 @@ struct ChatsView: View {
             }
             .overlay(alignment: .bottom) { undoBanner }
             .navigationDestination(item: $selectedConversation) { id in
-                ChatView(conversationID: id)
+                ChatView(conversationID: id,
+                         openConversation: { selectedConversation = $0 })
             }
         }
         .task { await modelStore.refresh() }
@@ -67,7 +68,8 @@ struct ChatsView: View {
                 Section {
                     ForEach(section.items) { conversation in
                         NavigationLink {
-                            ChatView(conversationID: conversation.id)
+                            ChatView(conversationID: conversation.id,
+                                     openConversation: { selectedConversation = $0 })
                         } label: {
                             ConversationRowView(conversation: conversation,
                                                modelName: modelName(for: conversation))
