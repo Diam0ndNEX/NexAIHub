@@ -14,23 +14,25 @@
 - [ ] M10 - Final quality pass + README
 
 ## Current milestone
-M4 - Chat core (stores + markdown + chat UI written; CI check pending on the
-chat-UI commit; previous commit 10f47c7 was green - app target compiles).
+M4 - Chat core (all code written; wiring done in 2f2cfe7: stores injected in
+NexAIHubApp, MainTabView uses ChatsView, ChatsView refreshes models on appear.
+Chat-UI commit 257a0d1 Build IPA green - run 49217109988. Awaiting the
+wiring build + the final [test] run).
 
 ## Next step
-M4 finish list:
-1. Wire stores into NexAIHubApp: @StateObject ConversationStore / StatsStore /
-   ModelStore(connectionManager:) / ChatController(conversationStore:statsStore:
-   connectionManager:), inject as environmentObjects, call conversationStore.load()
-   on launch.
-2. MainTabView: replace ChatsPlaceholderView() with ChatsView() (delete the
-   placeholder struct or keep for reference).
-3. CI: push, `gh run view --log-failed` until green (Build IPA + Tests).
-4. Optional: extend MarkdownParserTests/ThinkSplitterTests, ConversationCodecTests
-   already exist (M2).
-5. Then tick M4 in the milestone list.
+1. Check the Build IPA run for 2f2cfe7 (wiring). Green -> commit PROGRESS +
+   `[test]` and push to trigger Tests; M4 done when Tests green.
+2. Then tick M4 in the milestone list and start M5 (chat power features):
+   message actions, presets, attachments, context meter, search extras, voice.
 
 ## Build log
+- (pending) 2f2cfe7 M4 wiring: NexAIHubApp creates ConversationStore/StatsStore/
+  ModelStore/ChatController as shared instances (local constants per
+  SWIFT_PITFALLS #3), injects all as environmentObjects, loads conversations on
+  launch; MainTabView uses ChatsView (placeholder deleted); ChatsView adds
+  `.task { await modelStore.refresh() }`.
+- 257a0d1 M4 chat UI (ChatsView/ChatView/MessageRowView): Build IPA SUCCESS
+  (49217109988). Tests skipped (no [test] in message).
 - (pending) M4 chat UI: Features/Chats/{ChatsView,ChatView,MessageRowView}.swift
   (list + sections + search + undo-delete; streaming chat screen with composer,
   send/stop, jump-to-bottom, model picker, thinking blocks, stats sheet).
