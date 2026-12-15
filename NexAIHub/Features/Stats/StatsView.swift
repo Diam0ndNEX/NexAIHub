@@ -195,7 +195,7 @@ struct BenchmarkView: View {
     }
     
     /// Fixed prompts (TASK.md M6: "fixed prompt (short + medium)").
-    static let cases: [BenchmarkCase] = [
+    private static let cases: [BenchmarkCase] = [
         BenchmarkCase(id: "short", title: "Short prompt",
                       prompt: "List three uses of a laptop GPU in one sentence each."),
         BenchmarkCase(id: "medium", title: "Medium prompt",

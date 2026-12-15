@@ -116,7 +116,7 @@ struct LiveTilesGrid: View {
             value: sample.battery?.percent.map { "\(Int($0))%" } ?? "--",
             subtitle: sample.battery?.charging == true ? "Charging" : nil,
             systemImage: sample.battery?.onAc == true ? "bolt.fill" : "battery.75percent",
-            tint: sample.battery?.percent ?? 100 > 20 ? Theme.success : Theme.warning
+            tint: (sample.battery?.percent ?? 100) > 20 ? Theme.success : Theme.warning
         )
     }
     
