@@ -7,9 +7,16 @@ import Charts
 /// over last N minutes. Segmented control 5 / 10 / 30 min.
 struct HistoryChartsView: View {
     @EnvironmentObject private var systemMonitor: SystemMonitor
-    let windowSeconds: Int
+    
+    /// DESIGN.md: "segmented control 5 / 10 / 30 min".
+    private static let windows: [(label: String, seconds: Int)] = [
+        ("5 min", 300), ("10 min", 600), ("30 min", 1800),
+    ]
     
     @State private var selectedChart = 0
+    @State private var selectedWindow = 1
+    
+    private var windowSeconds: Int { Self.windows[selectedWindow].seconds }
     
     private var filteredHistory: [SystemSample] {
         let cutoff = Date().addingTimeInterval(-Double(windowSeconds))
@@ -28,6 +35,15 @@ struct HistoryChartsView: View {
                 Text("Temp").tag(2)
             }
             .pickerStyle(.segmented)
+            .onChange(of: selectedChart) { _, _ in Haptics.selection() }
+            
+            Picker("Window", selection: $selectedWindow) {
+                ForEach(0..<Self.windows.count, id: \.self) { index in
+                    Text(Self.windows[index].label).tag(index)
+                }
+            }
+            .pickerStyle(.segmented)
+            .onChange(of: selectedWindow) { _, _ in Haptics.selection() }
             
             if filteredHistory.isEmpty {
                 GlassCard {

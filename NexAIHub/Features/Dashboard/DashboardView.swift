@@ -10,6 +10,7 @@ struct DashboardView: View {
     @EnvironmentObject private var connectionManager: ConnectionManager
     @EnvironmentObject private var modelStore: ModelStore
     @EnvironmentObject private var systemMonitor: SystemMonitor
+    @EnvironmentObject private var keepAwakeStore: KeepAwakeStore
     
     @State private var showConnections = false
     
@@ -21,7 +22,7 @@ struct DashboardView: View {
                     loadedModelCard
                     warningsBanner
                     LiveTilesGrid()
-                    HistoryChartsView(windowSeconds: 600)
+                    HistoryChartsView()
                     keepAwakeToggle
                     NavigationLink(destination: StatsRootView()) {
                         HStack {
@@ -49,6 +50,7 @@ struct DashboardView: View {
             .onAppear {
                 systemMonitor.addConsumer()
                 Task { await systemMonitor.loadHistory() }
+                Task { await keepAwakeStore.refresh() }
             }
             .onDisappear {
                 systemMonitor.removeConsumer()
@@ -144,22 +146,20 @@ struct DashboardView: View {
                         .font(.headline)
                     Spacer()
                     Toggle("", isOn: Binding(
-                        get: { systemMonitor.latest?.t != nil },
-                        set: { _ in Task { await toggleKeepAwake() } }
+                        get: { keepAwakeStore.enabled },
+                        set: { newValue in
+                            Haptics.selection()
+                            Task { await keepAwakeStore.set(enabled: newValue) }
+                        }
                     ))
                     .labelsHidden()
                 }
+                if keepAwakeStore.active {
+                    Text("Active while a job runs or the app is in use.")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
             }
-        }
-    }
-    
-    private func toggleKeepAwake() async {
-        guard let client = connectionManager.client else { return }
-        do {
-            let state = try await client.keepAwake()
-            _ = try await client.setKeepAwake(enabled: !state.enabled)
-        } catch {
-            // Silently fail
         }
     }
 }

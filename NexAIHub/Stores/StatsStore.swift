@@ -98,6 +98,22 @@ final class StatsStore: ObservableObject {
         elapsedMs = nil
     }
     
+    /// Records a benchmark run into history (DESIGN.md: results save to
+    /// history so runs can be compared).
+    func recordBenchmark(model: String?, result: (ttftMs: Int?, tokensPerS: Double?,
+                                                completionTokens: Int?, totalMs: Int?)) {
+        let entry = GenerationHistoryEntry(
+            model: model,
+            stats: GenerationStats(
+                ttftMs: result.ttftMs,
+                tokensPerS: result.tokensPerS,
+                completionTokens: result.completionTokens,
+                promptTokens: nil,
+                totalMs: result.totalMs,
+                tokensEstimated: false))
+        addHistory(entry)
+    }
+    
     // MARK: - History
     
     func addHistory(_ entry: GenerationHistoryEntry) {
