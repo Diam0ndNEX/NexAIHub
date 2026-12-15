@@ -89,13 +89,15 @@ struct BatterySample: Codable, Hashable {
     var onAc: Bool?
 }
 
-struct SystemSample: Codable, Hashable {
+struct SystemSample: Codable, Hashable, Identifiable {
     var t: Double?
     var gpu: GpuSample?
     var cpuPct: Double?
     var ramUsedMb: Double?
     var ramTotalMb: Double?
     var battery: BatterySample?
+    
+    var id: Double { t ?? 0 }
 }
 
 struct SystemHistoryResponse: Codable, Hashable {
