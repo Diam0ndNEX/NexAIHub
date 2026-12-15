@@ -173,7 +173,37 @@ struct StatsView: View {
                 Text("Across \(statsStore.history.count) generations.")
                     .font(.caption2)
                     .foregroundStyle(.tertiary)
+                
+                speedChartView
             }
+        }
+    }
+    
+    /// Swift Charts tok/s over the last 50 generations (DESIGN.md "chart of
+    /// tok/s over time").
+    @ViewBuilder
+    private var speedChartView: some View {
+        let points = statsStore.history
+            .suffix(50)
+            .filter { ($0.tokensPerS ?? 0) > 0 }
+            .map { (date: $0.date, value: $0.tokensPerS ?? 0) }
+        if points.count >= 2 {
+            Chart(points, id: \.date) { point in
+                LineMark(x: .value("Time", point.date),
+                         y: .value("tok/s", point.value))
+                    .foregroundStyle(Theme.accentCyan)
+                PointMark(x: .value("Time", point.date),
+                          y: .value("tok/s", point.value))
+                    .foregroundStyle(Theme.accentCyan)
+            }
+            .chartYAxis {
+                AxisMarks(position: .trailing)
+            }
+            .frame(height: 120)
+        } else {
+            Text("Need at least two generations to draw a chart.")
+                .font(.caption2)
+                .foregroundStyle(.tertiary)
         }
     }
 }
