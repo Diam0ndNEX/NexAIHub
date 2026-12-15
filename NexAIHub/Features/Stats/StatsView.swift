@@ -26,42 +26,154 @@ struct StatsRootView: View {
 /// averages (TTFT, tok/s, total tokens), today/this week counters, tok/s
 /// over time chart.
 struct StatsView: View {
-    // Placeholder for now - will be implemented with history persistence
+    @EnvironmentObject private var statsStore: StatsStore
+    
     var body: some View {
         NavigationStack {
             ScrollView {
                 VStack(spacing: Spacing.md) {
-                    GlassCard {
-                        VStack(alignment: .leading, spacing: Spacing.sm) {
-                            Label("Generation history", systemImage: "clock")
-                                .font(.headline)
-                            
-                            Text("Stats will appear here once generations finish.\n\nThe app stores: model, TTFT, tok/s, tokens, duration for every completed message.")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-                    
-                    GlassCard {
-                        VStack(alignment: .leading, spacing: Spacing.sm) {
-                            Label("Speed over time", systemImage: "speedometer")
-                                .font(.headline)
-                            
-                            Chart {
-                                // Placeholder chart
-                            }
-                            .frame(height: 140)
-                            
-                            Text("Tokens per second across recent generations.")
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
-                        }
+                    if statsStore.history.isEmpty {
+                        emptyState
+                    } else {
+                        countersCards
+                        perModelCard
+                        speedChart
                     }
                 }
                 .padding()
             }
             .background(AppBackground())
             .navigationTitle("Stats")
+        }
+    }
+    
+    private var emptyState: some View {
+        GlassCard {
+            VStack(alignment: .leading, spacing: Spacing.sm) {
+                Label("Generation history", systemImage: "clock")
+                    .font(.headline)
+                
+                Text("Stats will appear here once generations finish.\n\nThe app stores: model, TTFT, tok/s, tokens, duration for every completed message.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+    
+    private var countersCards: some View {
+        HStack(spacing: Spacing.sm) {
+            GlassCard {
+                VStack(alignment: .leading, spacing: Spacing.xxs) {
+                    Text("TODAY")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                    Text("\(statsStore.tokensToday().formatted())")
+                        .font(Type.statNumber())
+                        .monospacedDigit()
+                    Text("tokens")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            
+            GlassCard {
+                VStack(alignment: .leading, spacing: Spacing.xxs) {
+                    Text("THIS WEEK")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                    Text("\(statsStore.tokensThisWeek().formatted())")
+                        .font(Type.statNumber())
+                        .monospacedDigit()
+                    Text("tokens")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+    }
+    
+    private var perModelCard: some View {
+        GlassCard {
+            VStack(alignment: .leading, spacing: Spacing.sm) {
+                Label("Per-model averages", systemImage: "cpu")
+                    .font(.headline)
+                
+                let models = statsStore.perModelStats()
+                if models.isEmpty {
+                    Text("No model data yet.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                } else {
+                    ForEach(Array(models.keys).sorted(), id: \.self) { modelKey in
+                        if let stats = models[modelKey] {
+                            modelRow(modelKey: modelKey, stats: stats)
+                        }
+                    }
+                }
+            }
+        }
+    }
+    
+    private func modelRow(modelKey: String, stats: (tokensPerS: Double, ttft: Int, totalTokens: Int)) -> some View {
+        VStack(alignment: .leading, spacing: Spacing.xxs) {
+            Text(modelKey)
+                .font(.caption.bold())
+            HStack(spacing: Spacing.md) {
+                if stats.tokensPerS > 0 {
+                    Label(String(format: "%.1f tok/s", stats.tokensPerS),
+                          systemImage: "speedometer")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+                if stats.ttft > 0 {
+                    Label("\(stats.ttft) ms TTFT", systemImage: "clock")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+                if stats.totalTokens > 0 {
+                    Label("\(stats.totalTokens.formatted()) tokens", systemImage: "number")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+            }
+        }
+        .padding(.vertical, 2)
+    }
+    
+    private var speedChart: some View {
+        GlassCard {
+            VStack(alignment: .leading, spacing: Spacing.sm) {
+                Label("Speed over time", systemImage: "speedometer")
+                    .font(.headline)
+                
+                if let avgTps = statsStore.averageTokensPerS() {
+                    HStack(spacing: Spacing.xs) {
+                        Text("Average:")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        Text(String(format: "%.1f tok/s", avgTps))
+                            .font(.caption.bold())
+                            .foregroundStyle(Theme.accentCyan)
+                    }
+                }
+                
+                if let avgTtft = statsStore.averageTTFT() {
+                    HStack(spacing: Spacing.xs) {
+                        Text("Avg TTFT:")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        Text("\(avgTtft) ms")
+                            .font(.caption.bold())
+                            .foregroundStyle(Theme.warning)
+                    }
+                }
+                
+                Text("Across \(statsStore.history.count) generations.")
+                    .font(.caption2)
+                    .foregroundStyle(.tertiary)
+            }
         }
     }
 }
