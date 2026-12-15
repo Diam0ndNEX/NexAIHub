@@ -65,7 +65,8 @@ final class StatsStore: ObservableObject {
     }
 
     /// Finalizes with the `done` payload stats; falls back to live values.
-    func finish(stats: JobDoneStats?) {
+    /// `modelKey` is recorded in the history entry when known.
+    func finish(stats: JobDoneStats?, modelKey: String? = nil) {
         running = false
         if let stats {
             ttftMs = stats.ttftMs ?? ttftMs
@@ -76,7 +77,7 @@ final class StatsStore: ObservableObject {
         
         // Add to history
         let entry = GenerationHistoryEntry(
-            model: nil, // will be filled by caller if needed
+            model: modelKey,
             stats: GenerationStats(
                 ttftMs: stats?.ttftMs,
                 tokensPerS: stats?.tokensPerS,
@@ -112,7 +113,7 @@ final class StatsStore: ObservableObject {
         historySaveTask = Task.detached(priority: .background) { [weak self] in
             try? await Task.sleep(nanoseconds: 500_000_000) // 0.5s debounce
             guard !Task.isCancelled else { return }
-            self?.saveHistory()
+            await self?.saveHistory()
         }
     }
     

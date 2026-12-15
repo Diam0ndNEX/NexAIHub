@@ -231,7 +231,7 @@ final class ChatController: ObservableObject {
                 completionTokens: stats.completionTokens, promptTokens: stats.promptTokens,
                 totalMs: stats.totalMs, tokensEstimated: stats.tokensEstimated ?? false)
         }
-        statsStore.finish(stats: payload?.stats)
+        statsStore.finish(stats: payload?.stats, modelKey: message.model)
         updated.messages[lastIndex] = message
         conversationStore.update(updated, debounce: false)
         MarkdownCache.clear(id: message.id)
