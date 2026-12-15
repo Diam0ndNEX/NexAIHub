@@ -112,7 +112,10 @@ M6 - Models, Dashboard, Stats, Benchmark (plan chunked like M4/M5):
    power, CPU %, RAM, battery, speed) + HistoryChartsView (Swift Charts)
    + WarningsBanner + keep-awake toggle + StatsRootView link.
    SystemMonitor polls /v1/system every 2 s while Dashboard is visible.
-   Awaiting build check.
+   Build 49459967002 failed (SystemSample not Identifiable) -> fix committed.
 3. Stats tab: WRITTEN (chunk 3) - StatsRootView (tabbed: Stats | Benchmark),
-   StatsView (placeholder with history card + tok/s chart), BenchmarkView
-   (placeholder with "Run benchmark" button). Awaiting build check.
+   StatsView with real data (counters today/week, per-model averages, speed
+   summary), BenchmarkView placeholder. StatsStore now persists generation
+   history (last 5000 entries) with aggregations (averageTokensPerS,
+   averageTTFT, tokensToday, tokensThisWeek, perModelStats).
+   Awaiting build check on fix (SystemSample Identifiable).
