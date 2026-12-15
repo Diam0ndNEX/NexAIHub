@@ -8,6 +8,7 @@ struct NexAIHubApp: App {
     @StateObject private var statsStore: StatsStore
     @StateObject private var modelStore: ModelStore
     @StateObject private var chatController: ChatController
+    @StateObject private var systemMonitor: SystemMonitor
     @Environment(\.scenePhase) private var scenePhase
 
     init() {
@@ -26,6 +27,7 @@ struct NexAIHubApp: App {
         _chatController = StateObject(wrappedValue: ChatController(conversationStore: conversationStore,
                                                                    statsStore: statsStore,
                                                                    connectionManager: connectionManager))
+        _systemMonitor = StateObject(wrappedValue: SystemMonitor(connectionManager: connectionManager))
     }
 
     var body: some Scene {
@@ -37,6 +39,7 @@ struct NexAIHubApp: App {
                 .environmentObject(statsStore)
                 .environmentObject(modelStore)
                 .environmentObject(chatController)
+                .environmentObject(systemMonitor)
                 .preferredColorScheme(settings.themePreference.colorScheme)
                 .onAppear {
                     connectionManager.start()

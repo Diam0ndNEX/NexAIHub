@@ -21,7 +21,7 @@ struct MainTabView: View {
             ModelsView()
                 .tabItem { Label("Models", systemImage: "cpu") }
                 .tag(AppTab.models)
-            DashboardPlaceholderView()
+            DashboardView()
                 .tabItem { Label("Dashboard", systemImage: "gauge.with.dots.needle.67percent") }
                 .tag(AppTab.dashboard)
             FilesPlaceholderView()
