@@ -124,8 +124,6 @@ M6 - Models, Dashboard, Stats, Benchmark (plan chunked like M4/M5):
 ## BLOCKED
 - (nothing)
 
-## Final checklist (M10)
-- (copy section 6 of TASK.md here and tick)
 
 ## Build log
 - a9b0898 M6 chunk 1 fix (ModelRowView.formatBytes): Tests SUCCESS
@@ -135,9 +133,4 @@ M6 - Models, Dashboard, Stats, Benchmark (plan chunked like M4/M5):
   LoadModelSheet; Tests FAILED (49417850110) same cause -> a9b0898.
 - d060345 M6 chunk 1 initial: Build IPA FAILED (49413299465) -
   cannot find ByteFormatter in scope + Color.tertiary type error ->
-  c42956b.
-- dc037b2 [test] re-trigger (acd1fda + acd1fda pair was cancelled in
-  queue): Build IPA SUCCESS (49329061466) + Tests SUCCESS (49329061371)
-  - Executed 74 tests, 0 failures, LAUNCH OK after 10 s. M5 COMPLETE.
-
   c42956b.
