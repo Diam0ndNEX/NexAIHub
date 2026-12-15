@@ -121,11 +121,11 @@ M6 - Models, Dashboard, Stats, Benchmark (plan chunked like M4/M5):
 ## Dropped
 - (optional features removed and why)
 
-## BLOCKED
-- (nothing)
 
+## BLOCKED
 
 ## Build log
+
 - a9b0898 M6 chunk 1 fix (ModelRowView.formatBytes): Tests SUCCESS
   (49419622193) + Build IPA SUCCESS (49419622147). M6 chunk 1 DONE.
 - c42956b M6 chunk 1 fix (ByteFormatter -> formatBytes): Build IPA
