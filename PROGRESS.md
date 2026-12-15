@@ -8,10 +8,11 @@
 - [x] M4 - Chat core (list, streaming jobs, markdown, code, thinking, stats, persistence)
 - [x] M5 - Chat power features (actions, presets, attachments, context meter, search, voice)
       - [test] dc037b2 -> Tests 49329061371 SUCCESS (74 tests, 0 failures)
-- [ ] M6 - Models, Dashboard, Stats, Benchmark
+- [x] M6 - Models, Dashboard, Stats, Benchmark
       - chunk 1 Models: DONE (a9b0898 [test] -> Tests 49419622193 SUCCESS)
-      - chunk 2 Dashboard + chunk 3 Stats: written, build pending (see below)
-      - chunk 4 Benchmark: in progress
+      - chunk 2 Dashboard + chunk 3 Stats: green (Build 49470891019)
+      - chunk 4 Benchmark + polish: green (Build 49473407517 for 502b65e)
+      - final [test] run: this commit
 - [ ] M7 - Files (roots, breadcrumbs, viewer, editor, ask-about-file)
 - [ ] M8 - iPad excellence and polish (shortcuts, drag & drop, states, a11y)
 - [ ] M9 - Sync, offline, extras (conversation sync, notifications, App Intent, settings complete)
@@ -54,13 +55,26 @@ Chunk 3 (Stats) written in 3dab36a:
   StatsView with counters cards (today/week), per-model averages card,
   speed summary card; empty state when no history.
 
-Chunk 4 (Benchmark) NEXT: BenchmarkView still a placeholder. Needs:
-  - StatsStore.finish/statsLine gain a modelKey parameter (ChatController
-    knows the assistant message's model) so history entries carry the model.
-  - BenchmarkView: run short + medium fixed prompts through jobs, live
-    progress (elapsed / TTFT / tok/s), result cards, benchmark history list,
-    delta vs previous run ("+4 %").
+Chunk 4 (Benchmark) DONE in 630f27e + fixes:
+- BenchmarkView real: fixed short + medium prompts, runs each through a
+  bridge job, live progress card (elapsed / TTFT / tok/s), result cards,
+  history card with delta vs previous run ("+4 % faster" / "-2 % slower").
+- StatsStore.recordBenchmark saves results to history; finish() now takes
+  modelKey (ChatController passes message.model) so perModelStats works.
+- Fixes along the way: StatsStore Task.detached needs `await saveHistory()`
+  (build 49462131476), BenchmarkView.cases must be private (49470416996),
+  recordBenchmark tuple conversion (49472719040), battery tint parens.
 
-Build status: 49459967002 FAILED (SystemSample Identifiable) -> fixed in
-2d4bc2b; build 49462131476 (f77c64b, includes the fix) pending/queued -
-check non-blocking. M6 final [test] commit comes after Benchmark lands.
+M6 polish (2df8d83 + 19b3fa5):
+- Stores/KeepAwakeStore.swift: real /v1/keepawake state (enabled/active),
+  refresh on Dashboard appear, toggle writes through set(enabled:); injected
+  in NexAIHubApp. Dashboard toggle no longer uses a placeholder getter.
+- HistoryChartsView: own 5/10/30 min segmented window picker (DESIGN.md),
+  haptics on picker changes; DashboardView calls HistoryChartsView().
+- StatsView: real tok/s over time chart (Swift Charts LineMark + PointMark,
+  last 50 generations) per DESIGN.md "chart of tok/s over time".
+
+Build status: 49473407517 (502b65e) SUCCESS - all M6 code compiles.
+Failed builds fixed: 49459967002 (SystemSample Identifiable), 49462131476
+(async await), 49470416996 (private cases), 49472719040 (tuple), 49473125546
+(pre-tuple-fix). Next: final [test] commit of M6, then M7 Files.
