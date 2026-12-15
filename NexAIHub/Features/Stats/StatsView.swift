@@ -526,7 +526,9 @@ struct BenchmarkView: View {
         if error == nil {
             // Save results to history (DESIGN.md: compare runs).
             for result in results.compactMap({ $0 }) {
-                statsStore.recordBenchmark(model: modelKey, result: result)
+                statsStore.recordBenchmark(model: modelKey,
+                                           result: (result.ttftMs, result.tokensPerS,
+                                                    result.completionTokens, result.totalMs))
             }
             Haptics.success()
         } else {
