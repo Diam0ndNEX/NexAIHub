@@ -20,27 +20,52 @@
         wired into MainTabView / NexAIHubApp / ChatController (staged attachments)
         / ChatsView (openConversationRequest) / Attachments.swift.
       - Build 49816121624 (7b333bb) SUCCESS - first CI run of the M7 code, no fixes needed.
-      - [test] commit: this one.
+      - [test] 5b16e1c; its Tests run 49824135535 found 2 FileViewerTests
+        CRLF failures - fixed in M8 (CodeLines.split rewrite).
+- [x] M8 - iPad excellence and polish
+      - ChatsView: iPad NavigationSplitView (list + chat detail, per-window
+        selection) with iPhone NavigationStack fallback; searchable, Cmd+N
+        new chat, Cmd+K search, connection badge, pull-to-refresh, date
+        sections, swipe pin/rename/delete + undo, context menu, export sheet.
+      - Shortcuts: Cmd+1..4 tabs + Cmd+, settings (MainTabView); Cmd+N/Cmd+K
+        (ChatsView); Cmd+Return send / Cmd+. stop (ChatView).
+      - Multiwindow: per-window AppRouter (RootView) - independent tab +
+        open-conversation state per window.
+      - Drag & drop onto the chat pane (URL/Data/String drop destinations +
+        cyan highlight); Files rows drag FileDragItem JSON; FileStore.readText
+        reads without opening the viewer.
+      - Context menus: chat rows, file rows (Open / Ask about this file /
+        Attach to chat), model rows (Load details / Unload / Copy key);
+        messages already had Copy (M5).
+      - Hover highlights on chat/file/model rows; pull-to-refresh on all tabs.
+      - Motion tokens now honour Reduce Motion; dead placeholder views and
+        unused sheet state removed from MainTabView.
+      - Fixed CodeLines.split CRLF handling (components(separatedBy:
+        .newlines) split CR and LF separately; now CRLF = one boundary).
+      - CI: runs-on switched macos-15 -> macos-latest (queue congestion);
+        [test] commit: this one.
 
 ## Current milestone / Next step
-M7 - Files: DONE. Next: **M8 - iPad excellence and polish** (three-column
-layouts, keyboard shortcuts Cmd+N/Cmd+Return/Cmd+./Cmd+K/Cmd+1..5/Cmd+,,
-multiwindow, drag & drop files/images onto the chat, pointer hover, context
-menus; iPhone: composer above keyboard, swipe actions, haptics, pull to
-refresh; polish: all empty/loading/error/offline states, animations, Dynamic
-Type, VoiceOver, light+dark). Read docs/DESIGN.md section 7 before starting.
+M8 - iPad excellence and polish: DONE (pending CI verdict on the [test]
+commit). Next: **M9 - Sync, offline, notifications, intents, settings**
+(/v1/conversations sync with LWW + tombstones, offline mode, local
+notification on finished background generation, App Intent "Ask Nex AI",
+complete Settings incl. the send-with-Return-on-iPad default from
+DESIGN.md section 6). Then M10 - polish pass, README, final checklist.
 
 ## Known problems / notes
 - CI workflows trigger on push to `main` only; we work on `main` now (user
   allowed commits there), so pushes trigger CI normally.
-- Runner queue can be slow (~15-40 min); check `gh run list --workflow
-  build.yml --limit 1` and poll non-blocking.
+- Runner queue can be slow (15-40+ min, jobs cancelled while queued with
+  zero steps = congestion, not compile errors); switched to macos-latest
+  2026-12-16. A fresh `gh workflow run` dispatch sometimes starts where
+  push-triggered runs stay queued.
 - Root-level Cline debug leftovers: ci-fail.log, fail2.log, fail3.log,
   test_fail.log, testlog.txt, _gitstatus.txt, runs.json (logs + runs.json
   git-ignored; ask before deleting).
 - docs/ARCHITECTURE.md lists a few files folded into others (PresetStore,
   BenchmarkView) - code is the truth.
-- FileViewerView.swift is 419 lines (over the old 400-line convention, under
+- FileViewerView.swift is ~450 lines (over the old 400-line convention, under
   the new ~800-line rule); split only if it grows.
 
 ## Decisions
@@ -54,3 +79,8 @@ Type, VoiceOver, light+dark). Read docs/DESIGN.md section 7 before starting.
 - 2026-12-16: first M7 build attempt (49809697499) was cancelled twice while
   queued (runner congestion), never a compile error; re-dispatched as
   49816121624 -> success.
+- 2026-12-16 (Hermes): M8 approach - iPad split view only for Chats (the
+  "where it makes sense" case); three .dropDestination modifiers (URL/Data/
+  String) instead of onDrop/NSItemProvider (no repo precedent, type-safe);
+  drag payload = FileDragItem JSON over plainText; runs-on macos-latest
+  (user instruction after macos-15 queue congestion).
