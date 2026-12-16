@@ -69,10 +69,31 @@ final class ConversationStore: ObservableObject {
     private let directory: URL
     private var saveTasks: [UUID: Task<Void, Never>] = [:]
 
-    init(directory: URL? = nil) {
+    /// Gateway to the bridge; nil until pairing completes. Sync is a no-op
+    /// without it, so offline edits stay dirty until the bridge returns (M9).
+    private let connectionManager: ConnectionManager?
+
+    // MARK: - Sync state (persisted)
+
+    @Published private(set) var isSyncing = false
+    private var dirtyIDs: Set<UUID> = []
+    private var lastSyncAt: Date?
+
+    private enum SyncDefaults {
+        static let dirtyIDs = "sync.dirtyIDs"
+        static let lastSyncAt = "sync.lastSyncAt"
+    }
+
+    init(directory: URL? = nil, connectionManager: ConnectionManager? = nil) {
         let base = directory ?? Self.defaultDirectory()
         self.directory = base
+        self.connectionManager = connectionManager
         try? FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
+        let defaults = UserDefaults.standard
+        dirtyIDs = Set((defaults.array(forKey: SyncDefaults.dirtyIDs) as? [String] ?? [])
+            .compactMap { UUID(uuidString: $0) })
+        lastSyncAt = (defaults.object(forKey: SyncDefaults.lastSyncAt) as? Double)
+            .map { Date(timeIntervalSince1970: $0) }
     }
 
     private static func defaultDirectory() -> URL {
@@ -135,6 +156,7 @@ final class ConversationStore: ObservableObject {
         var conversation = Conversation(title: "New chat", model: model)
         conversation.updatedAt = Date()
         conversations.insert(conversation, at: 0)
+        markDirty(conversation.id)
         save(conversation, debounce: false)
         return conversation
     }
@@ -148,6 +170,7 @@ final class ConversationStore: ObservableObject {
         } else {
             conversations.insert(updated, at: 0)
         }
+        markDirty(updated.id)
         save(updated, debounce: debounce)
     }
 
@@ -186,6 +209,86 @@ final class ConversationStore: ObservableObject {
         var updated = conversation
         updated.deleted = false
         update(updated)
+    }
+
+    // MARK: - Bridge sync (M9)
+
+    /// Pull remote changes (LWW by updatedAt), then flush dirty conversations.
+    /// Called on foreground and from pull-to-refresh; a no-op when the bridge
+    /// is unreachable, so offline edits simply stay dirty and flush later.
+    func sync() async {
+        guard !isSyncing, let client = connectionManager?.client else { return }
+        isSyncing = true
+        defer { isSyncing = false }
+        await pullChanges(from: client)
+        await pushDirty(via: client)
+    }
+
+    private func pullChanges(from client: BridgeClient) async {
+        let since = lastSyncAt?.timeIntervalSince1970
+        guard let list = try? await client.conversations(since: since) else { return }
+        for item in list.items {
+            guard let id = UUID(uuidString: item.id) else { continue }
+            let remoteDate = Date(timeIntervalSince1970: item.updatedAt)
+            let local = conversation(id: id)
+            if item.deleted == true {
+                // Tombstone: wins unless a strictly newer local edit exists.
+                if ConversationSync.tombstoneKeepsLocal(local: local, tombstonedAt: remoteDate) {
+                    markDirty(id)
+                } else if let local, !local.deleted {
+                    var updated = local
+                    updated.deleted = true
+                    applyRemote(updated)
+                }
+                // No local copy: nothing to remember, the chat stays gone.
+                continue
+            }
+            guard ConversationSync.remoteIsNewer(local: local, updatedAt: remoteDate) else {
+                continue  // local copy is newer (or equal): it wins, stays dirty
+            }
+            if let remote = try? await client.conversation(id: item.id) {
+                applyRemote(remote)
+            }
+        }
+        lastSyncAt = Date(timeIntervalSince1970: list.now)
+        persistSync()
+    }
+
+    private func applyRemote(_ conversation: Conversation) {
+        if let index = conversations.firstIndex(of: conversation) {
+            conversations[index] = conversation
+        } else {
+            conversations.insert(conversation, at: 0)
+        }
+        dirtyIDs.remove(conversation.id)
+        save(conversation, debounce: false)
+        persistSync()
+    }
+
+    private func pushDirty(via client: BridgeClient) async {
+        let pending = conversations
+            .filter { dirtyIDs.contains($0.id) }
+            .sorted { $0.updatedAt < $1.updatedAt }
+        for conversation in pending {
+            do {
+                _ = try await client.putConversation(conversation)
+                dirtyIDs.remove(conversation.id)
+                persistSync()
+            } catch {
+                break  // offline or 409: flush the rest on a later sync
+            }
+        }
+    }
+
+    func markDirty(_ id: UUID) {
+        dirtyIDs.insert(id)
+        persistSync()
+    }
+
+    private func persistSync() {
+        let defaults = UserDefaults.standard
+        defaults.set(dirtyIDs.map { $0.uuidString }, forKey: SyncDefaults.dirtyIDs)
+        defaults.set(lastSyncAt?.timeIntervalSince1970, forKey: SyncDefaults.lastSyncAt)
     }
 
     // MARK: - Persistence

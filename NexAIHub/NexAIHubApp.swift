@@ -19,7 +19,7 @@ struct NexAIHubApp: App {
         // instances that get injected into the views.
         let settings = SettingsStore()
         let connectionManager = ConnectionManager()
-        let conversationStore = ConversationStore()
+        let conversationStore = ConversationStore(connectionManager: connectionManager)
         let statsStore = StatsStore()
         _settings = StateObject(wrappedValue: settings)
         _connectionManager = StateObject(wrappedValue: connectionManager)
@@ -49,7 +49,10 @@ struct NexAIHubApp: App {
                 .preferredColorScheme(settings.themePreference.colorScheme)
                 .onAppear {
                     connectionManager.start()
-                    Task { await connectionManager.probe() }
+                    Task {
+                        await connectionManager.probe()
+                        await conversationStore.sync()
+                    }
                     conversationStore.load()
                 }
                 .onOpenURL { url in
@@ -57,7 +60,10 @@ struct NexAIHubApp: App {
                 }
                 .onChange(of: scenePhase) { _, phase in
                     if phase == .active {
-                        Task { await connectionManager.probe() }
+                        Task {
+                            await connectionManager.probe()
+                            await conversationStore.sync()
+                        }
                     }
                 }
         }

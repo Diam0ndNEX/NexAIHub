@@ -201,6 +201,7 @@ struct ChatsView: View {
         .scrollContentBackground(.hidden)
         .refreshable {
             await modelStore.refresh()
+            await conversationStore.sync()
             conversationStore.load()
         }
     }
