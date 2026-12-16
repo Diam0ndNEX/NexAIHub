@@ -82,9 +82,11 @@ the bridge runs locally.
 - iOS: CI on **push to `main`** — `build.yml` always (~1.5 min, artifact
   `NexAIHub-ipa`); `test.yml` (~7 min, unit tests + 10 s launch check) only when
   the commit message contains `[test]` (or via `workflow_dispatch`).
-- Since we work on `hermes-work` and never push (see §6), trigger CI when a
-  milestone needs verifying: `gh workflow run build.yml [--ref hermes-work]` /
-  `gh workflow run test.yml ...`, or ask the user to merge/push. `gh` is on PATH.
+- macOS arm64 capacity is tight: a run can end "failed" with zero steps and the
+  annotation "The job was not acquired by Runner of type hosted" — that is a
+  GitHub capacity issue, not a code bug (`macos-15` and `macos-latest` share the
+  same pool, so relabelling does not help). Re-dispatch later:
+  `gh workflow run build.yml --ref main` (same for `test.yml`). `gh` is on PATH.
 - Check runs non-blocking: `gh run list --workflow build.yml --limit 1 --json
   databaseId,status,conclusion`, then `gh run view <id> --json status,conclusion`
   while continuing work. Failures: `gh run view <id> --log-failed`, read the
@@ -119,23 +121,9 @@ the bridge runs locally.
 
 ## 5. Milestone status
 
-M0–M6 **done** (M6 final `[test]`: Build 49473407517 green, commit be4ebea).
-
-- M0 pipeline proof ✅  M1 bridge core ✅  M2 bridge extras ✅
-- M3 app foundation ✅  M4 chat core ✅  M5 chat power features ✅
-- M6 models/dashboard/stats/benchmark ✅
-
-**M7 (Files) — in progress, uncommitted-to-main.** Commit d42bd52 "checkpoint
-before Hermes" (current tip of `main` and `hermes-work`) contains the first M7
-pass: `Features/Files/FilesView.swift` + `FileViewerView.swift`,
-`Stores/FileStore.swift`, `Stores/AppRouter.swift`, `FileViewerTests.swift`,
-wired into `MainTabView`/`NexAIHubApp`. Not yet CI-verified (no `[test]` run,
-not pushed). Next step: verify/finish M7 against TASK.md (breadcrumbs, search,
-viewer, editor with `expected_modified`, ask-about-file, attach-to-chat), then
-`[test]` commit.
-
-M8 (iPad polish), M9 (sync/offline/extras), M10 (final pass + README) — not
-started. `README.md` does not exist yet (written in M10, outline in TASK.md §7).
+**`PROGRESS.md` is the single source of truth** for milestone status (done /
+in progress / next / known problems / decisions); it is updated at the end of
+each milestone. Do not copy status into this file — it goes stale.
 
 Root-level leftovers from Cline's debugging: `ci-fail.log`, `fail2.log`,
 `fail3.log`, `test_fail.log`, `testlog.txt`, `_gitstatus.txt`, `runs.json`
@@ -148,9 +136,10 @@ Ask before deleting.
   feature, not after each line.
 - Keep `PROGRESS.md` short (done / in progress / next / known problems); update
   it at the end of each milestone and commit it with the milestone.
-- Commit on the **`hermes-work`** branch after each working milestone with a
-  clear message. **Never push. Never force. Never touch `main`.**
-  (`origin/main` lags at be4ebea; `main` locally = d42bd52.)
+- Commit on **`main`** after each working milestone with a clear message, then
+  **push to `main`** — CI runs on those pushes (build.yml always; test.yml when
+  the message contains `[test]`). Never force-push. (`hermes-work` is retired;
+  it existed from the era when the agent could not touch `main`.)
 - One milestone at a time, in order. Read only the docs the milestone needs.
 - Stop rules (kept, they prevent real mistakes): same error 3 times → rewrite
   that piece simpler; a nice-to-have blocks >5 builds → drop it and note under
