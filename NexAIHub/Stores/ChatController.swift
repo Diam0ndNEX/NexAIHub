@@ -11,6 +11,8 @@ final class ChatController: ObservableObject {
     @Published var drafts: [UUID: String] = [:]
     @Published var lastError: String?
     @Published private(set) var generating = false
+    /// Set by the app's scenePhase; drives the background-finish notification.
+    var isForeground = true
 
     private let conversationStore: ConversationStore
     private let statsStore: StatsStore
@@ -69,6 +71,7 @@ final class ChatController: ObservableObject {
             return
         }
 
+        NotificationService.requestAuthorizationIfNeeded()
         drafts[conversationID] = ""
 
         // 1. Append the user message (+ auto title) and persist immediately.
@@ -253,6 +256,12 @@ final class ChatController: ObservableObject {
         conversationStore.update(updated, debounce: false)
         MarkdownCache.clear(id: message.id)
         endGeneration(conversationID)
+        // A generation that finished while the app was backgrounded gets a
+        // local notification (M9); foreground finishes stay silent.
+        if !isForeground {
+            NotificationService.notify(title: "Nex AI",
+                                       body: "\(updated.title) is ready.")
+        }
     }
 
     private func fail(_ conversationID: UUID, message: String) {

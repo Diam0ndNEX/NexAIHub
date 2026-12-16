@@ -8,6 +8,7 @@ struct NexAIHubApp: App {
     @StateObject private var statsStore: StatsStore
     @StateObject private var modelStore: ModelStore
     @StateObject private var chatController: ChatController
+    @StateObject private var askNexStore: AskNexRequestStore
     @StateObject private var systemMonitor: SystemMonitor
     @StateObject private var keepAwakeStore: KeepAwakeStore
     @StateObject private var fileStore: FileStore
@@ -29,6 +30,7 @@ struct NexAIHubApp: App {
         _chatController = StateObject(wrappedValue: ChatController(conversationStore: conversationStore,
                                                                    statsStore: statsStore,
                                                                    connectionManager: connectionManager))
+        _askNexStore = StateObject(wrappedValue: AskNexRequestStore.shared)
         _systemMonitor = StateObject(wrappedValue: SystemMonitor(connectionManager: connectionManager))
         _keepAwakeStore = StateObject(wrappedValue: KeepAwakeStore(connectionManager: connectionManager))
         _fileStore = StateObject(wrappedValue: FileStore(connectionManager: connectionManager))
@@ -43,6 +45,7 @@ struct NexAIHubApp: App {
                 .environmentObject(statsStore)
                 .environmentObject(modelStore)
                 .environmentObject(chatController)
+                .environmentObject(askNexStore)
                 .environmentObject(systemMonitor)
                 .environmentObject(keepAwakeStore)
                 .environmentObject(fileStore)
@@ -59,6 +62,7 @@ struct NexAIHubApp: App {
                     handlePairURL(url)
                 }
                 .onChange(of: scenePhase) { _, phase in
+                    chatController.isForeground = (phase == .active)
                     if phase == .active {
                         Task {
                             await connectionManager.probe()

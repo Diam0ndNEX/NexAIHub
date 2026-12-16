@@ -12,6 +12,10 @@ enum AppTab: String, CaseIterable, Identifiable {
 /// (Files -> "Ask about this file" opens a chat).
 struct MainTabView: View {
     @EnvironmentObject private var router: AppRouter
+    @EnvironmentObject private var askNex: AskNexRequestStore
+    @EnvironmentObject private var conversationStore: ConversationStore
+    @EnvironmentObject private var chatController: ChatController
+    @EnvironmentObject private var modelStore: ModelStore
 
     var body: some View {
         TabView(selection: $router.tab) {
@@ -47,6 +51,23 @@ struct MainTabView: View {
                 .tag(AppTab.settings)
         }
         .tabViewStyle(.sidebarAdaptable)
+        // "Ask Nex AI" App Intent handoff (M9). Each window that receives the
+        // pending request opens its own chat — with two windows open the
+        // intent effectively starts one chat per window.
+        .onChange(of: askNex.pending) { _, request in
+            guard let request else { return }
+            let conversation = conversationStore.newConversation()
+            router.tab = .chats
+            router.openConversationRequest = conversation.id
+            chatController.setDraft(request.prompt, for: conversation.id)
+            if request.sendNow {
+                chatController.send(conversation.id,
+                                    preset: .defaultPreset,
+                                    modelKey: modelStore.modelKey(for: conversation.model),
+                                    attachments: [])
+            }
+            askNex.clear()
+        }
     }
 }
 
