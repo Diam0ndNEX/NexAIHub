@@ -253,20 +253,24 @@ struct JobListResponse: Codable, Hashable {
 
 // MARK: - Files
 
-struct FileRoot: Codable, Hashable {
+struct FileRoot: Codable, Hashable, Identifiable {
     var name: String
     var writable: Bool
+    
+    var id: String { name }
 }
 
 struct FileRootsResponse: Codable, Hashable {
     var roots: [FileRoot]
 }
 
-struct FileEntry: Codable, Hashable {
+struct FileEntry: Codable, Hashable, Identifiable {
     var name: String
     var dir: Bool
     var size: Int64?
     var modified: Double?
+    
+    var id: String { name }
 }
 
 struct FileListResponse: Codable, Hashable {
@@ -286,7 +290,13 @@ struct FileWriteRequest: Encodable {
     var root: String
     var path: String
     var content: String
+    /// Bridge decoder does NOT convertFromSnakeCase, so spell it out.
     var expectedModified: Double?
+
+    enum CodingKeys: String, CodingKey {
+        case root, path, content
+        case expectedModified = "expected_modified"
+    }
 }
 
 struct FileWriteResponse: Codable, Hashable {

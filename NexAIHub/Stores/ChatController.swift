@@ -38,6 +38,23 @@ final class ChatController: ObservableObject {
     func isGenerating(_ conversationID: UUID) -> Bool {
         generating && streamTasks[conversationID] != nil
     }
+    
+    // MARK: - Staged attachments from the Files tab (M7)
+    
+    /// Attachments staged by FileViewerView ("Attach to chat"). ChatView
+    /// consumes them into its composer on appear / change.
+    @Published var stagedAttachments: [Attachment] = []
+    
+    func stageAttachment(_ attachment: Attachment) {
+        stagedAttachments.append(attachment)
+    }
+    
+    @discardableResult
+    func consumeStagedAttachments() -> [Attachment] {
+        let staged = stagedAttachments
+        stagedAttachments = []
+        return staged
+    }
 
     // MARK: - Send
 

@@ -8,6 +8,7 @@ struct ChatsView: View {
     @EnvironmentObject private var conversationStore: ConversationStore
     @EnvironmentObject private var modelStore: ModelStore
     @EnvironmentObject private var chatController: ChatController
+    @EnvironmentObject private var router: AppRouter
 
     @State private var renaming: Conversation?
     @State private var renameText = ""
@@ -44,6 +45,12 @@ struct ChatsView: View {
             }
         }
         .task { await modelStore.refresh() }
+        .onChange(of: router.openConversationRequest) { _, value in
+            // "Ask about this file" from the Files tab lands here.
+            guard let value else { return }
+            selectedConversation = value
+            router.openConversationRequest = nil
+        }
         .alert("Rename chat", isPresented: renameBinding) {
             TextField("Title", text: $renameText)
             Button("Cancel", role: .cancel) { renaming = nil }

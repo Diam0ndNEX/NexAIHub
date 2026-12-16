@@ -74,7 +74,13 @@ struct ChatView: View {
         .toolbar { settingsToolbar; modelPickerToolbar }
         .environmentObject(speaker)
         .task { await modelStore.refresh() }
-        .onAppear { chatController.resume(conversationID) }
+        .onAppear {
+            chatController.resume(conversationID)
+            consumeStagedAttachments()
+        }
+        .onChange(of: chatController.stagedAttachments.count) { _, _ in
+            consumeStagedAttachments()
+        }
         .sheet(isPresented: $showSettings) {
             ChatSettingsSheet(conversationID: conversationID)
         }

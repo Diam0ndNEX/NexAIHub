@@ -8,13 +8,15 @@ enum AppTab: String, CaseIterable, Identifiable {
 }
 
 /// Main shell: five tabs (sidebar-adaptable on iPad) + connection badge.
+/// Tab selection lives in AppRouter so other tabs can switch it
+/// (Files -> "Ask about this file" opens a chat).
 struct MainTabView: View {
     @EnvironmentObject private var connectionManager: ConnectionManager
-    @State private var tab: AppTab = .chats
+    @EnvironmentObject private var router: AppRouter
     @State private var showConnections = false
 
     var body: some View {
-        TabView(selection: $tab) {
+        TabView(selection: $router.tab) {
             ChatsView()
                 .tabItem { Label("Chats", systemImage: "bubble.left.and.text.bubble.right") }
                 .tag(AppTab.chats)
@@ -24,7 +26,7 @@ struct MainTabView: View {
             DashboardView()
                 .tabItem { Label("Dashboard", systemImage: "gauge.with.dots.needle.67percent") }
                 .tag(AppTab.dashboard)
-            FilesPlaceholderView()
+            FilesView()
                 .tabItem { Label("Files", systemImage: "folder") }
                 .tag(AppTab.files)
             SettingsRootView()
@@ -88,13 +90,5 @@ struct DashboardPlaceholderView: View {
         MilestonePlaceholder(systemImage: "gauge.with.dots.needle.67percent",
                              title: "No stats yet",
                              message: "Live system stats arrive in M6.")
-    }
-}
-
-struct FilesPlaceholderView: View {
-    var body: some View {
-        MilestonePlaceholder(systemImage: "folder",
-                             title: "No files yet",
-                             message: "The file browser arrives in M7.")
     }
 }

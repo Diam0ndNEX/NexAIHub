@@ -330,6 +330,16 @@ struct VoiceInputView: View {
 // MARK: - ChatView helpers (attachments + context actions)
 
 extension ChatView {
+    // MARK: Staged attachments from the Files tab (M7)
+    
+    /// Moves attachments staged by FileViewerView ("Attach to chat") into
+    /// the composer chip row.
+    func consumeStagedAttachments() {
+        let staged = chatController.consumeStagedAttachments()
+        guard !staged.isEmpty else { return }
+        pendingAttachments.append(contentsOf: staged)
+    }
+    
     // MARK: Attachments (M5 chunk 2)
 
     var attachmentMenu: some View {
