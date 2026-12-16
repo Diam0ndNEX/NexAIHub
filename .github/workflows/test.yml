@@ -16,7 +16,13 @@ jobs:
       - run: brew install xcodegen && xcodegen generate
       - name: Pick simulator
         run: |
-          UDID=$(xcrun simctl list devices available -j | python3 -c "
+          # Prefer a device xcodebuild itself accepts: runner images drift
+          # (new device types/runtimes simctl boots but xcodebuild rejects).
+          UDID=$(xcodebuild -project NexAIHub.xcodeproj -scheme NexAIHub \
+                   -showdestinations 2>/dev/null \
+                 | grep "iPhone" | grep -o 'id:[A-F0-9-]*' | head -1 | cut -d: -f2)
+          if [ -z "$UDID" ]; then
+            UDID=$(xcrun simctl list devices available -j | python3 -c "
           import json,sys
           for rt,devs in sorted(json.load(sys.stdin)['devices'].items(), reverse=True):
               if 'iOS' not in rt: continue
@@ -24,8 +30,13 @@ jobs:
                   if d['name'].startswith('iPhone') and d['isAvailable']:
                       print(d['udid']); sys.exit()
           ")
+          fi
+          echo "Picked UDID=$UDID"
+          if [ -n "$UDID" ]; then
+            xcrun simctl boot "$UDID" 2>/dev/null || true
+            xcrun simctl bootstatus "$UDID" -b
+          fi
           echo "UDID=$UDID" >> $GITHUB_ENV
-          xcrun simctl boot "$UDID"; xcrun simctl bootstatus "$UDID" -b
       - name: Unit tests
         run: |
           set -o pipefail

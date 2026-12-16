@@ -1,6 +1,8 @@
 # Swift / SwiftUI pitfalls (read before writing Swift; check when a build fails)
 
-The CI uses Xcode 16.x with the iOS 18.5 SDK, Swift 5 language mode.
+The CI runs on `macos-latest` (Swift 5 language mode, iOS 18+ target). Runner images
+drift: pick the simulator via `xcodebuild -showdestinations` (see test.yml), not a
+hard-coded device — simctl may boot device types xcodebuild's resolver rejects.
 These are real errors seen in earlier projects by this same agent setup, plus common traps.
 
 ## Seen before (fix exactly like this)
