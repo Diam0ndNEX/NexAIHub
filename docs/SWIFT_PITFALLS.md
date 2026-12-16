@@ -65,3 +65,9 @@ These are real errors seen in earlier projects by this same agent setup, plus co
 - `gh run view <id> --log-failed` shows the failing step log.
 - Test job: look for `Test Case ... failed` and the `XCTAssert` line, or `LAUNCH FAILED` (crash at
   start: usually a force unwrap, a missing resource, or an infinite view update loop).
+
+## Strings: grapheme clusters
+- `"\r\n"` is ONE `Character` (a CRLF pair is a single grapheme cluster), so a loop over `String`
+  characters that tests `ch == "\r"` / `ch == "\n"` never sees the halves of a CRLF pair.
+  Split or scan newlines over `unicodeScalars`, and write scalar comparisons with `\u{000D}` /
+  `\u{000A}` escapes so the source stays free of raw control characters.

@@ -258,40 +258,34 @@ struct FileViewerView: View {
 
 /// Pure line splitter for the file viewer (unit tested). Splits on newline
 /// separators, handles CR / CRLF / LF and never drops or reorders content:
-/// `lines.joined(separator: "\n")` always equals the original. CRLF counts
-/// as ONE boundary (a plain `components(separatedBy: .newlines)` would treat
-/// CR and LF separately and leave an empty line after every CRLF).
+/// joining the result with LF always equals the original. CRLF counts as
+/// ONE boundary. Iterates Unicode scalars, NOT Characters: a CRLF pair is a
+/// single grapheme cluster, so a Character loop would never see the CR or
+/// the LF of the pair on its own.
 enum CodeLines {
     static func split(_ text: String) -> [String] {
         var lines: [String] = []
-        var current = ""
-        var index = text.startIndex
-        while index < text.endIndex {
-            let ch = text[index]
-            let next = text.index(after: index)
-            if ch == "\r" {
-                // CRLF is a single boundary; a lone CR is one too.
-                if next < text.endIndex && text[next] == "\n" {
-                    lines.append(current)
-                    current = ""
-                    index = text.index(after: next)
-                    continue
+        var current = String.UnicodeScalarView()
+        var scalars = text.unicodeScalars.makeIterator()
+        while let scalar = scalars.next() {
+            if scalar == "\u{000D}" {
+                lines.append(String(current))
+                current = String.UnicodeScalarView()
+                // Consume a following LF (CRLF = one boundary); otherwise
+                // the scalar belongs to the next line.
+                if let next = scalars.next(), next != "\u{000A}" {
+                    current.append(next)
                 }
-                lines.append(current)
-                current = ""
-                index = next
                 continue
             }
-            if ch == "\n" || ch == "\u{2028}" || ch == "\u{2029}" {
-                lines.append(current)
-                current = ""
-                index = next
+            if scalar == "\u{000A}" || scalar == "\u{2028}" || scalar == "\u{2029}" {
+                lines.append(String(current))
+                current = String.UnicodeScalarView()
                 continue
             }
-            current.append(ch)
-            index = next
+            current.append(scalar)
         }
-        lines.append(current)
+        lines.append(String(current))
         return lines
     }
 }
