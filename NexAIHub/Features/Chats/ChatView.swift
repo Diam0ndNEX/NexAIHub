@@ -68,18 +68,18 @@ struct ChatView: View {
         // M8: drop files / images / text from the Files tab or
         // other apps anywhere on the chat pane. In-app file drags
         // arrive as JSON `FileDragItem` strings (see FileDragItem).
-        .dropDestination(for: URL.self, isTargeted: $isDropTargeted) { urls, _ in
+        .dropDestination(for: URL.self, action: { urls, _ in
             for url in urls { stageDroppedURL(url) }
             return true
-        }
-        .dropDestination(for: Data.self, isTargeted: $isDropTargeted) { dataList, _ in
+        }, isTargeted: { isDropTargeted = $0 })
+        .dropDestination(for: Data.self, action: { dataList, _ in
             for data in dataList { stageImageData(data) }
             return true
-        }
-        .dropDestination(for: String.self, isTargeted: $isDropTargeted) { strings, _ in
+        }, isTargeted: { isDropTargeted = $0 })
+        .dropDestination(for: String.self, action: { strings, _ in
             for text in strings { stageDroppedString(text) }
             return true
-        }
+        }, isTargeted: { isDropTargeted = $0 })
         .overlay {
             if isDropTargeted {
                 RoundedRectangle(cornerRadius: Radii.card, style: .continuous)
