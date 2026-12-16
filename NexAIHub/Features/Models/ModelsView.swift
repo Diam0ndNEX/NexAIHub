@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 // MARK: - ModelsView
 
@@ -83,6 +84,8 @@ struct ModelsView: View {
                 .buttonStyle(.plain)
                 .accessibilityHint(model.loaded == true
                     ? "Open model details" : "Load this model")
+                .hoverEffect(.highlight)
+                .contextMenu { modelMenu(model) }
             }
         }
         .listStyle(.insetGrouped)
@@ -93,6 +96,31 @@ struct ModelsView: View {
                                title: "No results",
                                message: "Nothing matches this search on the laptop.")
             }
+        }
+    }
+
+    /// M8 context menu: load sheet, unload, copy the model key.
+    @ViewBuilder
+    private func modelMenu(_ model: ModelInfo) -> some View {
+        Button {
+            Haptics.tap()
+            loadingModel = model
+        } label: {
+            Label("Load details…", systemImage: "arrow.down.circle")
+        }
+        if model.loaded == true {
+            Button {
+                Haptics.tap()
+                Task { await modelStore.unload(key: model.key) }
+            } label: {
+                Label("Unload", systemImage: "eject")
+            }
+        }
+        Button {
+            UIPasteboard.general.string = model.key
+            Haptics.success()
+        } label: {
+            Label("Copy model key", systemImage: "doc.on.doc")
         }
     }
 }

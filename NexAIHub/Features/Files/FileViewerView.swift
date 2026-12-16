@@ -258,10 +258,41 @@ struct FileViewerView: View {
 
 /// Pure line splitter for the file viewer (unit tested). Splits on newline
 /// separators, handles CR / CRLF / LF and never drops or reorders content:
-/// `lines.joined(separator: "\n")` always equals the original.
+/// `lines.joined(separator: "\n")` always equals the original. CRLF counts
+/// as ONE boundary (a plain `components(separatedBy: .newlines)` would treat
+/// CR and LF separately and leave an empty line after every CRLF).
 enum CodeLines {
     static func split(_ text: String) -> [String] {
-        text.components(separatedBy: CharacterSet.newlines)
+        var lines: [String] = []
+        var current = ""
+        var index = text.startIndex
+        while index < text.endIndex {
+            let ch = text[index]
+            let next = text.index(after: index)
+            if ch == "\r" {
+                // CRLF is a single boundary; a lone CR is one too.
+                if next < text.endIndex && text[next] == "\n" {
+                    lines.append(current)
+                    current = ""
+                    index = text.index(after: next)
+                    continue
+                }
+                lines.append(current)
+                current = ""
+                index = next
+                continue
+            }
+            if ch == "\n" || ch == "\u{2028}" || ch == "\u{2029}" {
+                lines.append(current)
+                current = ""
+                index = next
+                continue
+            }
+            current.append(ch)
+            index = next
+        }
+        lines.append(current)
+        return lines
     }
 }
 
