@@ -1,23 +1,43 @@
 import SwiftUI
+import UIKit
 
-/// Animation constants (DESIGN.md section 3). Respect Reduce Motion at call sites.
+/// Animation constants (DESIGN.md section 3). Every token collapses to an
+/// instant change when the user enabled Reduce Motion, so call sites need
+/// no extra checks.
 enum Motion {
+    private static var reduced: Bool { UIAccessibility.isReduceMotionEnabled }
+
     /// Standard spring used for most UI transitions.
-    static let standardSpring = Animation.spring(response: 0.35, dampingFraction: 0.85)
+    static var standardSpring: Animation {
+        reduced ? .linear(duration: 0) : .spring(response: 0.35, dampingFraction: 0.85)
+    }
     /// Quick snappy animation for small controls.
-    static let snappy = Animation.snappy
+    static var snappy: Animation {
+        reduced ? .linear(duration: 0) : .snappy
+    }
 
     /// New chat message: `.move(edge: .bottom).combined(with: .opacity)`.
-    static let messageInsert: Animation = .spring(response: 0.4, dampingFraction: 0.85)
+    static var messageInsert: Animation {
+        reduced ? .linear(duration: 0) : .spring(response: 0.4, dampingFraction: 0.85)
+    }
 
     /// Pulsing caret shown at the end of a streaming message.
-    static let caretPulse = Animation.easeInOut(duration: 0.9).repeatForever(autoreverses: true)
+    static var caretPulse: Animation {
+        reduced ? .linear(duration: 0)
+                : .easeInOut(duration: 0.9).repeatForever(autoreverses: true)
+    }
 
     /// Skeleton shimmer sweep.
-    static let shimmer = Animation.linear(duration: 1.4).repeatForever(autoreverses: false)
+    static var shimmer: Animation {
+        reduced ? .linear(duration: 0)
+                : .linear(duration: 1.4).repeatForever(autoreverses: false)
+    }
 
     /// Three-dot typing indicator (use per-dot delay for the stagger).
-    static let dotsPulse = Animation.easeInOut(duration: 0.6).repeatForever(autoreverses: true)
+    static var dotsPulse: Animation {
+        reduced ? .linear(duration: 0)
+                : .easeInOut(duration: 0.6).repeatForever(autoreverses: true)
+    }
 }
 
 /// Three dots with staggered scale animation (typing / connecting indicator).

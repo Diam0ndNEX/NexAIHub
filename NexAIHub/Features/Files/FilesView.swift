@@ -193,43 +193,6 @@ struct FilesView: View {
                        })
             .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
-}
-
-// MARK: - BreadcrumbBar
-
-/// Tappable breadcrumb path (root first); the last component is current.
-private struct BreadcrumbBar: View {
-    @EnvironmentObject private var fileStore: FileStore
-    
-    var body: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 6) {
-                ForEach(Array(fileStore.breadcrumbs.enumerated()), id: \.offset) { index, crumb in
-                    if index > 0 {
-                        Image(systemName: "chevron.right")
-                            .font(.caption2)
-                            .foregroundStyle(.tertiary)
-                    }
-                    Button {
-                        fileStore.navigate(toComponent: index)
-                    } label: {
-                        Text(crumb)
-                            .font(.subheadline.weight(
-                                index == fileStore.breadcrumbs.count - 1
-                                    ? .semibold : .regular))
-                            .foregroundStyle(
-                                index == fileStore.breadcrumbs.count - 1
-                                    ? .primary : .secondary)
-                            .lineLimit(1)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Go to \(crumb)")
-                }
-            }
-            .padding(.horizontal, Spacing.md)
-            .padding(.vertical, Spacing.xs)
-        }
-    }
 
     private func fileRowButton(_ entry: FileEntry) -> some View {
         Button {
@@ -238,7 +201,6 @@ private struct BreadcrumbBar: View {
             FileRowView(entry: entry)
         }
         .buttonStyle(.plain)
-        .hoverEffect(.highlight)
     }
 
     private func dragPayload(for entry: FileEntry) -> String {
@@ -303,6 +265,44 @@ private struct BreadcrumbBar: View {
             router.tab = .chats
         }
     }
+}
+
+// MARK: - BreadcrumbBar
+
+/// Tappable breadcrumb path (root first); the last component is current.
+private struct BreadcrumbBar: View {
+    @EnvironmentObject private var fileStore: FileStore
+    
+    var body: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+                ForEach(Array(fileStore.breadcrumbs.enumerated()), id: \.offset) { index, crumb in
+                    if index > 0 {
+                        Image(systemName: "chevron.right")
+                            .font(.caption2)
+                            .foregroundStyle(.tertiary)
+                    }
+                    Button {
+                        fileStore.navigate(toComponent: index)
+                    } label: {
+                        Text(crumb)
+                            .font(.subheadline.weight(
+                                index == fileStore.breadcrumbs.count - 1
+                                    ? .semibold : .regular))
+                            .foregroundStyle(
+                                index == fileStore.breadcrumbs.count - 1
+                                    ? .primary : .secondary)
+                            .lineLimit(1)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Go to \(crumb)")
+                }
+            }
+            .padding(.horizontal, Spacing.md)
+            .padding(.vertical, Spacing.xs)
+        }
+    }
+
 }
 
 // MARK: - FileRowView

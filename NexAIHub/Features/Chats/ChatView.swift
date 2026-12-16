@@ -53,43 +53,51 @@ struct ChatView: View {
         conversationStore.conversation(id: conversationID)
     }
 
+    /// Chat pane: messages + composer, with M8 drag & drop support.
+    /// Extracted from `body` — the chained drop destinations made the
+    /// whole body expression too big for the type checker.
+    @ViewBuilder
+    private func chatPane(_ conversation: Conversation) -> some View {
+        ZStack {
+            AppBackground()
+            VStack(spacing: 0) {
+                messagesList(conversation)
+                composer(conversation)
+            }
+        }
+        // M8: drop files / images / text from the Files tab or
+        // other apps anywhere on the chat pane. In-app file drags
+        // arrive as JSON `FileDragItem` strings (see FileDragItem).
+        .dropDestination(for: URL.self, isTargeted: $isDropTargeted) { urls, _ in
+            for url in urls { stageDroppedURL(url) }
+            return true
+        }
+        .dropDestination(for: Data.self, isTargeted: $isDropTargeted) { dataList, _ in
+            for data in dataList { stageImageData(data) }
+            return true
+        }
+        .dropDestination(for: String.self, isTargeted: $isDropTargeted) { strings, _ in
+            for text in strings { stageDroppedString(text) }
+            return true
+        }
+        .overlay {
+            if isDropTargeted {
+                RoundedRectangle(cornerRadius: Radii.card, style: .continuous)
+                    .strokeBorder(Theme.accentCyan, lineWidth: 2)
+                    .background(
+                        RoundedRectangle(cornerRadius: Radii.card,
+                                         style: .continuous)
+                            .fill(Theme.accentCyan.opacity(0.05)))
+                    .padding(Spacing.xs)
+                    .allowsHitTesting(false)
+            }
+        }
+    }
+
     var body: some View {
         Group {
             if let conversation {
-                ZStack {
-                    AppBackground()
-                    VStack(spacing: 0) {
-                        messagesList(conversation)
-                        composer(conversation)
-                    }
-                }
-                // M8: drop files / images / text from the Files tab or
-                // other apps anywhere on the chat pane. In-app file drags
-                // arrive as JSON `FileDragItem` strings (see FileDragItem).
-                .dropDestination(for: URL.self, isTargeted: $isDropTargeted) { urls, _ in
-                    for url in urls { stageDroppedURL(url) }
-                    return true
-                }
-                .dropDestination(for: Data.self, isTargeted: $isDropTargeted) { dataList, _ in
-                    for data in dataList { stageImageData(data) }
-                    return true
-                }
-                .dropDestination(for: String.self, isTargeted: $isDropTargeted) { strings, _ in
-                    for text in strings { stageDroppedString(text) }
-                    return true
-                }
-                .overlay {
-                    if isDropTargeted {
-                        RoundedRectangle(cornerRadius: Radii.card, style: .continuous)
-                            .strokeBorder(Theme.accentCyan, lineWidth: 2)
-                            .background(
-                                RoundedRectangle(cornerRadius: Radii.card,
-                                                 style: .continuous)
-                                    .fill(Theme.accentCyan.opacity(0.05)))
-                            .padding(Spacing.xs)
-                            .allowsHitTesting(false)
-                    }
-                }
+                chatPane(conversation)
             } else {
                 EmptyStateView(systemImage: "exclamationmark.bubble",
                                title: "Chat not found",

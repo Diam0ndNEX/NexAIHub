@@ -101,9 +101,9 @@ struct ChatsView: View {
     /// start a new one.
     @ViewBuilder
     private var detailPane: some View {
-        if let selectedConversation,
-           conversationStore.conversation(id: selectedConversation) != nil {
-            ChatView(conversationID: selectedConversation,
+        if let selectedID = selectedConversation,
+           conversationStore.conversation(id: selectedID) != nil {
+            ChatView(conversationID: selectedID,
                      openConversation: { selectedConversation = $0 })
         } else {
             EmptyStateView(
