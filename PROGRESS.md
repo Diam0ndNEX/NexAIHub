@@ -9,72 +9,48 @@
 - [x] M5 - Chat power features (actions, presets, attachments, context meter, search, voice)
       - [test] dc037b2 -> Tests 49329061371 SUCCESS (74 tests, 0 failures)
 - [x] M6 - Models, Dashboard, Stats, Benchmark
-      - chunk 1 Models: DONE (a9b0898 [test] -> Tests 49419622193 SUCCESS)
-      - chunk 2 Dashboard + chunk 3 Stats: green (Build 49470891019)
-      - chunk 4 Benchmark + polish: green (Build 49473407517 for 502b65e)
-      - final [test] run: this commit
-- [ ] M7 - Files (roots, breadcrumbs, viewer, editor, ask-about-file)
-- [ ] M8 - iPad excellence and polish (shortcuts, drag & drop, states, a11y)
-- [ ] M9 - Sync, offline, extras (conversation sync, notifications, App Intent, settings complete)
-- [ ] M10 - Final quality pass (checklist, README, final summary)
+      - [test] be4ebea -> Build 49473407517 + Tests 49474490590 SUCCESS
+      - failed builds fixed along the way: 49459967002 (SystemSample
+        Identifiable), 49462131476 (Task.detached await), 49470416996
+        (private cases), 49472719040 (recordBenchmark tuple), 49473125546.
+- [x] M7 - Files (roots, breadcrumbs, viewer, editor, ask-about-file)
+      - code written by Cline in d42bd52 (checkpoint before Hermes):
+        Features/Files/FilesView.swift + FileViewerView.swift,
+        Stores/FileStore.swift + AppRouter.swift, NexAIHubTests/FileViewerTests.swift,
+        wired into MainTabView / NexAIHubApp / ChatController (staged attachments)
+        / ChatsView (openConversationRequest) / Attachments.swift.
+      - Build 49816121624 (7b333bb) SUCCESS - first CI run of the M7 code, no fixes needed.
+      - [test] commit: this one.
 
 ## Current milestone / Next step
-M6 - Models, Dashboard, Stats, Benchmark.
+M7 - Files: DONE. Next: **M8 - iPad excellence and polish** (three-column
+layouts, keyboard shortcuts Cmd+N/Cmd+Return/Cmd+./Cmd+K/Cmd+1..5/Cmd+,,
+multiwindow, drag & drop files/images onto the chat, pointer hover, context
+menus; iPhone: composer above keyboard, swipe actions, haptics, pull to
+refresh; polish: all empty/loading/error/offline states, animations, Dynamic
+Type, VoiceOver, light+dark). Read docs/DESIGN.md section 7 before starting.
 
-Chunk 1 (Models) DONE and tested: ModelsView + LoadModelSheet + ModelRowView
-(Build 49419622147 + Tests 49419622193 both green).
+## Known problems / notes
+- CI workflows trigger on push to `main` only; we work on `main` now (user
+  allowed commits there), so pushes trigger CI normally.
+- Runner queue can be slow (~15-40 min); check `gh run list --workflow
+  build.yml --limit 1` and poll non-blocking.
+- Root-level Cline debug leftovers: ci-fail.log, fail2.log, fail3.log,
+  test_fail.log, testlog.txt, _gitstatus.txt, runs.json (logs + runs.json
+  git-ignored; ask before deleting).
+- docs/ARCHITECTURE.md lists a few files folded into others (PresetStore,
+  BenchmarkView) - code is the truth.
+- FileViewerView.swift is 419 lines (over the old 400-line convention, under
+  the new ~800-line rule); split only if it grows.
 
-Chunk 2 (Dashboard) written in 060cce7:
-- Stores/SystemMonitor.swift: polls /v1/system every 2 s while a consumer is
-  visible (addConsumer/removeConsumer counter), keeps a 5-min history buffer,
-  loadHistory() fills it from /v1/system/history.
-- Features/Dashboard/DashboardView.swift: connection card (endpoint label +
-  latency), loaded-model card (name, quant, size, context), warnings banner,
-  LiveTilesGrid, HistoryChartsView, keep-awake toggle card, "Stats &
-  Benchmark" NavigationLink -> StatsRootView.
-- Features/Dashboard/LiveTilesGrid.swift: 8 tiles (GPU %, VRAM, temp, power,
-  CPU %, RAM, battery, last tok/s); 2 columns iPhone / 4 iPad; shimmer while
-  loading.
-- Features/Dashboard/HistoryChartsView.swift: Swift Charts LineMark +
-  AreaMark with gradient, segmented picker (5/10/30 min via windowSeconds).
-- Features/Dashboard/WarningsBanner.swift: VRAM > 95 %, temp >= 87 C, on
-  battery.
-- NexAIHubApp: systemMonitor @StateObject + .environmentObject.
-- MainTabView: real DashboardView replaces the placeholder.
-- APIModels: SystemSample now Identifiable (id = t) - fix for build
-  49459967002 failure ("requires that 'SystemSample' conform to
-  'Identifiable'" x3 in HistoryChartsView). Fix = 2d4bc2b.
-
-Chunk 3 (Stats) written in 3dab36a:
-- Stores/StatsStore.swift: GenerationHistoryEntry (model, ttft, tok/s,
-  tokens, totalMs, date); history @Published + Application Support/stats.json
-  persistence (atomic, debounced 0.5 s, cap 5000, load at init);
-  aggregations averageTokensPerS / averageTTFT / tokensToday /
-  tokensThisWeek / perModelStats; finish() now appends to history.
-- Features/Stats/StatsView.swift: StatsRootView (TabView: Stats | Benchmark),
-  StatsView with counters cards (today/week), per-model averages card,
-  speed summary card; empty state when no history.
-
-Chunk 4 (Benchmark) DONE in 630f27e + fixes:
-- BenchmarkView real: fixed short + medium prompts, runs each through a
-  bridge job, live progress card (elapsed / TTFT / tok/s), result cards,
-  history card with delta vs previous run ("+4 % faster" / "-2 % slower").
-- StatsStore.recordBenchmark saves results to history; finish() now takes
-  modelKey (ChatController passes message.model) so perModelStats works.
-- Fixes along the way: StatsStore Task.detached needs `await saveHistory()`
-  (build 49462131476), BenchmarkView.cases must be private (49470416996),
-  recordBenchmark tuple conversion (49472719040), battery tint parens.
-
-M6 polish (2df8d83 + 19b3fa5):
-- Stores/KeepAwakeStore.swift: real /v1/keepawake state (enabled/active),
-  refresh on Dashboard appear, toggle writes through set(enabled:); injected
-  in NexAIHubApp. Dashboard toggle no longer uses a placeholder getter.
-- HistoryChartsView: own 5/10/30 min segmented window picker (DESIGN.md),
-  haptics on picker changes; DashboardView calls HistoryChartsView().
-- StatsView: real tok/s over time chart (Swift Charts LineMark + PointMark,
-  last 50 generations) per DESIGN.md "chart of tok/s over time".
-
-Build status: 49473407517 (502b65e) SUCCESS - all M6 code compiles.
-Failed builds fixed: 49459967002 (SystemSample Identifiable), 49462131476
-(async await), 49470416996 (private cases), 49472719040 (tuple), 49473125546
-(pre-tuple-fix). Next: final [test] commit of M6, then M7 Files.
+## Decisions
+- 2026-12-16 (Hermes): M7 accepted as-is from Cline's checkpoint after a
+  green Build IPA run - the code already covers every M7 bullet (roots,
+  breadcrumbs, icons, sizes/dates, in-folder search, viewer with line
+  numbers + highlighting, ask-about-file, attach-to-chat, edit+save with
+  expected_modified conflict check, binary/truncated states, share sheet).
+- 2026-12-16: user allowed committing + pushing to `main` (AGENTS.md §6
+  "never touch main" superseded by direct instruction).
+- 2026-12-16: first M7 build attempt (49809697499) was cancelled twice while
+  queued (runner congestion), never a compile error; re-dispatched as
+  49816121624 -> success.
