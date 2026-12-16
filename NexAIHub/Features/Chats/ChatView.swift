@@ -17,12 +17,14 @@ struct ChatView: View {
     @EnvironmentObject var modelStore: ModelStore
     @EnvironmentObject var chatController: ChatController
     @EnvironmentObject private var statsStore: StatsStore
+    @EnvironmentObject private var fileStore: FileStore
 
     @StateObject private var speaker = MessageSpeaker()
     @StateObject private var voice = VoiceInputController()
 
     @State private var autoFollow = true
     @State private var showJumpButton = false
+    @State private var isDropTargeted = false
 
     // M5 attachments (chunk 2) - internal so ChatView+Attachments can drive
     // them from the extension in Attachments.swift.
@@ -59,6 +61,33 @@ struct ChatView: View {
                     VStack(spacing: 0) {
                         messagesList(conversation)
                         composer(conversation)
+                    }
+                }
+                // M8: drop files / images / text from the Files tab or
+                // other apps anywhere on the chat pane. In-app file drags
+                // arrive as JSON `FileDragItem` strings (see FileDragItem).
+                .dropDestination(for: URL.self, isTargeted: $isDropTargeted) { urls, _ in
+                    for url in urls { stageDroppedURL(url) }
+                    return true
+                }
+                .dropDestination(for: Data.self, isTargeted: $isDropTargeted) { dataList, _ in
+                    for data in dataList { stageImageData(data) }
+                    return true
+                }
+                .dropDestination(for: String.self, isTargeted: $isDropTargeted) { strings, _ in
+                    for text in strings { stageDroppedString(text) }
+                    return true
+                }
+                .overlay {
+                    if isDropTargeted {
+                        RoundedRectangle(cornerRadius: Radii.card, style: .continuous)
+                            .strokeBorder(Theme.accentCyan, lineWidth: 2)
+                            .background(
+                                RoundedRectangle(cornerRadius: Radii.card,
+                                                 style: .continuous)
+                                    .fill(Theme.accentCyan.opacity(0.05)))
+                            .padding(Spacing.xs)
+                            .allowsHitTesting(false)
                     }
                 }
             } else {
@@ -163,6 +192,63 @@ struct ChatView: View {
             .padding(.bottom, Spacing.xs)
             .transition(.scale.combined(with: .opacity))
             .accessibilityLabel("Jump to bottom")
+        }
+    }
+
+    // MARK: - Drag & drop (M8)
+
+    private func stageDroppedURL(_ url: URL) {
+        let accessed = url.startAccessingSecurityScopedResource()
+        defer { if accessed { url.stopAccessingSecurityScopedResource() } }
+        guard !url.hasDirectoryPath else { return }
+        let name = url.lastPathComponent
+        if let type = UTType(filenameExtension: url.pathExtension),
+           type.conforms(to: .image),
+           let data = try? Data(contentsOf: url) {
+            stageImageData(data, name: name)
+            return
+        }
+        if let text = try? String(contentsOf: url, encoding: .utf8) {
+            pendingAttachments.append(Attachment(id: UUID(), kind: .text,
+                                                name: name, text: text, imageFile: nil))
+            Haptics.success()
+        } else {
+            attachmentError = "Can't read \(name)."
+            Haptics.error()
+        }
+    }
+
+    private func stageImageData(_ data: Data, name: String = "Dropped image") {
+        if let attachment = AttachmentVault.saveImage(data, name: name) {
+            pendingAttachments.append(attachment)
+            Haptics.success()
+        } else {
+            Haptics.error()
+        }
+    }
+
+    private func stageDroppedString(_ string: String) {
+        guard !string.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        if let item = FileDragItem.parse(string) {
+            stageDroppedFileItem(item)
+            return
+        }
+        pendingAttachments.append(Attachment(id: UUID(), kind: .text,
+                                            name: "Dropped text", text: string, imageFile: nil))
+        Haptics.success()
+    }
+
+    private func stageDroppedFileItem(_ item: FileDragItem) {
+        Task { @MainActor in
+            guard let text = await fileStore.readText(root: item.root, path: item.path),
+                  !text.isEmpty else {
+                attachmentError = "Can't read \(item.name) from the laptop."
+                Haptics.error()
+                return
+            }
+            pendingAttachments.append(Attachment(id: UUID(), kind: .text,
+                                                name: item.name, text: text, imageFile: nil))
+            Haptics.success()
         }
     }
 
@@ -288,6 +374,7 @@ struct ChatView: View {
                     .foregroundStyle(Theme.danger)
             }
             .buttonStyle(.plain)
+            .keyboardShortcut(".", modifiers: .command)
             .accessibilityLabel("Stop generating")
         } else {
             let draftEmpty = chatController.draft(for: conversationID)
@@ -309,6 +396,7 @@ struct ChatView: View {
             }
             .buttonStyle(.plain)
             .disabled(!canSend || !chatController.isConnected)
+            .keyboardShortcut(.return, modifiers: .command)
             .accessibilityLabel("Send")
         }
     }

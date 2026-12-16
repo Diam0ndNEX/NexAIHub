@@ -55,6 +55,9 @@ struct OnboardingFlowView: View {
 /// Root: onboarding until a connection exists and onboarding is finished.
 struct RootView: View {
     @EnvironmentObject private var connectionManager: ConnectionManager
+    /// Per-window navigation state (M8): every window gets its own tab
+    /// selection and one-shot "open this chat" request.
+    @StateObject private var router = AppRouter()
     @AppStorage("onboarding.done") private var onboardingDone = false
 
     var body: some View {
@@ -65,5 +68,6 @@ struct RootView: View {
                 OnboardingFlowView(onFinished: { onboardingDone = true })
             }
         }
+        .environmentObject(router)
     }
 }

@@ -182,6 +182,19 @@ final class FileStore: ObservableObject {
         readError = failure
     }
     
+    /// Reads a file by root + relative path without touching the viewer
+    /// state (drag & drop onto chats and row context menus, M8).
+    /// Nil when offline or unreadable.
+    func readText(root: String, path: String) async -> String? {
+        guard let client = connectionManager.client else { return nil }
+        do {
+            let response = try await client.fileRead(root: root, path: path)
+            return response.content
+        } catch {
+            return nil
+        }
+    }
+    
     /// Saves the edited content. `expectedModified` gives the conflict check
     /// (409 when the file changed on disk). Returns true on success.
     @discardableResult

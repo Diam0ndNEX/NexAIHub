@@ -18,19 +18,34 @@ struct MainTabView: View {
     var body: some View {
         TabView(selection: $router.tab) {
             ChatsView()
-                .tabItem { Label("Chats", systemImage: "bubble.left.and.text.bubble.right") }
+                .tabItem {
+                    Label("Chats", systemImage: "bubble.left.and.text.bubble.right")
+                        .keyboardShortcut("1", modifiers: .command)
+                }
                 .tag(AppTab.chats)
             ModelsView()
-                .tabItem { Label("Models", systemImage: "cpu") }
+                .tabItem {
+                    Label("Models", systemImage: "cpu")
+                        .keyboardShortcut("2", modifiers: .command)
+                }
                 .tag(AppTab.models)
             DashboardView()
-                .tabItem { Label("Dashboard", systemImage: "gauge.with.dots.needle.67percent") }
+                .tabItem {
+                    Label("Dashboard", systemImage: "gauge.with.dots.needle.67percent")
+                        .keyboardShortcut("3", modifiers: .command)
+                }
                 .tag(AppTab.dashboard)
             FilesView()
-                .tabItem { Label("Files", systemImage: "folder") }
+                .tabItem {
+                    Label("Files", systemImage: "folder")
+                        .keyboardShortcut("4", modifiers: .command)
+                }
                 .tag(AppTab.files)
             SettingsRootView()
-                .tabItem { Label("Settings", systemImage: "gearshape") }
+                .tabItem {
+                    Label("Settings", systemImage: "gearshape")
+                        .keyboardShortcut(",", modifiers: .command)
+                }
                 .tag(AppTab.settings)
         }
         .tabViewStyle(.sidebarAdaptable)

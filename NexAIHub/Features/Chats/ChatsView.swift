@@ -3,12 +3,18 @@ import SwiftUI
 // MARK: - ChatsView
 
 /// Conversation list: search, date sections, new chat, context menu with
-/// pin / rename / delete (+ undo). Tapping a row opens ChatView.
+/// pin / rename / delete (+ undo), swipe pin / delete, pull-to-refresh.
+///
+/// Layout (M8, DESIGN.md section 4): iPad gets a NavigationSplitView with
+/// the list and the chat side by side; iPhone keeps the classic stack and
+/// NavigationLink pushes ChatView. The selection is per-window @State, so
+/// multiple windows each keep their own open chat.
 struct ChatsView: View {
     @EnvironmentObject private var conversationStore: ConversationStore
     @EnvironmentObject private var modelStore: ModelStore
     @EnvironmentObject private var chatController: ChatController
     @EnvironmentObject private var router: AppRouter
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
     @State private var renaming: Conversation?
     @State private var renameText = ""
@@ -16,32 +22,14 @@ struct ChatsView: View {
     @State private var showUndo = false
     @State private var selectedConversation: UUID?
     @State private var exportItem: ExportedChat?
+    @State private var searchPresented = false
 
     var body: some View {
-        NavigationStack {
-            Group {
-                if conversationStore.visibleConversations.isEmpty {
-                    emptyState
-                } else {
-                    conversationList
-                }
-            }
-            .background(AppBackground())
-            .navigationTitle("Chats")
-            .searchable(text: $conversationStore.searchText,
-                        placement: .navigationBarDrawer(displayMode: .always))
-            .toolbar {
-                ToolbarItem(placement: .primaryAction) {
-                    Button(action: newChat) {
-                        Image(systemName: "square.and.pencil")
-                    }
-                    .accessibilityLabel("New chat")
-                }
-            }
-            .overlay(alignment: .bottom) { undoBanner }
-            .navigationDestination(item: $selectedConversation) { id in
-                ChatView(conversationID: id,
-                         openConversation: { selectedConversation = $0 })
+        Group {
+            if horizontalSizeClass == .regular {
+                splitBody
+            } else {
+                stackBody
             }
         }
         .task { await modelStore.refresh() }
@@ -67,6 +55,90 @@ struct ChatsView: View {
         }
     }
 
+    // MARK: - Layouts (M8)
+
+    /// iPad: conversation list | chat, side by side.
+    private var splitBody: some View {
+        NavigationSplitView {
+            sidebar
+        } detail: {
+            detailPane
+        }
+        .navigationSplitViewStyle(.balanced)
+    }
+
+    /// iPhone: classic stack; rows push ChatView.
+    private var stackBody: some View {
+        NavigationStack {
+            sidebar
+                .navigationDestination(item: $selectedConversation) { id in
+                    ChatView(conversationID: id,
+                             openConversation: { selectedConversation = $0 })
+                }
+        }
+    }
+
+    /// Shared sidebar: empty state or the list, with search, toolbar and
+    /// the undo banner.
+    private var sidebar: some View {
+        Group {
+            if conversationStore.visibleConversations.isEmpty {
+                emptyState
+            } else {
+                conversationList
+            }
+        }
+        .background(AppBackground())
+        .navigationTitle("Chats")
+        .searchable(text: $conversationStore.searchText,
+                    isPresented: $searchPresented,
+                    placement: .navigationBarDrawer(displayMode: .always))
+        .toolbar { chatsToolbar }
+        .overlay(alignment: .bottom) { undoBanner }
+    }
+
+    /// Split-view detail: the selected chat, or a placeholder that can
+    /// start a new one.
+    @ViewBuilder
+    private var detailPane: some View {
+        if let selectedConversation,
+           conversationStore.conversation(id: selectedConversation) != nil {
+            ChatView(conversationID: selectedConversation,
+                     openConversation: { selectedConversation = $0 })
+        } else {
+            EmptyStateView(
+                systemImage: "bubble.left.and.text.bubble.right",
+                title: "Select a chat",
+                message: "Pick a conversation, or start a new one.",
+                actionTitle: "New chat",
+                action: newChat)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(AppBackground())
+        }
+    }
+
+    @ToolbarContentBuilder
+    private var chatsToolbar: some ToolbarContent {
+        ToolbarItem(placement: .principal) { ConnectionBadge() }
+        ToolbarItem(placement: .primaryAction) {
+            Button(action: newChat) {
+                Image(systemName: "square.and.pencil")
+            }
+            .keyboardShortcut("n", modifiers: .command)
+            .accessibilityLabel("New chat")
+        }
+        ToolbarItem(placement: .primaryAction) {
+            Button {
+                Haptics.tap()
+                searchPresented = true
+            } label: {
+                Image(systemName: "magnifyingglass")
+            }
+            .keyboardShortcut("k", modifiers: .command)
+            .accessibilityLabel("Search chats")
+        }
+    }
+
     // MARK: - List
 
     private var conversationList: some View {
@@ -74,38 +146,50 @@ struct ChatsView: View {
             ForEach(ConversationSections.build(from: conversationStore.filteredConversations())) { section in
                 Section {
                     ForEach(section.items) { conversation in
-                        NavigationLink {
-                            ChatView(conversationID: conversation.id,
-                                     openConversation: { selectedConversation = $0 })
-                        } label: {
-                            ConversationRowView(conversation: conversation,
-                                               modelName: modelName(for: conversation))
-                        }
-                        .contextMenu {
-                            Button {
-                                conversationStore.togglePin(id: conversation.id)
-                            } label: {
-                                Label(conversation.pinned ? "Unpin" : "Pin",
-                                      systemImage: conversation.pinned ? "pin.slash" : "pin")
+                        chatRow(conversation)
+                            .contextMenu {
+                                Button {
+                                    conversationStore.togglePin(id: conversation.id)
+                                } label: {
+                                    Label(conversation.pinned ? "Unpin" : "Pin",
+                                          systemImage: conversation.pinned ? "pin.slash" : "pin")
+                                }
+                                Button {
+                                    renameText = conversation.title
+                                    renaming = conversation
+                                } label: {
+                                    Label("Rename", systemImage: "text.cursor")
+                                }
+                                Button {
+                                    Haptics.tap()
+                                    exportItem = ExportedChat(conversation: conversation)
+                                } label: {
+                                    Label("Export", systemImage: "square.and.arrow.up")
+                                }
+                                Button(role: .destructive) {
+                                    deleteWithUndo(conversation)
+                                } label: {
+                                    Label("Delete", systemImage: "trash")
+                                }
                             }
-                            Button {
-                                renameText = conversation.title
-                                renaming = conversation
-                            } label: {
-                                Label("Rename", systemImage: "text.cursor")
+                            // M8: swipe pin (leading) and delete (trailing).
+                            .swipeActions(edge: .leading) {
+                                Button {
+                                    Haptics.tap()
+                                    conversationStore.togglePin(id: conversation.id)
+                                } label: {
+                                    Label(conversation.pinned ? "Unpin" : "Pin",
+                                          systemImage: conversation.pinned ? "pin.slash" : "pin")
+                                }
+                                .tint(Theme.accentCyan)
                             }
-                            Button {
-                                Haptics.tap()
-                                exportItem = ExportedChat(conversation: conversation)
-                            } label: {
-                                Label("Export", systemImage: "square.and.arrow.up")
+                            .swipeActions(edge: .trailing) {
+                                Button(role: .destructive) {
+                                    deleteWithUndo(conversation)
+                                } label: {
+                                    Label("Delete", systemImage: "trash")
+                                }
                             }
-                            Button(role: .destructive) {
-                                deleteWithUndo(conversation)
-                            } label: {
-                                Label("Delete", systemImage: "trash")
-                            }
-                        }
                     }
                 } header: {
                     Text(section.title)
@@ -115,6 +199,33 @@ struct ChatsView: View {
         }
         .listStyle(.insetGrouped)
         .scrollContentBackground(.hidden)
+        .refreshable {
+            await modelStore.refresh()
+            conversationStore.load()
+        }
+    }
+
+    /// One row. In the split view a tap drives the selection (detail pane);
+    /// in the stack it pushes ChatView.
+    @ViewBuilder
+    private func chatRow(_ conversation: Conversation) -> some View {
+        let row = ConversationRowView(conversation: conversation,
+                                      modelName: modelName(for: conversation))
+        if horizontalSizeClass == .regular {
+            row
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    Haptics.selection()
+                    selectedConversation = conversation.id
+                }
+        } else {
+            NavigationLink {
+                ChatView(conversationID: conversation.id,
+                         openConversation: { selectedConversation = $0 })
+            } label: {
+                row
+            }
+        }
     }
 
     private var emptyState: some View {
@@ -137,6 +248,7 @@ struct ChatsView: View {
                     .font(.subheadline)
                 Spacer()
                 Button("Undo") {
+                    Haptics.success()
                     conversationStore.undoDelete(id: deleted.id)
                     showUndo = false
                     deletedForUndo = nil
@@ -188,7 +300,8 @@ struct ChatsView: View {
 // MARK: - ConversationRowView
 
 /// List row: title, last-message preview, relative date, model pill,
-/// pin marker and a streaming indicator.
+/// pin marker and a streaming indicator. M8: hover highlight + combined
+/// accessibility element.
 struct ConversationRowView: View {
     let conversation: Conversation
     var modelName: String? = nil
@@ -225,6 +338,8 @@ struct ConversationRowView: View {
             }
         }
         .padding(.vertical, 2)
+        .hoverEffect(.highlight)
+        .accessibilityElement(children: .combine)
     }
 
     private func shortModelName(_ key: String) -> String {

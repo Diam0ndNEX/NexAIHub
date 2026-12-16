@@ -38,6 +38,10 @@ enum FileTypeIcon {
 /// to FileViewerView. State lives in FileStore.
 struct FilesView: View {
     @EnvironmentObject private var fileStore: FileStore
+    @EnvironmentObject private var chatController: ChatController
+    @EnvironmentObject private var conversationStore: ConversationStore
+    @EnvironmentObject private var modelStore: ModelStore
+    @EnvironmentObject private var router: AppRouter
     
     @State private var searchText = ""
     @State private var showConnections = false
@@ -115,12 +119,17 @@ struct FilesView: View {
     
     private var entryList: some View {
         List(visibleEntries) { entry in
-            Button {
-                fileStore.open(entry)
-            } label: {
-                FileRowView(entry: entry)
+            // M8: files are draggable onto the chat pane; the
+            // payload is a JSON FileDragItem (see FileDragItem.swift).
+            Group {
+                if entry.dir {
+                    fileRowButton(entry)
+                } else {
+                    fileRowButton(entry)
+                        .draggable(dragPayload(for: entry))
+                }
             }
-            .buttonStyle(.plain)
+            .contextMenu { fileRowMenu(for: entry) }
         }
         .listStyle(.insetGrouped)
         .scrollContentBackground(.hidden)
@@ -221,6 +230,79 @@ private struct BreadcrumbBar: View {
             .padding(.vertical, Spacing.xs)
         }
     }
+
+    private func fileRowButton(_ entry: FileEntry) -> some View {
+        Button {
+            fileStore.open(entry)
+        } label: {
+            FileRowView(entry: entry)
+        }
+        .buttonStyle(.plain)
+        .hoverEffect(.highlight)
+    }
+
+    private func dragPayload(for entry: FileEntry) -> String {
+        guard let root = fileStore.selectedRoot else { return entry.name }
+        return FileDragItem(root: root.name,
+                            path: fileStore.path(of: entry),
+                            name: entry.name).payload
+    }
+
+    @ViewBuilder
+    private func fileRowMenu(for entry: FileEntry) -> some View {
+        Button {
+            fileStore.open(entry)
+        } label: {
+            Label("Open", systemImage: "doc.text")
+        }
+        if !entry.dir {
+            Button {
+                askAbout(entry)
+            } label: {
+                Label("Ask about this file", systemImage: "sparkles")
+            }
+            Button {
+                attachToChat(entry)
+            } label: {
+                Label("Attach to chat", systemImage: "paperclip")
+            }
+        }
+    }
+
+    /// "Ask about this file" from a list row: new chat with the file
+    /// attached, then switch to the Chats tab (same flow as the viewer).
+    private func askAbout(_ entry: FileEntry) {
+        Haptics.tap()
+        guard let root = fileStore.selectedRoot else { return }
+        let path = fileStore.path(of: entry)
+        Task { @MainActor in
+            guard let text = await fileStore.readText(root: root.name, path: path),
+                  !text.isEmpty else { return }
+            let attachment = Attachment(id: UUID(), kind: .text, name: entry.name,
+                                        text: text, imageFile: nil)
+            let conversation = conversationStore.newConversation(model: modelStore.loadedKey)
+            chatController.setDraft("Tell me about \(entry.name).", for: conversation.id)
+            chatController.stageAttachment(attachment)
+            router.tab = .chats
+            router.openConversationRequest = conversation.id
+        }
+    }
+
+    /// "Attach to chat" from a list row: stages the attachment and
+    /// switches to the Chats tab (consumed when the chat is opened).
+    private func attachToChat(_ entry: FileEntry) {
+        Haptics.tap()
+        guard let root = fileStore.selectedRoot else { return }
+        let path = fileStore.path(of: entry)
+        Task { @MainActor in
+            guard let text = await fileStore.readText(root: root.name, path: path),
+                  !text.isEmpty else { return }
+            chatController.stageAttachment(Attachment(id: UUID(), kind: .text,
+                                                      name: entry.name, text: text,
+                                                      imageFile: nil))
+            router.tab = .chats
+        }
+    }
 }
 
 // MARK: - FileRowView
@@ -252,6 +334,7 @@ struct FileRowView: View {
         }
         .padding(.vertical, 2)
         .accessibilityElement(children: .combine)
+        .hoverEffect(.highlight)
     }
     
     private var subtitle: String {

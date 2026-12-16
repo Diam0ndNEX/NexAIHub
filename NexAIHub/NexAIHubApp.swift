@@ -11,7 +11,6 @@ struct NexAIHubApp: App {
     @StateObject private var systemMonitor: SystemMonitor
     @StateObject private var keepAwakeStore: KeepAwakeStore
     @StateObject private var fileStore: FileStore
-    @StateObject private var router: AppRouter
     @Environment(\.scenePhase) private var scenePhase
 
     init() {
@@ -33,7 +32,6 @@ struct NexAIHubApp: App {
         _systemMonitor = StateObject(wrappedValue: SystemMonitor(connectionManager: connectionManager))
         _keepAwakeStore = StateObject(wrappedValue: KeepAwakeStore(connectionManager: connectionManager))
         _fileStore = StateObject(wrappedValue: FileStore(connectionManager: connectionManager))
-        _router = StateObject(wrappedValue: AppRouter())
     }
 
     var body: some Scene {
@@ -48,7 +46,6 @@ struct NexAIHubApp: App {
                 .environmentObject(systemMonitor)
                 .environmentObject(keepAwakeStore)
                 .environmentObject(fileStore)
-                .environmentObject(router)
                 .preferredColorScheme(settings.themePreference.colorScheme)
                 .onAppear {
                     connectionManager.start()
