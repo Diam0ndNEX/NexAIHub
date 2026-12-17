@@ -134,7 +134,7 @@ struct ConnectionsSheet: View {
                     }
                     .foregroundStyle(.primary)
                     .contextMenu {
-                        Button("Rename\u2026") { renamingConnection = connection }
+                        Button("Rename…") { renamingConnection = connection }
                         Button("Test connection") {
                             Task { await connectionManager.probe() }
                         }
