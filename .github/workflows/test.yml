@@ -20,7 +20,17 @@ jobs:
           # (new device types/runtimes simctl boots but xcodebuild rejects).
           UDID=$(xcodebuild -project NexAIHub.xcodeproj -scheme NexAIHub \
                    -showdestinations 2>/dev/null \
-                 | grep "iPhone" | grep -o 'id:[A-F0-9-]*' | head -1 | cut -d: -f2)
+                 | grep "iPhone" | grep -o 'id:[A-Za-z0-9_-]*' | head -1 | cut -d: -f2)
+          # Runner-image drift can make that grep match a non-UDID token
+          # (e.g. "295057"); only keep it if simctl actually knows the device.
+          if [ -n "$UDID" ] && ! xcrun simctl list devices available -j \
+               | python3 -c "
+          import json,sys
+          udids = {d['udid'] for devs in json.load(sys.stdin)['devices'].values() for d in devs}
+          sys.exit(0 if '$UDID' in udids else 1)
+          "; then
+            UDID=""
+          fi
           if [ -z "$UDID" ]; then
             UDID=$(xcrun simctl list devices available -j | python3 -c "
           import json,sys

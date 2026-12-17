@@ -6,7 +6,7 @@ import AVFoundation
 /// Read-aloud for message rows (M5): AVSpeechSynthesizer, one message at a
 /// time. Toggling the same message stops it.
 @MainActor
-final class MessageSpeaker: ObservableObject, AVSpeechSynthesizerDelegate {
+final class MessageSpeaker: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
     @Published private(set) var speakingID: UUID?
 
     private let synthesizer = AVSpeechSynthesizer()
