@@ -393,10 +393,12 @@ struct BenchmarkView: View {
                     Text("No benchmark runs yet.").font(.caption).foregroundStyle(.secondary)
                 } else {
                     ForEach(Array(runs.enumerated()), id: \.element.id) { position, entry in
+                        // `runs` is newest-first, so the chronologically
+                        // previous run for a row sits one position below it.
                         historyRow(entry: entry,
-                                   delta: position > 0
+                                   delta: position < runs.count - 1
                                        ? deltaString(current: entry.tokensPerS ?? 0,
-                                                     previous: runs[position - 1].tokensPerS ?? 0)
+                                                     previous: runs[position + 1].tokensPerS ?? 0)
                                        : nil)
                     }
                 }

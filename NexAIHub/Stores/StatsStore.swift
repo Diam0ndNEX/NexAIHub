@@ -65,26 +65,27 @@ final class StatsStore: ObservableObject {
     }
 
     /// Finalizes with the `done` payload stats; falls back to live values.
-    /// `modelKey` is recorded in the history entry when known.
+    /// `modelKey` is recorded in the history entry when known. A nil `stats`
+    /// (stream ended without a done payload, e.g. after stop) only clears the
+    /// live chip — no history entry is recorded for it.
     func finish(stats: JobDoneStats?, modelKey: String? = nil) {
         running = false
-        if let stats {
-            ttftMs = stats.ttftMs ?? ttftMs
-            tokensPerS = stats.tokensPerS ?? tokensPerS
-            tokens = stats.completionTokens ?? tokens
-            elapsedMs = stats.totalMs ?? elapsedMs
-        }
-        
+        guard let stats else { return }
+        ttftMs = stats.ttftMs ?? ttftMs
+        tokensPerS = stats.tokensPerS ?? tokensPerS
+        tokens = stats.completionTokens ?? tokens
+        elapsedMs = stats.totalMs ?? elapsedMs
+
         // Add to history
         let entry = GenerationHistoryEntry(
             model: modelKey,
             stats: GenerationStats(
-                ttftMs: stats?.ttftMs,
-                tokensPerS: stats?.tokensPerS,
-                completionTokens: stats?.completionTokens,
+                ttftMs: stats.ttftMs,
+                tokensPerS: stats.tokensPerS,
+                completionTokens: stats.completionTokens,
                 promptTokens: nil,
-                totalMs: stats?.totalMs,
-                tokensEstimated: stats?.tokensEstimated ?? false
+                totalMs: stats.totalMs,
+                tokensEstimated: stats.tokensEstimated ?? false
             )
         )
         addHistory(entry)

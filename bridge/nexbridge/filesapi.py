@@ -92,7 +92,8 @@ def read_text(path: str, max_bytes: int) -> dict:
                     "modified": stat.st_mtime, "language": language_of(path),
                     "truncated": False}
         if size > max_bytes:
-            data = handle.read(max_bytes)
+            # Cap TOTAL content at max_bytes (head already holds 8192 bytes).
+            data = head + handle.read(max(0, max_bytes - len(head)))
             truncated = True
         else:
             handle.seek(0)

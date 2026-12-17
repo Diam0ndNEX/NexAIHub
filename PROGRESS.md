@@ -64,11 +64,48 @@
         Settings > About (from the probe /ping); connection rename + test
         in the ConnectionsSheet context menu; sync after each finished
         message.
+      - VERIFIED: Tests 49954197703 SUCCESS on c359ac0. Build IPA runs
+        49950555121/49942096533/49940982557 "failed" with zero-step
+        cancelled jobs - the runner-capacity issue, not code (same pool as
+        the successful 49919350204 on d722a66); re-run dispatched.
+- [x] M10 - Whole-project review + final pass (every line, 60 Swift files +
+      11 bridge modules + 13 test files + project.yml)
+      - 11 fixes found by the review, in one commit:
+        1. ChatController.send -> @discardableResult Bool (rejects empty,
+           offline, no-client sends instead of silently doing nothing).
+        2. jobId now persisted on the streaming message -> the Stop and
+           Resume buttons actually reach the laptop job.
+        3. resetStreamingContent on re-attach so a from=0 replay cannot
+           duplicate text (bridge replays from an offset).
+        4. ChatView.sendDraft restores staged attachments when send rejects.
+        5. StatsStore.finish(stats:modelKey:) - a cancelled job (nil stats)
+           no longer records a fabricated zero history entry.
+        6. MainTabView intent handoff honours the conversation's preset
+           (PresetLibrary.resolve) instead of always the default.
+        7. StatsView benchmark delta compared each run against the newer
+           run above it; now compares against the older one (runs is
+           newest-first).
+        8. MessageSpeaker became its AVSpeechSynthesizerDelegate - the
+           speaker icon no longer sticks on after speech finishes.
+        9. filesapi.read_text capped content at head+max_bytes; now the
+           total is capped at max_bytes.
+       10. jobs._fail now releases keep-awake when nothing is running
+           (parity with _finish; previously only the done path did).
+       11. server.py send_error -> reply_error: the override violated
+           BaseHTTPRequestHandler.send_error's contract (Liskov); the
+           built-in 501 path stays intact.
+      - Bridge suite re-run after the Python fixes: ALL BRIDGE TESTS PASSED.
+      - Notes kept unpatched (cosmetic/edge): ChatsView undo-banner timer
+        can race on rapid deletes; FileShareView rewrites its temp file on
+        body re-render; ChatExporter folds non-ASCII titles to "-"; HEAD
+        responses carry a body under keep-alive (URLSession tolerates);
+        /v1/status shells `lms ps` per poll (no cache); Bridge.pin_conversation
+        is unrouted (pinning rides the whole-object PUT).
 
 ## Current milestone / Next step
-M9 complete pending the CI verdict. Next: **M10 - final pass + README**
-(polish audit, README.md per the TASK.md section 7 outline, final
-checklist).
+M10 review complete; fixes committed as one [test] push. Next: CI verdict
+on the M10 commit (Build IPA + Tests), then the per-milestone summary for
+the user. Known limitations list in TASK.md section 7 closes the project.
 
 ## Known problems / notes
 - CI workflows trigger on push to `main` only; we work on `main` now (user

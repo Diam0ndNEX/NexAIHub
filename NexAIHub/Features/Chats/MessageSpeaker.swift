@@ -6,10 +6,14 @@ import AVFoundation
 /// Read-aloud for message rows (M5): AVSpeechSynthesizer, one message at a
 /// time. Toggling the same message stops it.
 @MainActor
-final class MessageSpeaker: ObservableObject {
+final class MessageSpeaker: ObservableObject, AVSpeechSynthesizerDelegate {
     @Published private(set) var speakingID: UUID?
 
     private let synthesizer = AVSpeechSynthesizer()
+
+    init() {
+        synthesizer.delegate = self
+    }
 
     func toggle(_ message: ChatMessage) {
         if speakingID == message.id {
@@ -28,5 +32,17 @@ final class MessageSpeaker: ObservableObject {
     func stop() {
         synthesizer.stopSpeaking(at: .immediate)
         speakingID = nil
+    }
+
+    // MARK: - AVSpeechSynthesizerDelegate
+
+    nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer,
+                                       didFinish utterance: AVSpeechUtterance) {
+        Task { @MainActor [weak self] in self?.speakingID = nil }
+    }
+
+    nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer,
+                                       didCancel utterance: AVSpeechUtterance) {
+        Task { @MainActor [weak self] in self?.speakingID = nil }
     }
 }

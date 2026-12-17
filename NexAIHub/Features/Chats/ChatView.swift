@@ -412,10 +412,13 @@ struct ChatView: View {
         Haptics.tap()
         let attachments = pendingAttachments
         pendingAttachments = []
-        chatController.send(conversationID,
-                            preset: preset(for: conversation),
-                            modelKey: modelStore.modelKey(for: conversation.model),
-                            attachments: attachments)
+        if !chatController.send(conversationID,
+                                preset: preset(for: conversation),
+                                modelKey: modelStore.modelKey(for: conversation.model),
+                                attachments: attachments) {
+            // Rejected (e.g. offline): keep the attachments for a retry.
+            pendingAttachments = attachments
+        }
     }
 
     private var draftBinding: Binding<String> {

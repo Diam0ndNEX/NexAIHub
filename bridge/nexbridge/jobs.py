@@ -190,6 +190,9 @@ class JobManager:
             job.error = message
             job.stats = self._final_stats(job)
             job.cond.notify_all()
+        # Mirror _finish: release keep-awake when nothing is left running.
+        if self.keepawake is not None and self.running_count() == 0:
+            self.keepawake.force_active(False)
 
     def _finish(self, job: Job, state: str) -> None:
         with job.cond:

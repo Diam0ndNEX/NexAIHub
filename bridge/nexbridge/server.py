@@ -340,7 +340,10 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
-    def send_error(self, status: int, code: str, message: str, extra: dict | None = None) -> None:
+    def reply_error(self, status: int, code: str, message: str = "",
+                    extra: dict | None = None) -> None:
+        # Distinct name: BaseHTTPRequestHandler.send_error(code, message)
+        # stays intact for the built-in paths (e.g. 501 unsupported method).
         payload = {"error": code, "message": message}
         if extra:
             payload.update(extra)
@@ -391,15 +394,15 @@ class Handler(BaseHTTPRequestHandler):
                 self._route_pair(bridge)
                 return
             if not self.authorized():
-                self.send_error(401, "unauthorized", "missing or wrong token")
+                self.reply_error(401, "unauthorized", "missing or wrong token")
                 return
             self._route_authed(bridge, method, path)
         except ApiError as exc:
-            self.send_error(exc.status, exc.code, exc.message, exc.extra)
+            self.reply_error(exc.status, exc.code, exc.message, exc.extra)
         except BrokenPipeError:
             pass
         except Exception as exc:  # noqa: BLE001 - never kill a worker thread
-            self.send_error(500, "internal", "internal error: %s" % exc)
+            self.reply_error(500, "internal", "internal error: %s" % exc)
         finally:
             if head:
                 try:
@@ -460,7 +463,7 @@ class Handler(BaseHTTPRequestHandler):
         elif path.startswith("/v1/conversations/"):
             self._route_conversation(bridge, method, path[len("/v1/conversations/"):])
         else:
-            self.send_error(404, "not_found", "no such endpoint: %s %s" % (method, path))
+            self.reply_error(404, "not_found", "no such endpoint: %s %s" % (method, path))
 
     def _route_ping(self, bridge: Bridge) -> None:
         self.send_json(200, {"app": "nex-bridge", "version": VERSION,
@@ -484,7 +487,7 @@ class Handler(BaseHTTPRequestHandler):
             except ValueError:
                 from_i = 0
             if not _JOB_ID_RE.match(job_id):
-                self.send_error(404, "not_found", "job not found")
+                self.reply_error(404, "not_found", "job not found")
                 return
             self.send_sse(bridge.jobs.stream(job_id, from_i))
         elif rest.endswith("/cancel"):
@@ -493,7 +496,7 @@ class Handler(BaseHTTPRequestHandler):
         elif _JOB_ID_RE.match(rest):
             self.send_json(200, bridge.job(rest))
         else:
-            self.send_error(404, "not_found", "no such endpoint")
+            self.reply_error(404, "not_found", "no such endpoint")
 
     def _route_conversation(self, bridge: Bridge, method: str, conv_id: str) -> None:
         if method == "GET":
@@ -503,7 +506,7 @@ class Handler(BaseHTTPRequestHandler):
         elif method == "DELETE":
             self.send_json(200, bridge.delete_conversation(conv_id))
         else:
-            self.send_error(404, "not_found", "no such endpoint")
+            self.reply_error(404, "not_found", "no such endpoint")
 
 
 def run(port: int | None = None, data_dir: str | None = None,

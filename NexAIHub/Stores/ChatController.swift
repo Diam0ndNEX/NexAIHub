@@ -60,15 +60,18 @@ final class ChatController: ObservableObject {
 
     // MARK: - Send
 
+    /// Returns false when the send was rejected (e.g. offline) so the caller
+    /// can restore what it had already taken out of the composer.
+    @discardableResult
     func send(_ conversationID: UUID, preset: Preset, modelKey: String?,
-              attachments: [Attachment] = []) {
+              attachments: [Attachment] = []) -> Bool {
         let text = (drafts[conversationID] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty || !attachments.isEmpty else { return }
-        guard let conversation = conversationStore.conversation(id: conversationID) else { return }
+        guard !text.isEmpty || !attachments.isEmpty else { return false }
+        guard let conversation = conversationStore.conversation(id: conversationID) else { return false }
         guard connectionManager.linkState.isConnected,
               let client = connectionManager.client else {
             lastError = BridgeError.offline.errorDescription
-            return
+            return false
         }
 
         NotificationService.requestAuthorizationIfNeeded()
@@ -87,6 +90,7 @@ final class ChatController: ObservableObject {
 
         // 2. Append the placeholder and start the job.
         startJob(conversationID, preset: preset, modelKey: modelKey)
+        return true
     }
 
     /// Appends the streaming assistant placeholder, builds the request and
@@ -117,6 +121,7 @@ final class ChatController: ObservableObject {
             do {
                 let created = try await client.createJob(request)
                 self.lastDeltaIndex[conversationID] = 0
+                self.attachJobId(conversationID, jobId: created.jobId)
                 await self.stream(conversationID, client: client, jobID: created.jobId, from: 0)
             } catch let bridgeError as BridgeError {
                 self.fail(conversationID, message: bridgeError.errorDescription ?? "Error")
@@ -291,16 +296,39 @@ final class ChatController: ObservableObject {
 
     // MARK: - Stop / resume
 
+    /// Persists the bridge's job id on the streaming placeholder so stop()
+    /// can cancel the job and resume() can re-attach after an app restart.
+    private func attachJobId(_ conversationID: UUID, jobId: String) {
+        guard var updated = conversationStore.conversation(id: conversationID),
+              let lastIndex = updated.messages.indices.last,
+              updated.messages[lastIndex].state == .streaming else { return }
+        updated.messages[lastIndex].jobId = jobId
+        conversationStore.update(updated, debounce: false)
+    }
+
+    /// Drops the partial text of a streaming message. Used when resume()
+    /// replays a job from delta 0 — otherwise re-applied deltas would
+    /// duplicate the text that is already persisted.
+    private func resetStreamingContent(_ conversationID: UUID) {
+        guard var updated = conversationStore.conversation(id: conversationID),
+              let lastIndex = updated.messages.indices.last,
+              updated.messages[lastIndex].state == .streaming else { return }
+        updated.messages[lastIndex].content = ""
+        updated.messages[lastIndex].reasoning = nil
+        conversationStore.update(updated, debounce: false)
+    }
+
     func stop(_ conversationID: UUID) {
-        guard let conversation = conversationStore.conversation(id: conversationID),
-              let last = conversation.messages.last, let jobID = last.jobId,
-              let client = connectionManager.client else {
-            endGeneration(conversationID)
-            return
-        }
+        // Always stop listening to the stream; ask the bridge to cancel the
+        // job too so the laptop stops generating (needs the persisted job id).
         streamTasks[conversationID]?.cancel()
-        Task { _ = try? await client.cancelJob(id: jobID) }
+        if let conversation = conversationStore.conversation(id: conversationID),
+           let last = conversation.messages.last, let jobID = last.jobId,
+           let client = connectionManager.client {
+            Task { _ = try? await client.cancelJob(id: jobID) }
+        }
         stopMessageState(conversationID, error: "Stopped")
+        statsStore.reset()
         endGeneration(conversationID)
     }
 
@@ -314,6 +342,9 @@ final class ChatController: ObservableObject {
         generating = true
         statsStore.begin()
         let from = lastDeltaIndex[conversationID] ?? 0
+        if from == 0 {
+            resetStreamingContent(conversationID)
+        }
         let task = Task { [weak self] in
             guard let self else { return }
             await self.stream(conversationID, client: client, jobID: jobID, from: from)
