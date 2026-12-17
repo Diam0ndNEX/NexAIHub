@@ -95,6 +95,56 @@ def unit_tests() -> None:
             check("junction inside root allowed",
                   filesapi.safe_join(root, "in_link/inside.txt") is not None)
 
+    # --- cancel closes the upstream stream during a long wait (M11) ---
+    # A mock upstream that goes quiet for 2 s before its first SSE line, then
+    # streams slowly. Cancelling at ~0.3 s must stop the read well before the
+    # first line would arrive; the old blocking read would wait the full 2 s.
+    import threading
+    import time
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    from nexbridge.lmstudio import LMStudio
+
+    class SlowSSEHandler(BaseHTTPRequestHandler):
+        def do_POST(self):
+            try:
+                length = int(self.headers.get("Content-Length", 0))
+                self.rfile.read(length)
+                self.send_response(200)
+                self.send_header("Content-Type", "text/event-stream")
+                self.end_headers()
+                time.sleep(2.0)  # long quiet wait (the cancel window)
+                for i in range(40):
+                    self.wfile.write(('data: {"choices":[{"delta":{"content":"tok%d"}}]}\n\n'
+                                      % i).encode("utf-8"))
+                    self.wfile.flush()
+                    time.sleep(0.1)
+                self.wfile.write(b"data: [DONE]\n\n")
+            except OSError:  # client cancelled and closed the connection
+                pass
+
+        def log_message(self, format, *args):
+            pass
+
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), SlowSSEHandler)
+    srv.daemon_threads = True
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    lm = LMStudio({"lmstudio_url":
+                   "http://127.0.0.1:%d" % srv.server_address[1]}, fake=False)
+    stop = threading.Event()
+    threading.Thread(target=lambda: (time.sleep(0.3), stop.set()),
+                     daemon=True).start()
+    chunks = []
+    t0 = time.time()
+    for chunk in lm.chat_stream("mock-model",
+                                [{"role": "user", "content": "hi"}], {},
+                                should_stop=stop.is_set):
+        chunks.append(chunk)
+    cancel_elapsed = time.time() - t0
+    check("cancel during long wait stops upstream reads",
+          cancel_elapsed < 1.0 and len(chunks) == 0,
+          "elapsed=%.2fs chunks=%d" % (cancel_elapsed, len(chunks)))
+    srv.shutdown()
+
 
 def call(method: str, path: str, token: str | None = None, body=None, timeout=60):
     headers = {}
@@ -286,23 +336,29 @@ def main() -> int:
         check("GET /v1/chat/jobs (recent)",
               status_code == 200 and len(recent.get("jobs", [])) >= 1)
 
-        # Cancel a new job quickly.
+        # Cancel a new job during its first-token wait (M11): the worker must
+        # notice the cancel before the fake TTFT (~0.6 s) elapses and the job
+        # must carry no deltas.
         status_code, job2 = call("POST", "/v1/chat/jobs", token,
                                  {"model": "fakellm_vision7b",
                                   "messages": [{"role": "user", "content": "long"}]})
         job_id2 = job2.get("job_id")
+        t_cancel = time.time()
         status_code, cancel = call("POST", "/v1/chat/jobs/%s/cancel" % job_id2, token)
         check("cancel accepted", status_code == 200)
-        # Poll: the worker only notices the cancel after the fake TTFT (~0.6 s).
         cancelled_state = None
+        cancelled = {}
         for _ in range(20):
             status_code, cancelled = call("GET", "/v1/chat/jobs/" + job_id2, token)
             cancelled_state = cancelled.get("state")
             if cancelled_state in ("done", "error", "cancelled"):
                 break
             time.sleep(0.25)
-        check("cancel job", status_code == 200 and cancelled_state == "cancelled",
-              str(cancelled_state))
+        cancel_latency = time.time() - t_cancel
+        check("cancel before first token (< TTFT, no deltas)",
+              status_code == 200 and cancelled_state == "cancelled"
+              and cancel_latency < 0.55 and cancelled.get("content") == "",
+              "state=%s latency=%.2fs" % (cancelled_state, cancel_latency))
 
         status_code, roots = call("GET", "/v1/files/roots", token)
         check("GET /v1/files/roots (one project root)",

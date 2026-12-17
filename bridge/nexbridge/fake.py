@@ -105,7 +105,15 @@ def fake_chat_stream(messages: list, params: dict, should_stop=None):
     def stopped() -> bool:
         return bool(should_stop and should_stop())
 
-    time.sleep(_TTFT_S)
+    # Sleep in slices so a cancel is noticed before the first token (M11).
+    deadline = time.time() + _TTFT_S
+    while True:
+        if stopped():
+            return
+        remaining = deadline - time.time()
+        if remaining <= 0:
+            break
+        time.sleep(min(0.05, remaining))
     for piece in _split_chunks(_REASONING_TEXT, _REASONING_CHUNKS):
         if stopped():
             return

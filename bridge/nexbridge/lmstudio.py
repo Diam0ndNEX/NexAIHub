@@ -18,6 +18,9 @@ import urllib.request
 
 _CREATE_NO_WINDOW = 0x08000000
 
+_STREAM_POLL_S = 0.5     # cancel responsiveness while waiting for data (M11)
+_STREAM_IDLE_S = 600.0   # give up after this much upstream silence (M11)
+
 
 class LmsBusy(Exception):
     """Another load/unload is already running."""
@@ -303,24 +306,60 @@ class LMStudio:
                                      headers={"Content-Type": "application/json",
                                               "Accept": "text/event-stream"})
         try:
-            resp = urllib.request.urlopen(req, timeout=600)
+            resp = urllib.request.urlopen(req, timeout=_STREAM_POLL_S)
+        except TimeoutError:  # slow connect/headers: retry until the deadline
+            deadline = time.time() + _STREAM_IDLE_S
+            while True:
+                if time.time() > deadline:
+                    raise LmUnreachable("upstream did not answer in time")
+                try:
+                    resp = urllib.request.urlopen(req, timeout=_STREAM_POLL_S)
+                    break
+                except TimeoutError:
+                    continue
+                except (OSError, urllib.error.URLError) as exc:
+                    raise LmUnreachable("LM Studio is not reachable: %s" % exc)
         except (OSError, urllib.error.URLError) as exc:
             raise LmUnreachable("LM Studio is not reachable: %s" % exc)
+        pending = b""
+        last_data = time.time()
         try:
-            for raw in resp:
+            # Poll in short slices instead of blocking on the socket, so a
+            # cancel is noticed during long waits (e.g. a slow first token)
+            # and not only between incoming lines (M11).
+            while True:
                 if should_stop is not None and should_stop():
                     break
-                line = raw.decode("utf-8", errors="replace").strip()
-                if not line.startswith("data:"):
-                    continue
-                payload = line[5:].strip()
-                if payload == "[DONE]":
-                    break
                 try:
-                    chunk = json.loads(payload)
-                except json.JSONDecodeError:
+                    blob = resp.read1(4096)
+                except TimeoutError:
+                    if time.time() - last_data > _STREAM_IDLE_S:
+                        raise LmUnreachable("upstream went silent for %d s"
+                                            % int(_STREAM_IDLE_S))
                     continue
-                yield _parse_upstream_chunk(chunk)
+                except OSError:
+                    break
+                if not blob:  # EOF
+                    break
+                last_data = time.time()
+                pending += blob
+                done = False
+                while b"\n" in pending:
+                    line, pending = pending.split(b"\n", 1)
+                    text = line.decode("utf-8", errors="replace").strip()
+                    if not text.startswith("data:"):
+                        continue
+                    payload = text[5:].strip()
+                    if payload == "[DONE]":
+                        done = True
+                        break
+                    try:
+                        chunk = json.loads(payload)
+                    except json.JSONDecodeError:
+                        continue
+                    yield _parse_upstream_chunk(chunk)
+                if done:
+                    break
         finally:
             try:
                 resp.close()
