@@ -8,6 +8,7 @@ struct ManualConnectView: View {
 
     @State private var host = ""
     @State private var portText = String(LANScanner.defaultPort)
+    @State private var useHttps = false
     @State private var name = ""
     @State private var token = ""
     @State private var connecting = false
@@ -23,6 +24,7 @@ struct ManualConnectView: View {
                         .keyboardType(.URL)
                     TextField("Port", text: $portText)
                         .keyboardType(.numberPad)
+                    Toggle("HTTPS (tailscale serve)", isOn: $useHttps)
                     TextField("Token (from the bridge console)", text: $token)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
@@ -68,15 +70,19 @@ struct ManualConnectView: View {
         error = nil
         defer { connecting = false }
         do {
+            let scheme = useHttps ? "https" : "http"
             let info = try await BridgeClient.ping(host: trimmedHost,
                                                    port: portNumber,
+                                                   scheme: scheme,
                                                    timeout: 4)
             let displayName = name.trimmingCharacters(in: .whitespaces)
             let finalName = !displayName.isEmpty ? displayName
                 : (!info.name.isEmpty ? info.name : trimmedHost)
             connectionManager.addConnection(
                 name: finalName,
-                endpoints: [Endpoint(kind: .custom, host: trimmedHost, port: portNumber)],
+                endpoints: [Endpoint(kind: .custom, host: trimmedHost,
+                                     port: portNumber,
+                                     scheme: useHttps ? "https" : nil)],
                 token: token)
             Haptics.success()
             onDone()

@@ -253,6 +253,25 @@ def unit_tests() -> None:
           == 99.0,
           "state=%s stats=%s" % (tjob.state, tjob.stats))
 
+    # --- per-client rate limiter (M13) ---
+    from nexbridge import config
+    from nexbridge.ratelimit import RateLimiter
+    check("default bind_host is loopback",
+          config.default_config()["bind_host"] == "127.0.0.1")
+    rl = RateLimiter()
+    check("limiter: free client", rl.blocked_for("ip:token") == 0.0)
+    d1 = rl.note_fail("ip:token")
+    d2 = rl.note_fail("ip:token")
+    check("limiter: growing delays", d1 == 1.0 and d2 == 2.0,
+          "%s %s" % (d1, d2))
+    check("limiter: blocked", rl.blocked_for("ip:token") > 0)
+    rl.reset("ip:token")
+    check("limiter: reset", rl.blocked_for("ip:token") == 0.0)
+    dcap = 0.0
+    for _ in range(10):
+        dcap = rl.note_fail("cap:token")
+    check("limiter: delay cap 60 s", dcap == 60.0, str(dcap))
+
     # --- store: hashed tokens, migration, throttled pairings writes (M11) ---
     import tempfile
     from nexbridge.store import Store, _token_hash
@@ -659,7 +678,8 @@ def main() -> int:
         check("bad job body -> 400", status_code == 400)
 
         # PIN lockout: wrong PINs (counting the one above) eventually replace
-        # the PIN (403 rotated) and then /v1/pair answers 429 for 60 s.
+        # the PIN, and per-client cooldowns (M13) answer 429 while the
+        # growing delay runs out.
         statuses = []
         for _ in range(5):
             status_code, _body = call("POST", "/v1/pair",
@@ -670,6 +690,20 @@ def main() -> int:
         status_code, locked = call("POST", "/v1/pair",
                                    body={"pin": wrong_pin, "device": "tester"})
         check("pair while locked -> 429", status_code == 429)
+
+        # Rate limiting (M13): failed token attempts grow a per-client
+        # cooldown; any valid request resets it.
+        status_code, rt = call("GET", "/v1/status", "wrong-token")
+        check("bad token -> 401 + retry_after",
+              status_code == 401 and rt.get("retry_after", 0) >= 1, str(rt))
+        status_code, rl429 = call("GET", "/v1/status", "wrong-token")
+        check("bad token while cooling -> 429",
+              status_code == 429 and rl429.get("error") == "rate_limited",
+              str(rl429))
+        status_code, _ok = call("GET", "/v1/status", token)
+        check("valid token resets the limiter", status_code == 200)
+        status_code, _rt2 = call("GET", "/v1/status", "wrong-token")
+        check("limiter reset -> 401 again", status_code == 401)
 
         # Header budget: oversized request headers get 431 (M11).
         import socket as _socket

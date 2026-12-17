@@ -28,6 +28,9 @@ def default_config() -> dict:
     repo_root = os.path.dirname(_BRIDGE_DIR)
     return {
         "port": 8765,
+        # Bind address (M13): loopback by default; tailscale serve proxies
+        # to it. Set "0.0.0.0" to serve the whole LAN.
+        "bind_host": "127.0.0.1",
         "token": secrets.token_urlsafe(32),
         "device_name": socket.gethostname(),
         # Engine (M12): "lmstudio" or "llamacpp". llama-server is the

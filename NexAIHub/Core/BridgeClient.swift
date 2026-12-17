@@ -13,20 +13,24 @@ struct BridgeClient {
     let host: String
     let port: Int
     let token: String
+    /// "http" or "https" — https when the bridge is behind `tailscale serve` (M13).
+    var scheme: String = "http"
     /// Per-request timeout override for slow endpoints (model load: 620 s).
     var timeout: TimeInterval = 15
 
-    var baseURL: URL? { URL(string: "http://\(host):\(port)") }
+    var baseURL: URL? { URL(string: "\(scheme)://\(host):\(port)") }
 
     /// One stored session per client (M11): configuration is applied once at
     /// init instead of building a URLSession per request. Per-request
     /// overrides go through request.timeoutInterval.
     let session: URLSession
 
-    init(host: String, port: Int, token: String, timeout: TimeInterval = 15) {
+    init(host: String, port: Int, token: String, scheme: String = "http",
+         timeout: TimeInterval = 15) {
         self.host = host
         self.port = port
         self.token = token
+        self.scheme = scheme
         self.timeout = timeout
         let config = URLSessionConfiguration.default
         config.timeoutIntervalForRequest = timeout
@@ -54,7 +58,7 @@ struct BridgeClient {
     private func makeRequest(method: String, path: String, body: Data? = nil,
                              auth: Bool = true, timeoutOverride: TimeInterval? = nil) -> URLRequest? {
         var components = URLComponents()
-        components.scheme = "http"
+        components.scheme = scheme
         components.host = host
         components.port = port
         // Split an optional query string off the path so it is not escaped.
@@ -118,14 +122,19 @@ struct BridgeClient {
 
     // MARK: - Discovery (no auth)
 
-    static func ping(host: String, port: Int, timeout: TimeInterval = 2.5) async throws -> PingInfo {
-        let client = BridgeClient(host: host, port: port, token: "", timeout: timeout)
+    static func ping(host: String, port: Int, scheme: String = "http",
+                     timeout: TimeInterval = 2.5) async throws -> PingInfo {
+        let client = BridgeClient(host: host, port: port, token: "",
+                                  scheme: scheme, timeout: timeout)
         return try await client.send(PingInfo.self, method: "GET", path: "/ping", auth: false)
     }
 
     /// Pair with the 6-digit PIN. Wrong PIN -> 403, lockout -> 429 (mapped to BridgeError.server).
-    static func pair(host: String, port: Int, pin: String, device: String) async throws -> PairResponse {
-        let client = BridgeClient(host: host, port: port, token: "", timeout: 10)
+    static func pair(host: String, port: Int, pin: String, device: String,
+                     scheme: String = "http",
+                     timeout: TimeInterval = 10) async throws -> PairResponse {
+        let client = BridgeClient(host: host, port: port, token: "",
+                                  scheme: scheme, timeout: timeout)
         let data = try BridgeJSON.encoder.encode(PairRequest(pin: pin, device: device))
         return try await client.send(PairResponse.self, method: "POST", path: "/v1/pair",
                                      requestBody: data, auth: false)

@@ -12,9 +12,14 @@ exactly. If you must change something, change this file first, then both sides.
   Compare tokens with `hmac.compare_digest`.
 - Errors: non-2xx with body `{"error": "<code>", "message": "<human text>"}`.
   Codes: `unauthorized`, `not_found`, `bad_request`, `forbidden`, `conflict`,
-  `lmstudio_unreachable`, `lms_failed`, `too_large`, `internal`.
+  `rate_limited`, `lmstudio_unreachable`, `lms_failed`, `too_large`, `internal`.
+- Rate limiting (M13): failed token and PIN attempts are rate limited per
+  client (IP) with growing cooldowns (1 s, 2 s, 4 s, ... capped at 60 s).
+  While cooling down the client gets `429 {"error":"rate_limited"}` plus a
+  `retry_after` field (seconds); any successful request resets the counter.
 - Every response carries header `X-Nex-Bridge: 1.0.0`.
-- Server: `http.server.ThreadingHTTPServer`, `daemon_threads = True`, bind `0.0.0.0`.
+- Server: `http.server.ThreadingHTTPServer`, `daemon_threads = True`, bind
+  `127.0.0.1` by default (config key `bind_host`; `"0.0.0.0"` = whole LAN).
   JSON responses use `Content-Length` and keep-alive (HTTP/1.1). SSE responses
   send `Connection: close`, no Content-Length, flush after every event.
 - Times are Unix seconds (float) unless the name ends in `_ms`.
@@ -25,7 +30,8 @@ exactly. If you must change something, change this file first, then both sides.
 ```json
 {
   "port": 8765,
-  "token": "<secrets.token_urlsafe(32)>",
+  "bind_host": "127.0.0.1",         // loopback by default (M13); tailscale serve proxies to it
+  "token": "***",
   "device_name": "<socket.gethostname()>",
   "engine": "llamacpp",             // "llamacpp" (default for new configs) or "lmstudio" (M12); pre-M12 configs keep "lmstudio"
   "llamacpp_url": "http://127.0.0.1:8080/v1",

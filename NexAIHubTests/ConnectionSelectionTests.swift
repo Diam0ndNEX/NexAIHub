@@ -88,4 +88,27 @@ final class ConnectionSelectionTests: XCTestCase {
         XCTAssertFalse(LinkState.connecting.isConnected)
         XCTAssertFalse(LinkState.unknown.isConnected)
     }
+
+    // MARK: - M13: https scheme on endpoints
+
+    func testEndpointSchemeDefaultsToHTTPWhenAbsent() throws {
+        let data = Data(#"{"kind":"lan","host":"h","port":1}"#.utf8)
+        let decoded = try JSONDecoder().decode(Endpoint.self, from: data)
+        XCTAssertNil(decoded.scheme, "old saved connections must decode")
+        XCTAssertEqual(decoded.baseScheme, "http")
+    }
+
+    func testEndpointSchemePartOfIdentity() {
+        let http = Endpoint(kind: .custom, host: "h", port: 443)
+        let https = Endpoint(kind: .custom, host: "h", port: 443, scheme: "https")
+        XCTAssertNotEqual(http.id, https.id)
+        XCTAssertEqual(https.id, "custom|https|h|443")
+    }
+
+    func testBridgeClientUsesSchemeInBaseURL() {
+        let plain = BridgeClient(host: "h", port: 8765, token: "t")
+        let secure = BridgeClient(host: "h", port: 443, token: "t", scheme: "https")
+        XCTAssertEqual(plain.baseURL?.absoluteString, "http://h:8765")
+        XCTAssertEqual(secure.baseURL?.absoluteString, "https://h:443")
+    }
 }

@@ -46,6 +46,27 @@ on the PATH (LM Studio installs it).
 3. After pairing, the app uses the laptop's Tailscale name automatically.
 4. When away from home, the **Tailscale VPN must be on** on the phone.
 
+### HTTPS with `tailscale serve`
+
+The bridge binds to `127.0.0.1` by default (config key `bind_host`), so only
+the laptop reaches it directly. To serve it over HTTPS inside your tailnet,
+run on the laptop:
+
+```bash
+tailscale serve --bg --https=443 8765
+```
+
+This proxies `https://<machine>.<tailnet>.ts.net` (port 443) to
+`http://127.0.0.1:8765` with a Tailscale-issued certificate. Check with
+`tailscale serve status`; remove with `tailscale serve reset`.
+
+Never use `tailscale funnel` — that exposes the bridge to the internet; it
+stays tailnet-only. In the app, connect manually with host
+`<machine>.<tailnet>.ts.net`, scheme **https**, port **443**.
+
+To serve the whole LAN instead, set `"bind_host": "0.0.0.0"` in
+`bridge/config.json`.
+
 ## 4. Install the app (IPA)
 
 The app is built by GitHub Actions:

@@ -20,6 +20,7 @@ from .engine import make_engine
 from .lmstudio import LmsBusy, LmsFailed, LmsMissing
 from .netinfo import NetInfo
 from .pin import PinManager
+from .ratelimit import RateLimiter
 from .store import Store
 from .sysinfo import Sampler
 
@@ -49,6 +50,7 @@ class Bridge:
         self.jobs = JobManager(self.engine, store=store)
         self.convs = ConversationStore(data_dir)
         self.pin = PinManager(printer=print)
+        self.limiter = RateLimiter()  # per-client failed-attempt cooldowns (M13)
         self.keepawake = KeepAwake(self._keepawake_enabled)
         self.jobs.keepawake = self.keepawake
         self._pin_timer = None
@@ -90,14 +92,26 @@ class Bridge:
     # ------------------------------------------------------------------ pair
 
     def pair(self, body: dict, client_ip: str) -> dict:
+        # Rate-limit wrong PINs per client with growing delays (M13).
+        # A correct PIN always goes through and resets the cooldown.
+        key = "%s:pin" % client_ip
         result = self.pin.check(str(body.get("pin", "")))
         if result == "locked":
             wait = int(self.pin.locked_remaining()) + 1
             raise ApiError(429, "conflict", "PIN locked, try again in %d s" % wait)
-        if result == "rotated":
-            raise ApiError(403, "forbidden", "wrong PIN, new PIN was printed")
-        if result == "wrong":
-            raise ApiError(403, "forbidden", "wrong PIN")
+        if result == "wrong" or result == "rotated":
+            remaining = self.limiter.blocked_for(key)
+            if remaining > 0:
+                raise ApiError(429, "rate_limited",
+                               "too many wrong PINs, retry in %d s"
+                               % (int(remaining) + 1),
+                               {"retry_after": round(remaining, 1)})
+            self.limiter.note_fail(key)
+            message = ("wrong PIN, new PIN was printed" if result == "rotated"
+                       else "wrong PIN")
+            raise ApiError(403, "forbidden", message,
+                           {"retry_after": round(self.limiter.blocked_for(key), 1)})
+        self.limiter.reset(key)
         device = str(body.get("device", ""))[:80]
         token = self.store.issue_token(device, client_ip, 365)
         return {"token": token, "name": self.cfg.get("device_name", ""),
@@ -430,8 +444,22 @@ class Handler(BaseHTTPRequestHandler):
                 self._route_pair(bridge)
                 return
             if not self.authorized():
-                self.reply_error(401, "unauthorized", "missing or wrong token")
+                # Rate-limit failed token attempts per client (M13).
+                key = "%s:token" % self.client_ip()
+                remaining = self.bridge.limiter.blocked_for(key)
+                if remaining > 0:
+                    self.reply_error(
+                        429, "rate_limited",
+                        "too many failed attempts, retry in %d s"
+                        % (int(remaining) + 1),
+                        {"retry_after": round(remaining, 1)})
+                else:
+                    delay = self.bridge.limiter.note_fail(key)
+                    self.reply_error(401, "unauthorized",
+                                     "missing or wrong token",
+                                     {"retry_after": delay})
                 return
+            self.bridge.limiter.reset("%s:token" % self.client_ip())
             self._route_authed(bridge, method, path)
         except ApiError as exc:
             self.reply_error(exc.status, exc.code, exc.message, exc.extra)
@@ -567,7 +595,8 @@ def run(port: int | None = None, data_dir: str | None = None,
     bridge = Bridge(cfg, store, fake=fake_llm, data_dir=data_directory)
     bridge.start()
 
-    httpd = ThreadingHTTPServer(("0.0.0.0", int(cfg["port"])), Handler)
+    httpd = ThreadingHTTPServer((str(cfg.get("bind_host", "127.0.0.1")),
+                                 int(cfg["port"])), Handler)
     httpd.daemon_threads = True
     httpd.bridge = bridge
     thread = threading.Thread(target=httpd.serve_forever,

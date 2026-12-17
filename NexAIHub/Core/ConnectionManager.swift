@@ -15,8 +15,13 @@ struct Endpoint: Codable, Hashable, Identifiable {
     var kind: Kind
     var host: String
     var port: Int
+    /// "https" when reached via `tailscale serve` (M13); nil = http.
+    var scheme: String?
 
-    var id: String { "\(kind.rawValue)|\(host)|\(port)" }
+    /// Effective URL scheme ("http" unless https is stored).
+    var baseScheme: String { scheme ?? "http" }
+
+    var id: String { "\(kind.rawValue)|\(scheme ?? "http")|\(host)|\(port)" }
 
     /// Lower is better: lan < tailscaleDNS < tailscale < custom.
     var priority: Int {
@@ -142,11 +147,13 @@ final class ConnectionManager: ObservableObject {
             cachedClientKey = nil
             return nil
         }
-        let key = (endpoint.host, endpoint.port, token)
+        let scheme = endpoint.scheme ?? "http"
+        let key = (endpoint.host, endpoint.port, scheme, token)
         if let cachedClientKey, cachedClientKey == key, let cachedClient {
             return cachedClient
         }
-        let client = BridgeClient(host: endpoint.host, port: endpoint.port, token: token)
+        let client = BridgeClient(host: endpoint.host, port: endpoint.port,
+                                  token: token, scheme: scheme)
         cachedClient = client
         cachedClientKey = key
         return client
