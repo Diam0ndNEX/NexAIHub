@@ -19,6 +19,38 @@ LANGUAGES = {
 
 MAX_BODY_BYTES = 25 * 1024 * 1024   # chat jobs with images
 
+# Blocked in list, read and write (M11): secrets by exact file name.
+SECRET_EXACT={"config.json", "pairings.json"}
+
+
+def _norm_name(part: str) -> str:
+    """Lower-case a path part and strip NTFS ADS + trailing dots/spaces so
+    'CONFIG.JSON.', 'config.json::$DATA' and 'config.json' all match."""
+    low = part.lower()
+    if "::" in low:
+        low = low.split("::", 1)[0]
+    return low.rstrip(". ")
+
+
+def is_secret(rel: str) -> bool:
+    """True when a relative path is a secret: .env*, config.json,
+    pairings.json, anything under bridge/data or .git, *.pem, *.key, id_rsa*."""
+    parts = [p for p in (rel or "").replace("\\", "/").split("/")
+             if p not in ("", ".")]
+    for i, part in enumerate(parts):
+        low = _norm_name(part)
+        if low == ".git":  # config, hooks, anything holding credentials
+            return True
+        if low == "bridge" and i + 1 < len(parts) \
+                and _norm_name(parts[i + 1]) == "data":
+            return True
+        if i == len(parts) - 1:  # only the final component is a file name
+            if (low.startswith(".env") or low in SECRET_EXACT
+                    or low.endswith(".pem") or low.endswith(".key")
+                    or low.startswith("id_rsa")):
+                return True
+    return False
+
 
 def language_of(path: str) -> str:
     ext = os.path.splitext(path)[1].lstrip(".").lower()
@@ -44,11 +76,18 @@ def safe_join(root: str, rel: str) -> str | None:
     if len(rel) > 1 and rel[1] == ":":   # C: on Windows
         return None
     parts = rel.replace("\\", "/").split("/")
+    cleaned = []
     for part in parts:
         if part == "..":
             return None
+        if "::" in part:  # NTFS alternate data stream: file.txt::$DATA
+            part = part.split("::", 1)[0]
+        if part:
+            cleaned.append(part)
+    if not cleaned:
+        return None
     real_root = os.path.realpath(root)
-    candidate = os.path.realpath(os.path.join(real_root, *parts))
+    candidate = os.path.realpath(os.path.join(real_root, *cleaned))
     try:
         common = os.path.commonpath([real_root, candidate])
     except ValueError:

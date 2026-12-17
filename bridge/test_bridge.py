@@ -39,6 +39,63 @@ PORT = free_port()
 BASE = "http://127.0.0.1:%d" % PORT
 
 
+def unit_tests() -> None:
+    """In-process checks for pure bridge logic (no server needed, M11)."""
+    sys.path.insert(0, "bridge")
+    from nexbridge import filesapi
+
+    check("is_secret: .env* blocked",
+          filesapi.is_secret(".env") and filesapi.is_secret(".env.local"))
+    check("is_secret: config/pairings blocked",
+          filesapi.is_secret("config.json")
+          and filesapi.is_secret("bridge/pairings.json"))
+    check("is_secret: pem/key/id_rsa blocked",
+          filesapi.is_secret("cert.pem") and filesapi.is_secret("host.key")
+          and filesapi.is_secret("id_rsa"))
+    check("is_secret: under .git and bridge/data blocked",
+          filesapi.is_secret(".git/config")
+          and filesapi.is_secret("bridge/data/x.json"))
+    check("is_secret: normal files allowed",
+          not filesapi.is_secret("docs/BRIDGE_API.md")
+          and not filesapi.is_secret("bridge/nexbridge/server.py"))
+    check("is_secret: case/ADS/trailing dots normalized",
+          filesapi.is_secret("CONFIG.JSON.")
+          and filesapi.is_secret("config.json::$DATA"))
+
+    import tempfile
+    with tempfile.TemporaryDirectory() as tmp:
+        root = os.path.join(tmp, "root")
+        outside = os.path.join(tmp, "outside")
+        os.makedirs(root)
+        os.makedirs(outside)
+        with open(os.path.join(root, "inside.txt"), "w") as fh:
+            fh.write("x")
+        with open(os.path.join(outside, "outside.txt"), "w") as fh:
+            fh.write("y")
+        made = False
+        try:  # symlink; on Windows this is a junction for directories
+            os.symlink(outside, os.path.join(root, "out_link"),
+                       target_is_directory=True)
+            made = True
+        except OSError:
+            pass
+        if made:
+            check("junction outside root rejected",
+                  filesapi.safe_join(root, "out_link/outside.txt") is None)
+        check("plain file inside root allowed",
+              filesapi.safe_join(root, "inside.txt") is not None)
+        made = False
+        try:
+            os.symlink(root, os.path.join(root, "in_link"),
+                       target_is_directory=True)
+            made = True
+        except OSError:
+            pass
+        if made:
+            check("junction inside root allowed",
+                  filesapi.safe_join(root, "in_link/inside.txt") is not None)
+
+
 def call(method: str, path: str, token: str | None = None, body=None, timeout=60):
     headers = {}
     if token:
@@ -84,6 +141,18 @@ def read_sse(req, max_deltas: int | None = None):
 def main() -> int:
     # Dump all thread stacks if the test hangs (stderr, so it lands in the log).
     faulthandler.dump_traceback_later(120, exit=True)
+
+    # In-process checks first (fast, no server needed).
+    unit_tests()
+
+    # Fresh data dir so the default config (project-folder root) applies
+    # deterministically on every run (M11).
+    for name in ("config.json", "pairings.json", "settings.json"):
+        try:
+            os.remove(os.path.join("bridge/data", name))
+        except OSError:
+            pass
+
     proc = subprocess.Popen(
         [sys.executable, "bridge/nex_bridge.py", "--fake-llm",
          "--port", str(PORT), "--data-dir", "bridge/data"],
@@ -236,8 +305,9 @@ def main() -> int:
               str(cancelled_state))
 
         status_code, roots = call("GET", "/v1/files/roots", token)
-        check("GET /v1/files/roots",
-              status_code == 200 and isinstance(roots.get("roots"), list))
+        check("GET /v1/files/roots (one project root)",
+              status_code == 200 and isinstance(roots.get("roots"), list)
+              and len(roots["roots"]) == 1)
         step("roots ok")
 
         root_name = roots["roots"][0]["name"] if roots.get("roots") else None
@@ -253,13 +323,28 @@ def main() -> int:
                 pass
         if root_name:
             status_code, listing = call(
-                "GET", "/v1/files/list?root=%s&path=NexAIHub/docs" % root_name, token)
-            check("GET /v1/files/list",
+                "GET", "/v1/files/list?root=%s&path=" % root_name, token)
+            names = {e["name"] for e in listing.get("entries", [])}
+            check("GET /v1/files/list (project root)",
+                  status_code == 200 and "NexAIHub" in names
+                  and "bridge" in names)
+
+            status_code, blist = call(
+                "GET", "/v1/files/list?root=%s&path=bridge" % root_name, token)
+            bnames = {e["name"] for e in blist.get("entries", [])}
+            check("bridge listing hides data/ and config.json",
+                  status_code == 200 and "nexbridge" in bnames
+                  and "data" not in bnames and "config.json" not in bnames)
+
+            status_code, docs = call(
+                "GET", "/v1/files/list?root=%s&path=docs" % root_name, token)
+            check("GET /v1/files/list (docs)",
                   status_code == 200
-                  and any(e["name"] == "BRIDGE_API.md" for e in listing.get("entries", [])))
+                  and any(e["name"] == "BRIDGE_API.md"
+                          for e in docs.get("entries", [])))
 
             status_code, read = call(
-                "GET", "/v1/files/read?root=%s&path=NexAIHub/docs/BRIDGE_API.md"
+                "GET", "/v1/files/read?root=%s&path=docs/BRIDGE_API.md"
                 % root_name, token)
             check("GET /v1/files/read (markdown)",
                   status_code == 200 and read.get("language") == "markdown")
@@ -268,7 +353,36 @@ def main() -> int:
                 "GET", "/v1/files/read?root=%s&path=../secret.txt" % root_name, token)
             check("path traversal rejected (403/404)", status_code in (403, 404))
 
-            rel = "NexAIHub/bridge/data/_bridge_write_test.txt"
+            status_code, case = call(
+                "GET", "/v1/files/read?root=%s&path=readme.md"
+                % root_name, token)
+            check("case-insensitive path resolves", status_code == 200)
+
+            status_code, dots = call(
+                "GET", "/v1/files/read?root=%s&path=README.md." % root_name, token)
+            check("trailing dot resolves to the file", status_code == 200)
+
+            status_code, ads = call(
+                "GET", "/v1/files/read?root=%s&path=README.md::$DATA"
+                % root_name, token)
+            check("NTFS ADS path resolves to the file", status_code == 200)
+
+            status_code, sec = call(
+                "GET", "/v1/files/read?root=%s&path=bridge/config.json"
+                % root_name, token)
+            check("secret file read blocked (403)", status_code == 403)
+
+            status_code, sec2 = call(
+                "GET", "/v1/files/read?root=%s&path=.env" % root_name, token)
+            check("secret pattern read blocked (403)", status_code == 403)
+
+            status_code, secw = call("POST", "/v1/files/write", token,
+                                     {"root": root_name,
+                                      "path": "bridge/config.json",
+                                      "content": "x", "expected_modified": None})
+            check("secret file write blocked (403)", status_code == 403)
+
+            rel = "docs/_bridge_write_test.md"
             status_code, wr = call("POST", "/v1/files/write", token,
                                    {"root": root_name, "path": rel,
                                     "content": "bridge write test\n",

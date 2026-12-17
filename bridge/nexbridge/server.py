@@ -210,18 +210,27 @@ class Bridge:
     def file_list(self, root: str, path: str) -> dict:
         base = self._root(root)
         rel = path or ""
+        if files.is_secret(rel):
+            raise ApiError(403, "forbidden", "secret file")
         full = files.safe_join(base, rel) if rel else base
         if full is None:
             raise ApiError(403, "forbidden", "unsafe path")
         if not os.path.isdir(full):
             raise ApiError(404, "not_found", "directory not found")
-        return {"path": rel, "entries": files.list_dir(full, "")}
+        entries = files.list_dir(full, "")
+        # Hide secret entries inside the listing too (M11).
+        prefix = rel.strip().strip("/")
+        return {"path": rel,
+                "entries": [e for e in entries if not files.is_secret(
+                    (prefix + "/" + e["name"]) if prefix else e["name"])]}
 
     def file_read(self, root: str, path: str) -> dict:
         base = self._root(root)
         full = files.safe_join(base, path or "")
         if full is None:
             raise ApiError(403, "forbidden", "unsafe path")
+        if files.is_secret(path or ""):
+            raise ApiError(403, "forbidden", "secret file")
         if not os.path.isfile(full):
             raise ApiError(404, "not_found", "file not found")
         result = files.read_text(full, int(self.cfg.get("max_file_bytes", 1048576)))
@@ -235,9 +244,12 @@ class Bridge:
         if not self.cfg.get("allow_file_write", True):
             raise ApiError(403, "forbidden", "file write disabled")
         base = self._root(str(body.get("root", "")))
-        full = files.safe_join(base, str(body.get("path", "")))
+        path = str(body.get("path", ""))
+        full = files.safe_join(base, path)
         if full is None:
             raise ApiError(403, "forbidden", "unsafe path")
+        if files.is_secret(path):
+            raise ApiError(403, "forbidden", "secret file")
         content = body.get("content")
         if not isinstance(content, str):
             raise ApiError(400, "bad_request", "content is required")

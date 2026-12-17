@@ -24,9 +24,8 @@ def config_path(data_dir: str | None) -> str:
 
 
 def default_config() -> dict:
-    # Default root: the parent folder of the repo folder (e.g. .../Projects).
-    repo_root = os.path.dirname(_BRIDGE_DIR)   # _BRIDGE_DIR is <repo>/bridge
-    parent = os.path.dirname(repo_root)
+    # Default root: the project folder itself (M11). _BRIDGE_DIR is <repo>/bridge.
+    repo_root = os.path.dirname(_BRIDGE_DIR)
     return {
         "port": 8765,
         "token": secrets.token_urlsafe(32),
@@ -36,8 +35,10 @@ def default_config() -> dict:
         "auto_start_server": True,
         "keep_awake_when_connected": True,
         "allow_file_write": True,
-        "roots": [{"name": os.path.basename(parent) or "Projects", "path": parent}],
-        "max_file_bytes": 1048576,
+        # Default allowed root: the project folder itself (M11).
+        "roots": [{"name": os.path.basename(repo_root) or "NexAIHub",
+                   "path": repo_root}],
+        "max_file_bytes": 1048576
     }
 
 

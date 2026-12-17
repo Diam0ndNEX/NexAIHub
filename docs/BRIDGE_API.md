@@ -32,7 +32,7 @@ exactly. If you must change something, change this file first, then both sides.
   "auto_start_server": true,
   "keep_awake_when_connected": true,
   "allow_file_write": true,
-  "roots": [ {"name": "Projects", "path": "<parent folder of the repo folder>"} ],
+  "roots": [ {"name": "<repo folder name>", "path": "<repo folder>"} ],  // default: the project folder itself (M11)
   "max_file_bytes": 1048576
 }
 ```
@@ -176,16 +176,21 @@ list, a ```python block, a table), ~30 chunks/s, usage at the end.
 
 ## 7. Files
 
-`GET /v1/files/roots` -> `{"roots":[{"name":"Projects","writable":true}]}` (never send real paths).
-`GET /v1/files/list?root=Projects&path=NexAIHub/docs` ->
+`GET /v1/files/roots` -> `{"roots":[{"name":"NexAIHub","writable":true}]}` (never send real paths).
+`GET /v1/files/list?root=NexAIHub&path=NexAIHub/docs` ->
 `{"path":"NexAIHub/docs","entries":[{"name":"API.md","dir":false,"size":1234,"modified":1765620000.0}]}`
 (dirs first, then files, case-insensitive name sort; hide `.git`, `node_modules`, `__pycache__`, `build`, `DerivedData`).
-`GET /v1/files/read?root=Projects&path=...` -> `{"content":"...","size":1234,"modified":...,"language":"python","truncated":false}`
+`GET /v1/files/read?root=NexAIHub&path=...` -> `{"content":"...","size":1234,"modified":...,"language":"python","truncated":false}`
 (binary detection: NUL byte in first 8 KB -> `415 {"error":"bad_request","message":"binary file"}`; > max_file_bytes -> first max bytes, `truncated:true`; decode utf-8 with `errors="replace"`).
 `POST /v1/files/write` `{"root","path","content","expected_modified"}` -> `{"ok":true,"modified":...}`;
 `409 conflict` if file modified time differs from `expected_modified` (null = new file must not exist); `403` if `allow_file_write` is false.
 Path safety: reject absolute paths, drive letters, `..` parts, NUL; resolve with
 `os.path.realpath` and require the result to be inside the root's realpath (`os.path.commonpath`). Violations -> 403.
+NTFS alternate data streams (`file.txt::$DATA`) resolve to the base file;
+trailing dots/spaces and letter case follow the filesystem (Windows rules).
+Secrets are blocked in list, read and write (M11): `.env*`, `config.json`,
+`pairings.json`, anything under `bridge/data` or `.git`, `*.pem`, `*.key`,
+`id_rsa*` — name matching ignores case, trailing dots/spaces and ADS. Violations -> 403.
 
 Language from extension: py, swift, js, ts, tsx, jsx, json, html, css, md, sh, bat, ps1, c, cpp, h, cs, java, kt, go, rs, yml, yaml, toml, xml, sql, txt.
 
