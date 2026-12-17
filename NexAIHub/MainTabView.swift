@@ -65,7 +65,7 @@ struct MainTabView: View {
             chatController.setDraft(request.prompt, for: conversation.id)
             if request.sendNow {
                 chatController.send(conversation.id,
-                                    preset: .defaultPreset,
+                                    preset: PresetLibrary.defaultPreset,
                                     modelKey: modelStore.modelKey(for: conversation.model),
                                     attachments: [])
             }
