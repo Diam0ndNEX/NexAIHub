@@ -408,6 +408,7 @@ struct ChatView: View {
 
     /// Send the current draft (the send button and ⌘Return both call this).
     private func sendDraft() {
+        guard let conversation else { return }
         Haptics.tap()
         let attachments = pendingAttachments
         pendingAttachments = []

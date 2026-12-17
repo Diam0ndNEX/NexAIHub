@@ -7,6 +7,7 @@ struct SettingsRootView: View {
     @EnvironmentObject private var modelStore: ModelStore
     @EnvironmentObject private var conversationStore: ConversationStore
     @State private var showConnections = false
+    @State private var exportURL: URL?
 
     var body: some View {
         NavigationStack {
@@ -55,17 +56,25 @@ struct SettingsRootView: View {
                     }
                     Picker("Default preset", selection: $settings.defaultPresetID) {
                         Text("Built-in default").tag(nil as String?)
-                        ForEach(Preset.builtIns) { preset in
+                        ForEach(PresetLibrary.builtIns) { preset in
                             Text(preset.name).tag(preset.id.uuidString as String?)
                         }
                     }
                 }
                 Section("Data") {
-                    ShareLink(
-                        item: ChatsExport(conversations: conversationStore.conversations),
-                        preview: SharePreview("Nex AI chats",
-                                              image: Image(systemName: "bubble.left.and.bubble.right"))) {
-                        Label("Export all chats", systemImage: "square.and.arrow.up")
+                    if let url = exportURL {
+                        ShareLink(item: url,
+                                  preview: SharePreview("Nex AI chats",
+                                                        image: Image(systemName: "bubble.left.and.bubble.right"))) {
+                            Label("Export all chats", systemImage: "square.and.arrow.up")
+                        }
+                    } else {
+                        Button {
+                            exportURL = ChatsExport.writeTemporaryFile(
+                                conversations: conversationStore.conversations)
+                        } label: {
+                            Label("Export all chats", systemImage: "square.and.arrow.up")
+                        }
                     }
                     Button(role: .destructive) {
                         MarkdownCache.clearAll()
@@ -184,18 +193,20 @@ struct ConnectionsSheet: View {
 // MARK: - Export all chats (M9)
 
 /// One-shot JSON export of every conversation for the share sheet.
-struct ChatsExport: Transferable {
-    let conversations: [Conversation]
-
-    static var transferRepresentation: some TransferRepresentation {
-        FileRepresentation(exportedContentType: .json) { export in
-            let encoder = JSONEncoder()
-            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-            let data = try encoder.encode(export.conversations)
-            let url = FileManager.default.temporaryDirectory
-                .appendingPathComponent("nexai-chats.json")
+/// Written to a temp file on demand; the resulting URL feeds a ShareLink
+/// (same proven pattern as ExportedChat in ChatExporter.swift).
+enum ChatsExport {
+    static func writeTemporaryFile(conversations: [Conversation]) -> URL? {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        guard let data = try? encoder.encode(conversations) else { return nil }
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("nexai-chats.json")
+        do {
             try data.write(to: url, options: .atomic)
             return url
+        } catch {
+            return nil
         }
     }
 }

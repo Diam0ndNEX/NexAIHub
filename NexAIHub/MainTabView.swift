@@ -55,8 +55,8 @@ struct MainTabView: View {
         // "Ask Nex AI" App Intent handoff (M9). Each window that receives the
         // pending request opens its own chat — with two windows open the
         // intent effectively starts one chat per window.
-        .onChange(of: askNex.pending) { _, request in
-            guard let request else { return }
+        .onChange(of: askNex.pending?.id) { _, _ in
+            guard let request = askNex.pending else { return }
             let conversation = conversationStore.newConversation(
                 model: settings.defaultModelKey ?? modelStore.loadedKey,
                 presetID: settings.defaultPreset)

@@ -57,6 +57,13 @@ These are real errors seen in earlier projects by this same agent setup, plus co
   parameter (`var flag: Bool?`) and `?? false` in `perform()`.
 - `AppShortcut` labels are `(intent:phrases:shortTitle:systemImageName:)` - `phrases` is an
   ARRAY of strings with `\(.applicationName)` interpolation, not a single `phrase:` label.
+- `FileRepresentation(exportedContentType:)`'s content closure must return
+  `SentTransferredFile`, NOT a `URL` - when unsure, skip Transferable and share a
+  temp-file `URL` through `ShareLink(item: url)` (the ExportedChat pattern).
+- 2-arg `.onChange(of: value) { _, new in }` fell back to the deprecated 1-arg form
+  when observing an optional struct nested inside a `@MainActor` class; observing a
+  plain-typed key instead (`.onChange(of: store.pending?.id)`) keeps the 2-arg form.
+- `Preset.builtIns` lives on **`PresetLibrary`**, not on `Preset`.
 - Local notifications: `UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound])`; no entitlement needed.
 - Never use `fatalError`, `try!`, or force unwrap on data from the network or disk.
 - Unit tests: `@testable import NexAIHub`; test only pure logic (parsers, encoders, selection); no network.
