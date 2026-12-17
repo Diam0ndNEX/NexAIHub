@@ -163,7 +163,8 @@
             token, no-op load/unload/server_start, unreachable server,
             engine selection, timings-driven speed. Bridge suite ALL
             GREEN locally (13 new checks).
-      - [test] (PROGRESS commit below) -> CI run IDs filled in when known.
+      - [test] f754b7a -> Build IPA 50149500260 + Tests 50149500242
+        SUCCESS (84 Swift tests + bridge suite, ALL GREEN).
 - [ ] M13 - Safe remote access
 - [ ] M14 - Agent screen
 - [ ] M15 - Code section design proposal
