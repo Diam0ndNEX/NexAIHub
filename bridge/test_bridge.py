@@ -272,6 +272,19 @@ def unit_tests() -> None:
         dcap = rl.note_fail("cap:token")
     check("limiter: delay cap 60 s", dcap == 60.0, str(dcap))
 
+    # --- agent relay (M14) ---
+    from nexbridge.agent import AgentError, AgentRelay
+    check("default agent_url is empty",
+          config.default_config()["agent_url"] == "")
+    relay = AgentRelay(printer=lambda *a: None)
+    check("relay unconfigured by default", relay.configured is False)
+    try:
+        relay.submit("hi")
+        agent_ok = False
+    except AgentError as exc:
+        agent_ok = exc.code == "agent_unreachable"
+    check("unconfigured submit -> agent_unreachable", agent_ok)
+
     # --- store: hashed tokens, migration, throttled pairings writes (M11) ---
     import tempfile
     from nexbridge.store import Store, _token_hash
@@ -323,6 +336,148 @@ def unit_tests() -> None:
           and sanitize_conv_id("x" * 100) == "x" * 64
           and sanitize_conv_id("") == "conv",
           sanitize_conv_id("a b/c.d"))
+
+
+def _ws_server_read(rfile):
+    """One server-side frame read (client frames are masked)."""
+    import struct as _st
+    while True:
+        head = rfile.read(2)
+        if len(head) < 2:
+            return None
+        opcode = head[0] & 0x0F
+        n = head[1] & 0x7F
+        if n == 126:
+            n = _st.unpack(">H", rfile.read(2))[0]
+        elif n == 127:
+            n = _st.unpack(">Q", rfile.read(8))[0]
+        mask = rfile.read(4) if head[1] & 0x80 else b""
+        payload = rfile.read(n)
+        if len(payload) < n:
+            return None
+        if mask:
+            payload = bytes(c ^ mask[i % 4] for i, c in enumerate(payload))
+        if opcode in (0x8, 0x9, 0xA):
+            if opcode == 0x8:
+                return None
+            continue  # ping/pong: skip, keep reading
+        return payload.decode("utf-8", "replace")
+
+
+def _ws_server_send(wfile, obj) -> None:
+    """One unmasked server-side text frame."""
+    import struct as _st
+    payload = json.dumps(obj).encode("utf-8")
+    header = bytearray([0x81])
+    n = len(payload)
+    if n < 126:
+        header.append(n)
+    elif n < (1 << 16):
+        header.append(126)
+        header += _st.pack(">H", n)
+    else:
+        header.append(127)
+        header += _st.pack(">Q", n)
+    wfile.write(bytes(header) + payload)
+    wfile.flush()
+
+
+def start_mock_agent():
+    """Mock Hermes dashboard (M14): /api/ws JSON-RPC + REST session reads.
+
+    Speaks the same frame contract the relay uses: ``prompt.submit`` answers
+    with a receipt and pushes an ``approval.request`` event; ``approval.respond``
+    and ``session.interrupt`` answer ``{"ok": true}``. Records what it saw so
+    the HTTP checks can assert on the wire, not just the responses.
+    """
+    import base64 as _b64
+    import hashlib as _hl
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    state = {"submits": [], "responds": [], "interrupts": []}
+
+    class AgentHandler(BaseHTTPRequestHandler):
+        def log_message(self, format, *args):
+            pass
+
+        def _json(self, status, payload):
+            data = json.dumps(payload).encode("utf-8")
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        def do_GET(self):
+            path = self.path.split("?", 1)[0]
+            if path == "/api/ws":
+                self._ws()
+            elif path == "/api/sessions":
+                self._json(200, {"sessions": [{"id": "s1", "title": "Mock session"}]})
+            elif path == "/api/sessions/s1/messages":
+                self._json(200, {"messages": [
+                    {"role": "user", "content": "hi"},
+                    {"role": "assistant", "content": "hello"}]})
+            elif path.startswith("/api/sessions/"):
+                self._json(200, {"session": {"id": path.rsplit("/", 1)[1]}})
+            else:
+                self._json(404, {"error": "not_found"})
+
+        def _ws(self):
+            import base64 as _b64
+            import hashlib as _hl
+            # BaseHTTPRequestHandler already parsed the request headers;
+            # rfile sits right after the blank line, so read frames from here.
+            key = self.headers.get("Sec-WebSocket-Key", "")
+            accept = _b64.b64encode(
+                _hl.sha1((key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").encode()).digest()
+            ).decode("ascii")
+            self.wfile.write((
+                "HTTP/1.1 101 Switching Protocols\r\n"
+                "Upgrade: websocket\r\nConnection: Upgrade\r\n"
+                "Sec-WebSocket-Accept: %s\r\n"
+                "Sec-WebSocket-Protocol: hermes-gateway-v1\r\n\r\n" % accept
+            ).encode("ascii"))
+            self.wfile.flush()
+            while True:
+                text = _ws_server_read(self.rfile)
+                if text is None:
+                    break
+                try:
+                    msg = json.loads(text)
+                except json.JSONDecodeError:
+                    continue
+                method = msg.get("method")
+                rid = msg.get("id")
+                params = msg.get("params") or {}
+                if method == "prompt.submit":
+                    state["submits"].append(params)
+                    _ws_server_send(self.wfile, {
+                        "jsonrpc": "2.0", "id": rid,
+                        "result": {"accepted": True, "receipt_id": "r1",
+                                   "session_id": params.get("session_id") or "s1"}})
+                    _ws_server_send(self.wfile, {
+                        "jsonrpc": "2.0", "method": "approval.request",
+                        "params": {"prompt_id": "p1", "command": "ls -la",
+                                   "description": "list files"}})
+                elif method == "approval.respond":
+                    state["responds"].append(params)
+                    _ws_server_send(self.wfile,
+                                    {"jsonrpc": "2.0", "id": rid,
+                                     "result": {"ok": True}})
+                elif method == "session.interrupt":
+                    state["interrupts"].append(params)
+                    _ws_server_send(self.wfile,
+                                    {"jsonrpc": "2.0", "id": rid,
+                                     "result": {"ok": True}})
+                elif rid is not None:
+                    _ws_server_send(self.wfile,
+                                    {"jsonrpc": "2.0", "id": rid,
+                                     "result": {"ok": True}})
+
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), AgentHandler)
+    srv.daemon_threads = True
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    return srv, state
 
 
 def call(method: str, path: str, token: str | None = None, body=None, timeout=60):
@@ -381,6 +536,14 @@ def main() -> int:
             os.remove(os.path.join("bridge/data", name))
         except OSError:
             pass
+
+    # Mock Hermes dashboard (M14): WS RPC + REST reads on one server; the
+    # bridge subprocess picks it up through config.json (load() merges
+    # defaults, so the two agent keys are enough).
+    agent_srv, agent_state = start_mock_agent()
+    with open(os.path.join("bridge/data", "config.json"), "w", encoding="utf-8") as fh:
+        json.dump({"agent_url": "http://127.0.0.1:%d" % agent_srv.server_address[1],
+                   "agent_token": "agenttok"}, fh)
 
     proc = subprocess.Popen(
         [sys.executable, "bridge/nex_bridge.py", "--fake-llm",
@@ -556,6 +719,10 @@ def main() -> int:
                                   if r.get("name") == root_name), None)
             except (OSError, ValueError):
                 pass
+            if root_path is None:
+                # config.json may carry only the agent keys (M14 tests);
+                # the suite always runs from the project root.
+                root_path = os.getcwd()
         if root_name:
             status_code, listing = call(
                 "GET", "/v1/files/list?root=%s&path=" % root_name, token)
@@ -618,12 +785,17 @@ def main() -> int:
             check("secret file write blocked (403)", status_code == 403)
 
             rel = "docs/_bridge_write_test.md"
+            try:  # idempotent: a crashed run may have left the file behind
+                os.remove(os.path.join(root_path or os.getcwd(),
+                                       rel.replace("/", os.sep)))
+            except OSError:
+                pass
             status_code, wr = call("POST", "/v1/files/write", token,
                                    {"root": root_name, "path": rel,
                                     "content": "bridge write test\n",
                                     "expected_modified": None})
             check("POST /v1/files/write (new file)",
-                  status_code == 200 and wr.get("ok"))
+                  status_code == 200 and wr.get("ok"), str(status_code) + " " + str(wr)[:160])
 
             status_code, back = call(
                 "GET", "/v1/files/read?root=%s&path=%s" % (root_name, rel), token)
@@ -718,8 +890,66 @@ def main() -> int:
               resp_head.startswith("HTTP/1.1 431"),
               resp_head.splitlines()[0] if resp_head else "no response")
         step("lockout ok")
+
+        # Agent relay (M14): everything goes to the mock dashboard.
+        status_code, receipt = call("POST", "/v1/agent/tasks", token,
+                                    {"prompt": "list files"})
+        check("POST /v1/agent/tasks -> receipt",
+              status_code == 200 and receipt.get("accepted") is True, str(receipt))
+        check("mock saw prompt.submit with the text",
+              any(s.get("text") == "list files" for s in agent_state["submits"]))
+
+        status_code, _bad = call("POST", "/v1/agent/tasks", token, {"prompt": ""})
+        check("empty prompt -> 400", status_code == 400)
+
+        # The SSE feed carries the approval.request event the mock pushed.
+        saw_approval = False
+        req = urllib.request.Request(BASE + "/v1/agent/events?since=0",
+                                     headers={"Authorization": "Bearer " + token})
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            for raw in resp:
+                line = raw.decode("utf-8", "replace").strip()
+                if not line.startswith("data: "):
+                    continue
+                try:
+                    payload = json.loads(line[6:])
+                except json.JSONDecodeError:
+                    continue
+                frame = payload.get("frame") or {}
+                if frame.get("method") == "approval.request":
+                    saw_approval = (frame.get("params") or {}).get("prompt_id") == "p1"
+                    break
+        check("GET /v1/agent/events carries approval.request", saw_approval)
+
+        status_code, resp_body = call("POST", "/v1/agent/approvals/p1/respond", token,
+                                      {"choice": "approve", "session_id": "s1"})
+        check("POST /v1/agent/approvals/<id>/respond",
+              status_code == 200 and resp_body.get("ok") is True)
+        check("mock saw approval.respond with prompt_id + choice",
+              any(r.get("prompt_id") == "p1" and r.get("choice") == "approve"
+                  for r in agent_state["responds"]))
+
+        status_code, _bad = call("POST", "/v1/agent/approvals/p1/respond", token,
+                                 {"choice": ""})
+        check("respond without choice -> 400", status_code == 400)
+
+        status_code, sessions = call("GET", "/v1/agent/sessions", token)
+        check("GET /v1/agent/sessions",
+              status_code == 200
+              and any(s.get("id") == "s1" for s in sessions.get("sessions", [])))
+
+        status_code, msgs = call("GET", "/v1/agent/sessions/s1/messages", token)
+        check("GET /v1/agent/sessions/s1/messages",
+              status_code == 200 and len(msgs.get("messages", [])) == 2)
+
+        status_code, intr = call("POST", "/v1/agent/interrupt", token,
+                                 {"session_id": "s1"})
+        check("POST /v1/agent/interrupt",
+              status_code == 200 and intr.get("ok") is True)
+        step("agent ok")
     finally:
         proc.terminate()
+        agent_srv.shutdown()
         try:
             proc.wait(timeout=5)
         except subprocess.TimeoutExpired:

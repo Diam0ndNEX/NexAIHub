@@ -11,6 +11,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from . import VERSION
+from .agent import AgentError, AgentRelay
 from . import filesapi as files
 from .config import config_path, default_data_dir, load as load_config, save as save_config
 from .convsync import ConversationStore
@@ -51,6 +52,8 @@ class Bridge:
         self.convs = ConversationStore(data_dir)
         self.pin = PinManager(printer=print)
         self.limiter = RateLimiter()  # per-client failed-attempt cooldowns (M13)
+        self.agent = AgentRelay(printer=print)  # Hermes dashboard relay (M14)
+        self.agent.configure(cfg)
         self.keepawake = KeepAwake(self._keepawake_enabled)
         self.jobs.keepawake = self.keepawake
         self._pin_timer = None
@@ -312,6 +315,7 @@ _JOB_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 _READ_TIMEOUT_S = 60.0          # idle keep-alive connections (M11)
 _MAX_HEADER_BYTES = 32 * 1024   # request header budget (M11)
 _MAX_HEADERS = 100
+_AGENT_FEED_IDLE_S = 120.0      # agent SSE feed ends after this much silence (M14)
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -526,8 +530,99 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json(200, bridge.conversations(since))
         elif path.startswith("/v1/conversations/"):
             self._route_conversation(bridge, method, path[len("/v1/conversations/"):])
+        # ---------------------------------------------------------- agent (M14)
+        elif method == "POST" and path == "/v1/agent/tasks":
+            self._route_agent_task(bridge, self.read_body())
+        elif method == "GET" and path == "/v1/agent/events":
+            self._route_agent_events(bridge, query)
+        elif method == "GET" and path == "/v1/agent/sessions":
+            self.send_json(200, {"sessions": bridge.agent.sessions()})
+        elif method == "GET" and path.startswith("/v1/agent/sessions/"):
+            self._route_agent_session(bridge, path[len("/v1/agent/sessions/"):])
+        elif method == "POST" and path.startswith("/v1/agent/approvals/"):
+            self._route_agent_respond(bridge, path[len("/v1/agent/approvals/"):],
+                                      self.read_body())
+        elif method == "POST" and path == "/v1/agent/interrupt":
+            body = self.read_body()
+            sid = str(body.get("session_id") or "")
+            if not sid:
+                self.reply_error(400, "bad_request", "session_id required")
+            else:
+                self.send_json(200, bridge.agent.interrupt(sid))
         else:
             self.reply_error(404, "not_found", "no such endpoint: %s %s" % (method, path))
+
+    def _agent_error(self, exc: AgentError) -> None:
+        status = {"agent_unreachable": 503, "agent_timeout": 504}.get(exc.code, 502)
+        self.reply_error(status, exc.code, exc.message)
+
+    def _route_agent_task(self, bridge: Bridge, body: dict) -> None:
+        text = str(body.get("prompt") or body.get("text") or "").strip()
+        if not text:
+            self.reply_error(400, "bad_request", "prompt required")
+            return
+        sid = body.get("session_id")
+        try:
+            receipt = bridge.agent.submit(text, session_id=str(sid) if sid else None)
+        except AgentError as exc:
+            self._agent_error(exc)
+        else:
+            self.send_json(200, receipt)
+
+    def _route_agent_events(self, bridge: Bridge, query: dict) -> None:
+        try:
+            last = int(query.get("since", "0"))
+        except ValueError:
+            last = 0
+        self.send_sse(self._agent_event_feed(bridge, last))
+
+    def _agent_event_feed(self, bridge: Bridge, last: int):
+        """SSE feed of parked agent events; ends after 120 s of silence."""
+        idle_deadline = time.monotonic() + _AGENT_FEED_IDLE_S
+        while True:
+            fresh, tail = bridge.agent.events_since(last)
+            for event in fresh:
+                last = event["id"]
+                yield "data: %s\n\n" % json.dumps(event, ensure_ascii=False)
+            if fresh:
+                idle_deadline = time.monotonic() + _AGENT_FEED_IDLE_S
+                continue
+            if time.monotonic() > idle_deadline:
+                yield 'data: {"done": true}\n\n'
+                return
+            time.sleep(0.5)
+
+    def _route_agent_session(self, bridge: Bridge, rest: str) -> None:
+        if rest.endswith("/messages"):
+            sid = rest[: -len("/messages")]
+            self.send_json(200, {"messages": bridge.agent.messages(sid)})
+        elif rest:
+            session = bridge.agent.http_get("/api/sessions/" + rest)
+            self.send_json(200, session if isinstance(session, dict)
+                           else {"session": session})
+        else:
+            self.reply_error(404, "not_found", "no such endpoint")
+
+    def _route_agent_respond(self, bridge: Bridge, rest: str, body: dict) -> None:
+        prompt_id = rest[: -len("/respond")] if rest.endswith("/respond") else rest
+        if not prompt_id:
+            self.reply_error(404, "not_found", "no such endpoint")
+            return
+        choice = str(body.get("choice") or body.get("decision") or "")
+        if not choice:
+            self.reply_error(400, "bad_request", "choice required")
+            return
+        sid = body.get("session_id")
+        gen = body.get("execution_generation")
+        try:
+            result = bridge.agent.respond(
+                prompt_id, choice,
+                session_id=str(sid) if sid else None,
+                execution_generation=int(gen) if gen is not None else None)
+        except AgentError as exc:
+            self._agent_error(exc)
+        else:
+            self.send_json(200, result)
 
     def _route_ping(self, bridge: Bridge) -> None:
         self.send_json(200, {"app": "nex-bridge", "version": VERSION,

@@ -43,6 +43,10 @@ def default_config() -> dict:
         "auto_start_server": True,
         "keep_awake_when_connected": True,
         "allow_file_write": True,
+        # Agent (M14): Hermes dashboard origin and Bearer token. Empty values
+        # leave the /v1/agent/* endpoints answering agent_unreachable.
+        "agent_url": "",
+        "agent_token": "",
         # Default allowed root: the project folder itself (M11).
         "roots": [{"name": os.path.basename(repo_root) or "NexAIHub",
                    "path": repo_root}],
