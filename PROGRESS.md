@@ -133,8 +133,8 @@
       - [x] Debug files deleted (ci-fail.log, fail2.log, fail3.log,
             test_fail.log, testlog.txt, _gitstatus.txt, runs.json) and
             git-ignored (closeout commit).
-      - Bridge suite ALL GREEN locally after every part; [test] closeout
-        commit triggers CI (run IDs filled in below when known).
+      - [test] e7a7f77 -> Build IPA 50128477672 + Tests 50128477815
+        SUCCESS (84 Swift tests + bridge suite, ALL GREEN).
 - [ ] M12 - llama-server support
 - [ ] M13 - Safe remote access
 - [ ] M14 - Agent screen
