@@ -165,16 +165,33 @@
             GREEN locally (13 new checks).
       - [test] f754b7a -> Build IPA 50149500260 + Tests 50149500242
         SUCCESS (84 Swift tests + bridge suite, ALL GREEN).
-- [ ] M13 - Safe remote access
+- [x] M13 - Safe remote access
+  - [x] bridge binds `127.0.0.1` by default; new config key `bind_host`
+        (`"0.0.0.0"` = whole LAN) (90278fa).
+  - [x] per-client rate limiting of failed token/PIN attempts: key
+        `"<ip>:<kind>"`, growing cooldowns 1 s, 2 s, 4 s ... capped at
+        60 s, `429 rate_limited` + `retry_after` while cooling, any
+        success resets (new `bridge/nexbridge/ratelimit.py`) (90278fa).
+  - [x] a correct PIN always goes through and resets the cooldown;
+        the 10-minute PIN rotation is untouched (90278fa).
+  - [x] token never in URLs; https support for `tailscale serve`:
+        `Endpoint.scheme`, `BridgeClient.scheme`, ManualConnectView
+        "HTTPS (tailscale serve)" toggle, `baseScheme` helper
+        (90278fa).
+  - [x] README: `tailscale serve --bg --https=443 8765` section,
+        never funnel; BRIDGE_API.md: bind_host + rate_limited docs
+        (90278fa).
+  - [x] Tests: RateLimiter unit checks + HTTP 401/429/reset checks +
+        3 Swift scheme tests. Bridge suite ALL GREEN locally
+        (88 checks, none against the real 8080).
 - [ ] M14 - Agent screen
 - [ ] M15 - Code section design proposal
 
 ## Current milestone / Next step
-M12 complete - commit a702d7d (engine.py + LlamaCppEngine + config
-engine key + timings speed + mock-server tests). Bridge suite ALL
-GREEN locally (13 new checks, none against the real 8080). Next:
-M13 - safe remote access (bind 127.0.0.1, tailscale serve README,
-per-client rate limiting, https + Keychain on the app).
+M13 complete - commit 90278fa (loopback bind + bind_host config,
+per-client rate limiter, https support end to end, docs). Bridge suite
+ALL GREEN locally (88 checks). Next: M14 - Agent screen wired to
+Hermes (never start a real Hermes session from tests).
 
 ## Known problems / notes
 - CI workflows trigger on push to `main` only; we work on `main` now (user
@@ -192,6 +209,10 @@ per-client rate limiting, https + Keychain on the app).
   the new ~800-line rule); split only if it grows.
 
 ## Decisions
+- 2026-12-17 (Hermes): M13 rate limiting is per client (`"<ip>:<kind>"`,
+  kind token|pin), not global - one spamming device can't lock out the
+  others, and the existing wrong-PIN/lock tests keep passing. Failures
+  answer `429` with `retry_after`; a correct PIN/token always resets.
 - 2026-12-16 (Hermes): M7 accepted as-is from Cline's checkpoint after a
   green Build IPA run - the code already covers every M7 bullet (roots,
   breadcrumbs, icons, sizes/dates, in-folder search, viewer with line
