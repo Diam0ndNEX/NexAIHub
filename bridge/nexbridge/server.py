@@ -293,10 +293,27 @@ class Bridge:
 
 _JOB_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 
+_READ_TIMEOUT_S = 60.0          # idle keep-alive connections (M11)
+_MAX_HEADER_BYTES = 32 * 1024   # request header budget (M11)
+_MAX_HEADERS = 100
+
 
 class Handler(BaseHTTPRequestHandler):
     server_version = "NexBridge/" + VERSION
     protocol_version = "HTTP/1.1"
+
+    def setup(self) -> None:
+        super().setup()
+        if self.connection is not None:
+            # Read/write timeout so a stalled client cannot pin a worker
+            # thread forever; idle keep-alive connections expire (M11).
+            self.connection.settimeout(_READ_TIMEOUT_S)
+
+    def handle(self) -> None:
+        try:
+            super().handle()
+        except (TimeoutError, OSError):
+            pass  # idle keep-alive expiry or vanished client
 
     # -------------------------------------------------------------- plumbing
 
@@ -398,6 +415,11 @@ class Handler(BaseHTTPRequestHandler):
         path = self.path.split("?", 1)[0]
         bridge.last_client_seen = time.time()
         bridge.keepawake.touch()
+        header_bytes = sum(len(k) + len(v) + 4 for k, v in self.headers.items())
+        if len(self.headers) > _MAX_HEADERS or header_bytes > _MAX_HEADER_BYTES:
+            self.reply_error(431, "too_large", "request headers too large")
+            self.close_connection = True
+            return
         try:
             if path == "/ping":
                 self._route_ping(bridge)

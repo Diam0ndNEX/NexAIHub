@@ -188,6 +188,15 @@ def unit_tests() -> None:
               list(store2.pairings) == [_token_hash("oldplaintexttoken")]
               and store2.check_token("oldplaintexttoken"))
 
+    # --- conv_id sanitisation (M11) ---
+    from nexbridge.store import sanitize_conv_id
+    check("sanitize_conv_id keeps [A-Za-z0-9_-], caps at 64",
+          sanitize_conv_id("abc-123_XY") == "abc-123_XY"
+          and sanitize_conv_id("a b/c.d") == "abcd"
+          and sanitize_conv_id("x" * 100) == "x" * 64
+          and sanitize_conv_id("") == "conv",
+          sanitize_conv_id("a b/c.d"))
+
 
 def call(method: str, path: str, token: str | None = None, body=None, timeout=60):
     headers = {}
@@ -553,6 +562,19 @@ def main() -> int:
         status_code, locked = call("POST", "/v1/pair",
                                    body={"pin": wrong_pin, "device": "tester"})
         check("pair while locked -> 429", status_code == 429)
+
+        # Header budget: oversized request headers get 431 (M11).
+        import socket as _socket
+        from nexbridge.server import _MAX_HEADER_BYTES
+        sock = _socket.create_connection(("127.0.0.1", PORT), timeout=5)
+        big = "y" * (_MAX_HEADER_BYTES + 1)
+        sock.sendall(("GET /v1/ping HTTP/1.1\r\nHost: x\r\n"
+                      "X-Big: %s\r\n\r\n" % big).encode("ascii"))
+        resp_head = sock.recv(200).decode("utf-8", "replace")
+        sock.close()
+        check("oversized headers -> 431",
+              resp_head.startswith("HTTP/1.1 431"),
+              resp_head.splitlines()[0] if resp_head else "no response")
         step("lockout ok")
     finally:
         proc.terminate()

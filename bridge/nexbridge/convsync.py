@@ -8,6 +8,7 @@ import threading
 import time
 
 from .filesapi import MAX_BODY_BYTES
+from .store import sanitize_conv_id
 
 
 def write_json_atomic(path: str, value) -> None:
@@ -27,8 +28,8 @@ class ConversationStore:
 
     def _path(self, conv_id: str) -> str:
         # ids are uuid4 strings from the app; keep them filename-safe
-        safe = "".join(ch for ch in str(conv_id) if ch.isalnum() or ch in "-_.")
-        return os.path.join(self.dir, safe + ".json")
+        # (letters, digits, dash, underscore, max 64 - M11)
+        return os.path.join(self.dir, sanitize_conv_id(conv_id) + ".json")
 
     def list_since(self, since: float) -> list:
         with self._lock:

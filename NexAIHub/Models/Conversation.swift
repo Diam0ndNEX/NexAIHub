@@ -41,18 +41,21 @@ struct ChatMessage: Codable, Identifiable, Hashable {
         case done
         case streaming
         case error(String)
+        case interrupted
 
         var wireName: String {
             switch self {
             case .done: "done"
             case .streaming: "streaming"
             case .error: "error"
+            case .interrupted: "interrupted"
             }
         }
 
         var errorMessage: String? {
             switch self {
             case .error(let message): message
+            case .interrupted: "Interrupted"
             default: nil
             }
         }
@@ -61,6 +64,7 @@ struct ChatMessage: Codable, Identifiable, Hashable {
             switch wireName {
             case "streaming": self = .streaming
             case "error": self = .error(errorMessage ?? "Unknown error")
+            case "interrupted": self = .interrupted
             default: self = .done
             }
         }
@@ -75,16 +79,20 @@ struct ChatMessage: Codable, Identifiable, Hashable {
     var model: String?
     var stats: GenerationStats?
     var jobId: String?             // while generating / for resume
+    /// Last delivered stream delta index; persisted so a relaunch can
+    /// re-attach at the right offset instead of replaying (M11).
+    var deltaOffset: Int?
     var state: State
 
     private enum CodingKeys: String, CodingKey {
         case id, role, content, reasoning, attachments, createdAt
-        case model, stats, jobId, state, errorMessage
+        case model, stats, jobId, state, errorMessage, deltaOffset
     }
 
     init(id: UUID = UUID(), role: Role, content: String, reasoning: String? = nil,
          attachments: [Attachment] = [], createdAt: Date = Date(), model: String? = nil,
-         stats: GenerationStats? = nil, jobId: String? = nil, state: State = .done) {
+         stats: GenerationStats? = nil, jobId: String? = nil, state: State = .done,
+         deltaOffset: Int? = nil) {
         self.id = id
         self.role = role
         self.content = content
@@ -95,6 +103,7 @@ struct ChatMessage: Codable, Identifiable, Hashable {
         self.stats = stats
         self.jobId = jobId
         self.state = state
+        self.deltaOffset = deltaOffset
     }
 
     init(from decoder: Decoder) throws {
@@ -108,6 +117,7 @@ struct ChatMessage: Codable, Identifiable, Hashable {
         model = try c.decodeIfPresent(String.self, forKey: .model)
         stats = try c.decodeIfPresent(GenerationStats.self, forKey: .stats)
         jobId = try c.decodeIfPresent(String.self, forKey: .jobId)
+        deltaOffset = try c.decodeIfPresent(Int.self, forKey: .deltaOffset)
         let stateName = (try? c.decode(String.self, forKey: .state)) ?? "done"
         let errMsg = try c.decodeIfPresent(String.self, forKey: .errorMessage)
         state = State(wireName: stateName, errorMessage: errMsg)
@@ -124,6 +134,7 @@ struct ChatMessage: Codable, Identifiable, Hashable {
         try c.encodeIfPresent(model, forKey: .model)
         try c.encodeIfPresent(stats, forKey: .stats)
         try c.encodeIfPresent(jobId, forKey: .jobId)
+        try c.encodeIfPresent(deltaOffset, forKey: .deltaOffset)
         try c.encode(state.wireName, forKey: .state)
         try c.encodeIfPresent(state.errorMessage, forKey: .errorMessage)
     }

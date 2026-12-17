@@ -240,6 +240,8 @@ final class ChatController: ObservableObject {
             updated.messages[lastIndex].reasoning =
                 (updated.messages[lastIndex].reasoning ?? "") + piece
         }
+        // Persist the stream offset so a relaunch re-attaches here (M11).
+        updated.messages[lastIndex].deltaOffset = delta.i + 1
         conversationStore.update(updated)
     }
 
@@ -332,16 +334,22 @@ final class ChatController: ObservableObject {
         endGeneration(conversationID)
     }
 
-    /// Re-attaches to a running job (app re-opened mid-generation).
+    /// Re-attaches to a running job (app re-opened mid-generation). The
+    /// persisted delta offset decides where the replay starts; a streaming
+    /// message without a job id is unrecoverable and gets marked (M11).
     func resume(_ conversationID: UUID) {
         guard streamTasks[conversationID] == nil,
               let conversation = conversationStore.conversation(id: conversationID),
               let last = conversation.messages.last, last.state == .streaming,
-              last.role == .assistant, let jobID = last.jobId,
-              let client = connectionManager.client else { return }
+              last.role == .assistant else { return }
+        guard let jobID = last.jobId else {
+            markInterrupted(conversationID)
+            return
+        }
+        guard let client = connectionManager.client else { return }
         generating = true
         statsStore.begin()
-        let from = lastDeltaIndex[conversationID] ?? 0
+        let from = last.deltaOffset ?? lastDeltaIndex[conversationID] ?? 0
         if from == 0 {
             resetStreamingContent(conversationID)
         }
@@ -350,6 +358,23 @@ final class ChatController: ObservableObject {
             await self.stream(conversationID, client: client, jobID: jobID, from: from)
         }
         streamTasks[conversationID] = task
+    }
+
+    /// Marks a streaming message whose job cannot be re-attached (no job id
+    /// persisted, e.g. a crash before the job was created) as interrupted
+    /// instead of leaving the spinner on forever (M11).
+    private func markInterrupted(_ conversationID: UUID) {
+        guard var updated = conversationStore.conversation(id: conversationID),
+              let lastIndex = updated.messages.indices.last,
+              updated.messages[lastIndex].state == .streaming else { return }
+        var message = updated.messages[lastIndex]
+        message.state = .interrupted
+        if !message.content.isEmpty {
+            message.content = ThinkSplitter.split(message.content).content
+        }
+        updated.messages[lastIndex] = message
+        conversationStore.update(updated, debounce: false)
+        MarkdownCache.clear(id: message.id)
     }
 
     private func endGeneration(_ conversationID: UUID) {

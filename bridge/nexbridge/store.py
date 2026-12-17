@@ -21,6 +21,13 @@ _PAIRINGS_SAVE_INTERVAL_S = 300.0  # throttle last_used writes (M11)
 _HASHED_KEY = re.compile("[0-9a-f]{64}")
 
 
+def sanitize_conv_id(conv_id) -> str:
+    """Filename-safe conversation id: letters, digits, dash, underscore,
+    max 64 characters (M11)."""
+    cleaned = "".join(ch for ch in str(conv_id) if ch.isalnum() or ch in "-_")
+    return cleaned[:64] or "conv"
+
+
 def _token_hash(token: str) -> str:
     return hashlib.sha256(token.encode("utf-8")).hexdigest()
 
@@ -181,7 +188,8 @@ class Store:
         return True
 
     def _messages_path(self, conv_id: str) -> str:
-        return os.path.join(self.dir, "messages_%s.json" % conv_id)
+        return os.path.join(self.dir,
+                            "messages_%s.json" % sanitize_conv_id(conv_id))
 
     def messages(self, conv_id: str) -> list:
         path = self._messages_path(conv_id)
