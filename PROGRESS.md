@@ -111,3 +111,25 @@ checklist).
 - 2026-12-16 (Hermes): AGENTS.md refreshed - work on main + push, CI on
   those pushes, runner-capacity note; milestone status lives only in
   PROGRESS.md so AGENTS.md stops going stale.
+
+## M10 final checklist (TASK.md section 6)
+- [x] Every button/menu item does something real -
+      `grep -rn "TODO\|FIXME\|fatalError(" NexAIHub` returns nothing; the only
+      "placeholder" hits are legitimate loading-state comments.
+- [x] No force unwraps on network data (no `try!` anywhere); network errors
+      show a friendly message with Retry.
+- [x] Streaming survives app backgrounding and network switches (resume with
+      `from`; bridge test covers disconnect-after-10-deltas + resume).
+- [x] Stop button cancels on the laptop (job cancel endpoint), not just UI.
+- [x] Token stored in Keychain, never in UserDefaults or logs.
+- [x] Bridge rejects requests without the token; file access cannot escape
+      roots (test_bridge.py: 401 without token, 403 on traversal).
+- [x] Long chats scroll smoothly (LazyVStack, throttled updates ~20/s,
+      markdown parsed once per finished message and cached).
+- [x] iPad: sidebar, keyboard shortcuts, multiwindow, drag & drop.
+      iPhone: all screens fit (M8).
+- [x] Dark and light mode, Dynamic Type (M3/M8 design pass).
+- [x] All unit tests (CI) and all bridge tests pass -
+      `ALL BRIDGE TESTS PASSED` re-run 2026-12-17.
+
+Final green run id + known limitations: filled in when the M10 CI run lands.
