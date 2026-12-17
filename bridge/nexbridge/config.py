@@ -30,6 +30,11 @@ def default_config() -> dict:
         "port": 8765,
         "token": secrets.token_urlsafe(32),
         "device_name": socket.gethostname(),
+        # Engine (M12): "lmstudio" or "llamacpp". llama-server is the
+        # default for configs created from now on; configs written before
+        # M12 keep "lmstudio" (handled in load()).
+        "engine": "llamacpp",
+        "llamacpp_url": "http://127.0.0.1:8080/v1",
         "lmstudio_url": "http://127.0.0.1:1234",
         "lms_path": "",
         "auto_start_server": True,
@@ -51,6 +56,9 @@ def load(path: str) -> dict:
                 stored = json.load(f)
             if isinstance(stored, dict):
                 cfg.update(stored)
+                if "engine" not in stored:
+                    # Config written before M12: keep LM Studio.
+                    cfg["engine"] = "lmstudio"
         except (OSError, json.JSONDecodeError):
             pass
     else:

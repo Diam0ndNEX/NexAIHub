@@ -145,6 +145,114 @@ def unit_tests() -> None:
           "elapsed=%.2fs chunks=%d" % (cancel_elapsed, len(chunks)))
     srv.shutdown()
 
+    # --- llama-server engine against a mock server (M12) ---
+    from nexbridge.engine import LlamaCppEngine, make_engine
+    from nexbridge.jobs import JobManager
+
+    class MockLlamaHandler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            if self.path == "/v1/models":
+                body = {"data": [{"id": "mockllm_qwen4-8b"},
+                                 {"id": "mockllm_vision7b"}]}
+            elif self.path == "/health":
+                body = {"status": "ok"}
+            elif self.path == "/props":
+                body = {"n_ctx": 4096}
+            else:
+                self.send_error(404)
+                return
+            raw = json.dumps(body).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+
+        def do_POST(self):
+            if self.path != "/v1/chat/completions":
+                self.send_error(404)
+                return
+            length = int(self.headers.get("Content-Length", 0))
+            self.rfile.read(length)
+            chunks = [
+                {"choices": [{"delta": {"reasoning_content": "hmm..."}}]},
+                {"choices": [{"delta": {"content": "Hello"}}]},
+                {"choices": [{"delta": {"content": " world"},
+                              "finish_reason": "stop"}],
+                 "usage": {"prompt_tokens": 5, "completion_tokens": 2},
+                 "timings": {"predicted_per_second": 42.5}},
+            ]
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.end_headers()
+            for c in chunks:
+                self.wfile.write(b"data: " + json.dumps(c).encode("utf-8")
+                                 + b"\n\n")
+            self.wfile.write(b"data: [DONE]\n\n")
+
+        def log_message(self, format, *args):
+            pass
+
+    msrv = ThreadingHTTPServer(("127.0.0.1", 0), MockLlamaHandler)
+    msrv.daemon_threads = True
+    threading.Thread(target=msrv.serve_forever, daemon=True).start()
+    mbase = "http://127.0.0.1:%d/v1" % msrv.server_address[1]
+    eng = LlamaCppEngine({"llamacpp_url": mbase})
+    check("llamacpp health", eng.reachable() is True)
+    mkeys = [m["key"] for m in eng.models()["models"]]
+    check("llamacpp model list",
+          mkeys == ["mockllm_qwen4-8b", "mockllm_vision7b"], str(mkeys))
+    check("llamacpp loaded context",
+          eng.loaded()[0]["context_length"] == 4096)
+    mchunks = list(eng.chat_stream("mockllm_qwen4-8b",
+                                   [{"role": "user", "content": "hi"}], {}))
+    mtext = "".join(c["c"] or "" for c in mchunks)
+    mthink = "".join(c["r"] or "" for c in mchunks)
+    mfin = [c for c in mchunks if c["finish_reason"]]
+    check("llamacpp streaming content", mtext == "Hello world", mtext)
+    check("llamacpp reasoning_content -> thinking", mthink == "hmm...",
+          mthink)
+    check("llamacpp usage + timings",
+          bool(mfin) and mfin[0]["usage"]["completion_tokens"] == 2
+          and mfin[0]["timings"]["predicted_per_second"] == 42.5)
+    check("llamacpp cancel before first token",
+          list(eng.chat_stream("m", [], {},
+                               should_stop=lambda: True)) == [])
+    check("llamacpp load/unload/server_start are no-ops",
+          eng.load("mockllm_qwen4-8b") == 0.0
+          and eng.unload() is None and eng.server_start() is None)
+    dead = LlamaCppEngine({"llamacpp_url": "http://127.0.0.1:1/v1"})
+    check("llamacpp unreachable", dead.reachable() is False
+          and dead.models()["models"] == [])
+    msrv.shutdown()
+
+    # --- engine selection + timings-driven speed (M12) ---
+    check("make_engine default is lmstudio",
+          isinstance(make_engine({}), LMStudio))
+    check("make_engine llamacpp",
+          isinstance(make_engine({"engine": "llamacpp"}), LlamaCppEngine))
+    check("make_engine fake ignores engine",
+          isinstance(make_engine({"engine": "llamacpp"}, fake=True),
+                     LMStudio))
+
+    class TimingStub:
+        def chat_stream(self, model, messages, params, should_stop=None):
+            yield {"c": "tok", "r": None,
+                   "usage": {"completion_tokens": 3},
+                   "finish_reason": "stop",
+                   "timings": {"predicted_per_second": 99.0}}
+
+    mgr = JobManager(TimingStub())
+    tjob = mgr.submit("m", [{"role": "user", "content": "x"}], {})
+    tdeadline = time.time() + 5.0
+    while tjob.state not in ("done", "error", "cancelled") \
+            and time.time() < tdeadline:
+        time.sleep(0.02)
+    check("stats prefer timings.predicted_per_second",
+          tjob.state == "done" and (tjob.stats or {}).get("tokens_per_s")
+          == 99.0,
+          "state=%s stats=%s" % (tjob.state, tjob.stats))
+
     # --- store: hashed tokens, migration, throttled pairings writes (M11) ---
     import tempfile
     from nexbridge.store import Store, _token_hash

@@ -1,0 +1,191 @@
+"""Model-engine interface (M12): LM Studio today, llama-server alongside.
+
+One small surface — see :class:`Engine` — is all the rest of the bridge
+(server.py, jobs.py) talks to. ``make_engine`` picks the implementation
+from ``cfg["engine"]``; ``"llamacpp"`` is the default for configs created
+from now on, pre-M12 configs keep ``"lmstudio"``.
+"""
+
+from __future__ import annotations
+
+import json
+import time
+import urllib.error
+import urllib.request
+
+from .lmstudio import LMStudio, open_sse_stream, stream_sse
+
+_CACHE_S = 5.0
+
+
+class Engine:
+    """The interface every engine implements.
+
+    ``LMStudio`` predates this base class and matches the surface
+    structurally (duck typing); ``LlamaCppEngine`` inherits it explicitly.
+
+    Chunk dicts yielded by ``chat_stream``: ``{"c": str|None,
+    "r": str|None, "usage": dict|None, "finish_reason": str|None,
+    "timings": dict|None}`` — ``r`` is reasoning/thinking text,
+    ``timings`` llama.cpp's timing block when the engine sends one.
+    """
+
+    def models(self) -> dict:
+        raise NotImplementedError
+
+    def loaded(self) -> list:
+        raise NotImplementedError
+
+    def reachable(self) -> bool:
+        raise NotImplementedError
+
+    def load(self, key: str, context_length: int | None = None) -> float:
+        raise NotImplementedError
+
+    def unload(self, key: str | None = None,
+               all_models: bool = False) -> None:
+        raise NotImplementedError
+
+    def server_start(self) -> None:
+        raise NotImplementedError
+
+    def invalidate(self) -> None:
+        raise NotImplementedError
+
+    def chat_stream(self, model: str, messages: list, params: dict,
+                    should_stop=None):
+        raise NotImplementedError
+
+
+class LlamaCppEngine(Engine):
+    """llama-server (llama.cpp) behind its OpenAI-compatible /v1 API."""
+
+    def __init__(self, cfg: dict) -> None:
+        url = str(cfg.get("llamacpp_url")
+                  or "http://127.0.0.1:8080/v1").rstrip("/")
+        self.url = url
+        self._models_cache: tuple | None = None    # (expires_at, result)
+        self._health_cache: tuple | None = None
+        self._props_cache: tuple | None = None
+
+    # ------------------------------------------------------------- helpers
+
+    def _root(self) -> str:
+        """The server root: strip a trailing /v1 (health and props live there)."""
+        return self.url[:-3] if self.url.endswith("/v1") else self.url
+
+    def _get_json(self, url: str, timeout: float = 5.0):
+        req = urllib.request.Request(url,
+                                     headers={"Accept": "application/json"})
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return json.loads(resp.read().decode("utf-8"))
+
+    def _health_ok(self) -> bool:
+        now = time.time()
+        if self._health_cache and now < self._health_cache[0]:
+            return self._health_cache[1]
+        try:
+            with urllib.request.urlopen(
+                    urllib.request.Request(self._root() + "/health"),
+                    timeout=5.0) as resp:
+                ok = resp.status == 200
+        except (OSError, urllib.error.URLError, ValueError):
+            ok = False
+        self._health_cache = (now + _CACHE_S, ok)
+        return ok
+
+    def _context_length(self):
+        """n_ctx from /props when the server reports it; None otherwise."""
+        now = time.time()
+        if self._props_cache and now < self._props_cache[0]:
+            return self._props_cache[1]
+        ctx = None
+        try:
+            data = self._get_json(self._root() + "/props")
+            n = data.get("n_ctx")
+            if n:
+                ctx = int(n)
+        except (OSError, urllib.error.URLError, ValueError, TypeError):
+            pass
+        self._props_cache = (now + _CACHE_S, ctx)
+        return ctx
+
+    # ------------------------------------------------------------ interface
+
+    def reachable(self) -> bool:
+        return self._health_ok()
+
+    def models(self) -> dict:
+        now = time.time()
+        if self._models_cache and now < self._models_cache[0]:
+            return self._models_cache[1]
+        result: dict = {"models": [], "source": "openai"}
+        try:
+            data = self._get_json(self.url + "/models")
+            ctx = self._context_length()
+            for item in data.get("data") or []:
+                key = str(item.get("id") or "")
+                if not key:
+                    continue
+                result["models"].append({
+                    "key": key, "name": key, "size_bytes": None,
+                    "quant": None, "arch": None, "params": None,
+                    "vision": None, "max_context": ctx,
+                    "loaded": True, "loaded_context": ctx,
+                })
+        except (OSError, urllib.error.URLError, ValueError, TypeError):
+            pass  # server down: empty list; reachable() explains why
+        self._models_cache = (now + _CACHE_S, result)
+        return result
+
+    def loaded(self) -> list:
+        # llama-server serves exactly the model it was started with.
+        ctx = self._context_length()
+        return [{"key": m["key"], "context_length": ctx}
+                for m in self.models()["models"]]
+
+    def load(self, key: str, context_length: int | None = None) -> float:
+        # The model is loaded at llama-server startup; nothing to do.
+        return 0.0
+
+    def unload(self, key: str | None = None, all_models: bool = False) -> None:
+        pass
+
+    def server_start(self) -> None:
+        pass  # llama-server runs standalone; the user starts it.
+
+    def invalidate(self) -> None:
+        self._models_cache = None
+        self._health_cache = None
+        self._props_cache = None
+
+    def chat_stream(self, model: str, messages: list, params: dict,
+                    should_stop=None):
+        params = params or {}
+        body = {"model": model, "messages": messages, "stream": True,
+                "stream_options": {"include_usage": True}}
+        for key in ("temperature", "top_p", "top_k", "min_p",
+                    "repeat_penalty", "max_tokens"):
+            if key in params and params[key] is not None:
+                body[key] = params[key]
+        req = urllib.request.Request(
+            self.url + "/chat/completions",
+            data=json.dumps(body).encode("utf-8"),
+            headers={"Content-Type": "application/json",
+                     "Accept": "text/event-stream"})
+        resp = open_sse_stream(req, "llama-server")
+        yield from stream_sse(resp, should_stop)
+
+
+def make_engine(cfg: dict, fake: bool = False):
+    """Pick the engine from config.
+
+    ``--fake-llm`` always uses the deterministic fake backend regardless
+    of the engine setting (LMStudio delegates to fake.py internally).
+    """
+    if fake:
+        return LMStudio(cfg, fake=True)
+    kind = str(cfg.get("engine") or "lmstudio").strip().lower()
+    if kind == "llamacpp":
+        return LlamaCppEngine(cfg)
+    return LMStudio(cfg)

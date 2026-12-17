@@ -55,6 +55,8 @@ struct LoadedModelRef: Codable, Hashable {
 struct LmStudioInfo: Codable, Hashable {
     var reachable: Bool
     var url: String?
+    /// Which engine the bridge talks to: "lmstudio" or "llamacpp" (M12).
+    var engine: String?
     var loaded: [LoadedModelRef]?
 }
 

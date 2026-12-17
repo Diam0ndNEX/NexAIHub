@@ -16,7 +16,8 @@ from .config import config_path, default_data_dir, load as load_config, save as 
 from .convsync import ConversationStore
 from .jobs import JobManager
 from .keepawake import KeepAwake
-from .lmstudio import LMStudio, LmsBusy, LmsFailed, LmsMissing
+from .engine import make_engine
+from .lmstudio import LmsBusy, LmsFailed, LmsMissing
 from .netinfo import NetInfo
 from .pin import PinManager
 from .store import Store
@@ -42,10 +43,10 @@ class Bridge:
         self.data_dir = data_dir
         self.started_at = time.time()
         self.last_client_seen = 0.0
-        self.lmstudio = LMStudio(cfg, fake=fake)
+        self.engine = make_engine(cfg, fake=fake)
         self.sampler = Sampler()
         self.netinfo = NetInfo()
-        self.jobs = JobManager(self.lmstudio, store=store)
+        self.jobs = JobManager(self.engine, store=store)
         self.convs = ConversationStore(data_dir)
         self.pin = PinManager(printer=print)
         self.keepawake = KeepAwake(self._keepawake_enabled)
@@ -111,9 +112,10 @@ class Bridge:
             "name": self.cfg.get("device_name", ""),
             "uptime_s": round(time.time() - self.started_at, 1),
             "fake": self.fake,
-            "lmstudio": {"reachable": self.lmstudio.reachable(),
-                         "url": self.cfg.get("lmstudio_url", ""),
-                         "loaded": self.lmstudio.loaded()},
+            "lmstudio": {"reachable": self.engine.reachable(),
+                         "url": getattr(self.engine, "url", ""),
+                         "loaded": self.engine.loaded(),
+                         "engine": str(self.cfg.get("engine") or "lmstudio")},
             "keep_awake": self.keepawake_state(),
             "jobs_running": self.jobs.running_count(),
         }
@@ -129,7 +131,7 @@ class Bridge:
     # ---------------------------------------------------------------- models
 
     def models(self) -> dict:
-        return self.lmstudio.models()
+        return self.engine.models()
 
     def _lms_error(self, exc) -> ApiError:
         if isinstance(exc, LmsBusy):
@@ -143,22 +145,22 @@ class Bridge:
             raise ApiError(400, "bad_request", "key is required")
         context = body.get("context_length")
         try:
-            seconds = self.lmstudio.load(key, int(context) if context else None)
+            seconds = self.engine.load(key, int(context) if context else None)
         except (LmsBusy, LmsFailed, LmsMissing) as exc:
             raise self._lms_error(exc)
         return {"ok": True, "seconds": round(seconds, 1)}
 
     def unload_model(self, body: dict) -> dict:
         try:
-            self.lmstudio.unload(key=body.get("key"),
-                                 all_models=bool(body.get("all")))
+            self.engine.unload(key=body.get("key"),
+                               all_models=bool(body.get("all")))
         except (LmsBusy, LmsFailed, LmsMissing) as exc:
             raise self._lms_error(exc)
         return {"ok": True}
 
     def start_server(self) -> dict:
         try:
-            self.lmstudio.server_start()
+            self.engine.server_start()
         except (LmsFailed, LmsMissing) as exc:
             raise self._lms_error(exc)
         return {"ok": True}
@@ -575,11 +577,12 @@ def run(port: int | None = None, data_dir: str | None = None,
     print("Nex Bridge %s on port %d (fake-llm: %s)"
           % (VERSION, cfg["port"], "on" if fake_llm else "off"), flush=True)
 
-    # Auto-start the LM Studio server unless disabled or fake mode.
+    # Auto-start the model server unless disabled or fake mode
+    # (a no-op for the llamacpp engine; llama-server runs standalone).
     if cfg.get("auto_start_server", True) and not fake_llm:
         try:
-            if not bridge.lmstudio.reachable():
-                bridge.lmstudio.server_start()
+            if not bridge.engine.reachable():
+                bridge.engine.server_start()
         except (LmsFailed, LmsMissing):
             print("warning: could not start the LM Studio server", flush=True)
 

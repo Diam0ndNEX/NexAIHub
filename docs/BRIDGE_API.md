@@ -27,6 +27,8 @@ exactly. If you must change something, change this file first, then both sides.
   "port": 8765,
   "token": "<secrets.token_urlsafe(32)>",
   "device_name": "<socket.gethostname()>",
+  "engine": "llamacpp",             // "llamacpp" (default for new configs) or "lmstudio" (M12); pre-M12 configs keep "lmstudio"
+  "llamacpp_url": "http://127.0.0.1:8080/v1",
   "lmstudio_url": "http://127.0.0.1:1234",
   "lms_path": "",                      // "" = auto: %USERPROFILE%\.lmstudio\bin\lms.exe, then PATH
   "auto_start_server": true,
@@ -67,7 +69,7 @@ Pairing URL printed in console too:
 `GET /v1/status` ->
 ```json
 {"version":"1.0.0","name":"LEGION","uptime_s":1234.5,"fake":false,
- "lmstudio":{"reachable":true,"url":"http://127.0.0.1:1234",
+ "lmstudio":{"reachable":true,"url":"http://127.0.0.1:8080/v1","engine":"llamacpp",
              "loaded":[{"key":"openuncensored_qwen4-35b-a3b-uncensored","context_length":131072}]},
  "keep_awake":{"enabled":true,"active":true},
  "jobs_running":0}
@@ -131,8 +133,10 @@ connection, so the phone can disconnect and resume.
  "conversation_id":"<uuid>","message_id":"<uuid>"}
 ```
 All `params` keys optional; only send what is set. -> `201 {"job_id":"<uuid>"}`.
-Bridge forwards to `POST {lmstudio_url}/v1/chat/completions` with `stream:true`,
-`stream_options:{"include_usage":true}` and the params (map `max_tokens`,
+Bridge forwards to `POST <engine>/v1/chat/completions` with `stream:true`
+(llama-server engine: `{llamacpp_url}/chat/completions`; LM Studio engine:
+`{lmstudio_url}/v1/chat/completions`), `stream_options:{"include_usage":true}`
+and the params (map `max_tokens`,
 `temperature`, `top_p`, `top_k`, `min_p`, `repeat_penalty` as top-level keys).
 Request max body 25 MB (images).
 
@@ -161,8 +165,17 @@ event: error
 data: {"message":"LM Studio is not reachable"}
 ```
 - First sends all stored deltas with `i >= from`, then live ones. `i` is 0-based and contiguous.
+Parsing upstream SSE: each `data:` line is JSON; `choices[0].delta.content` ->
+content delta; `choices[0].delta.reasoning_content` or `.reasoning` -> reasoning
+delta; `usage` (last chunk) -> token counts; `timings` (llama-server, last
+chunk) -> kept for the speed stats (`predicted_per_second` is preferred for
+`tokens_per_s`, M12); `data: [DONE]` ends. The bridge does
+NOT split `</think><tool_call>
+<function=patch>
+<parameter=new_string>
 - `stats` event every 1 s while running. `tokens` = usage if known else number of
-  content+reasoning chunks (`tokens_estimated:true`).
+  content+reasoning chunks (`tokens_estimated:true`). `tokens_per_s` = llama.cpp's
+  `timings.predicted_per_second` when the engine sent it, else tokens / wall-clock.
 - Ends with exactly one `done` or `error` event, then closes. A `: ping` comment every 15 s.
 - If the job is already finished: send remaining deltas, then `done`/`error`, close.
 

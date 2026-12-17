@@ -37,6 +37,7 @@ class Job:
         self.error: str | None = None
         self.finish_reason: str | None = None
         self.usage: dict | None = None
+        self.timings: dict | None = None   # llama.cpp "timings" (M12)
         self.cancel_event = threading.Event()
         self.cond = threading.Condition()
         # timing
@@ -65,8 +66,8 @@ class Job:
 
 
 class JobManager:
-    def __init__(self, lmstudio, store=None, keepawake=None) -> None:
-        self.lms = lmstudio
+    def __init__(self, engine, store=None, keepawake=None) -> None:
+        self.engine = engine
         self.store = store            # optional: persist finished jobs
         self.keepawake = keepawake    # optional: force awake while running
         self._jobs: dict = {}
@@ -151,8 +152,9 @@ class JobManager:
         if self.keepawake is not None:
             self.keepawake.force_active(True)
         try:
-            for chunk in self.lms.chat_stream(job.model, job.messages, job.params,
-                                              should_stop=job.cancelled):
+            for chunk in self.engine.chat_stream(job.model, job.messages,
+                                                 job.params,
+                                                 should_stop=job.cancelled):
                 if job.cancelled():
                     break
                 self._absorb(job, chunk)
@@ -170,6 +172,8 @@ class JobManager:
         with job.cond:
             if chunk.get("usage"):
                 job.usage = chunk["usage"]
+            if chunk.get("timings"):
+                job.timings = chunk["timings"]
             if chunk.get("finish_reason"):
                 job.finish_reason = chunk["finish_reason"]
             if content or reasoning:
@@ -217,6 +221,12 @@ class JobManager:
         return len(job.deltas), True
 
     def _speed(self, job: Job) -> float:
+        # llama.cpp reports its own decode speed in "timings" (M12);
+        # prefer it over the wall-clock estimate.
+        timings = job.timings or {}
+        pps = timings.get("predicted_per_second")
+        if isinstance(pps, (int, float)) and pps > 0:
+            return round(float(pps), 1)
         if job.first_delta_at is None or job.last_delta_at is None:
             return 0.0
         tokens, _ = self._token_count(job)
