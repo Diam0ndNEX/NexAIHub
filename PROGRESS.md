@@ -103,9 +103,11 @@
         is unrouted (pinning rides the whole-object PUT).
 
 ## Current milestone / Next step
-M10 review complete; fixes committed as one [test] push. Next: CI verdict
-on the M10 commit (Build IPA + Tests), then the per-milestone summary for
-the user. Known limitations list in TASK.md section 7 closes the project.
+M10 complete - the project is done. Final green CI on 7a3c868:
+Build IPA 49985866913 SUCCESS, Tests 49985866950 SUCCESS (84 Swift
+tests + bridge suite). The per-milestone summary was delivered to the
+user 2026-12-17. Known limitations list in TASK.md section 7 closes the
+project.
 
 ## Known problems / notes
 - CI workflows trigger on push to `main` only; we work on `main` now (user
@@ -169,4 +171,10 @@ the user. Known limitations list in TASK.md section 7 closes the project.
 - [x] All unit tests (CI) and all bridge tests pass -
       `ALL BRIDGE TESTS PASSED` re-run 2026-12-17.
 
-Final green run id + known limitations: filled in when the M10 CI run lands.
+Final green CI on `7a3c868`: Build IPA **49985866913** SUCCESS,
+Tests **49985866950** SUCCESS. Known limitations (TASK.md §7): bridge
+needs the laptop awake + on the same tailnet; `lms ps` is shelled per
+status poll (no cache); `pin_conversation` unrouted (pinning rides the
+whole-object PUT); ChatsView undo-banner timer can race on rapid deletes;
+FileShareView rewrites its temp file on body re-render; ChatExporter folds
+non-ASCII titles to `-`; HEAD responses carry a body under keep-alive.
