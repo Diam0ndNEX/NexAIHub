@@ -53,6 +53,10 @@ These are real errors seen in earlier projects by this same agent setup, plus co
   `requiresOnDeviceRecognition = true` if `supportsOnDeviceRecognition`.
 - App Intents in the main target: `struct AskNexIntent: AppIntent { static var title: LocalizedStringResource = "Ask Nex AI"; static var openAppWhenRun = true; @Parameter(title: "Prompt") var prompt: String; func perform() async throws -> some IntentResult { ...; return .result() } }`
   plus `struct NexShortcuts: AppShortcutsProvider` with phrases that contain `\(.applicationName)`.
+- `@Parameter(title:defaultValue:)` does NOT compile (no exact matches) - use an optional
+  parameter (`var flag: Bool?`) and `?? false` in `perform()`.
+- `AppShortcut` labels are `(intent:phrases:shortTitle:systemImageName:)` - `phrases` is an
+  ARRAY of strings with `\(.applicationName)` interpolation, not a single `phrase:` label.
 - Local notifications: `UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound])`; no entitlement needed.
 - Never use `fatalError`, `try!`, or force unwrap on data from the network or disk.
 - Unit tests: `@testable import NexAIHub`; test only pure logic (parsers, encoders, selection); no network.

@@ -35,20 +35,20 @@ struct AskNexIntent: AppIntent {
     @Parameter(title: "Prompt")
     var prompt: String
 
-    @Parameter(title: "Send immediately", defaultValue: false)
-    var sendImmediately: Bool
+    @Parameter(title: "Send immediately")
+    var sendImmediately: Bool?
 
     func perform() async throws -> some IntentResult {
         await AskNexRequestStore.shared.submit(prompt: prompt,
-                                               sendNow: sendImmediately)
+                                               sendNow: sendImmediately ?? false)
         return .result()
     }
 }
 
 struct NexShortcuts: AppShortcutsProvider {
     static var appShortcuts: [AppShortcut] = [
-        AppShortcut(AskNexIntent(),
-                    phrase: "Ask \(.applicationName)",
+        AppShortcut(intent: AskNexIntent(),
+                    phrases: ["Ask \(.applicationName)"],
                     shortTitle: "Ask Nex AI",
                     systemImageName: "sparkles")
     ]
