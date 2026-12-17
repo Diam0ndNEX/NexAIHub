@@ -11,7 +11,8 @@ final class MessageSpeaker: NSObject, ObservableObject, AVSpeechSynthesizerDeleg
 
     private let synthesizer = AVSpeechSynthesizer()
 
-    init() {
+    override init() {
+        super.init()
         synthesizer.delegate = self
     }
 
