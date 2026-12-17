@@ -4,6 +4,8 @@ import SwiftUI
 struct SettingsRootView: View {
     @EnvironmentObject private var settings: SettingsStore
     @EnvironmentObject private var connectionManager: ConnectionManager
+    @EnvironmentObject private var modelStore: ModelStore
+    @EnvironmentObject private var conversationStore: ConversationStore
     @State private var showConnections = false
 
     var body: some View {
@@ -28,6 +30,11 @@ struct SettingsRootView: View {
                         }
                     }
                     Toggle("Haptics", isOn: $settings.hapticsEnabled)
+                    Picker("Accent", selection: $settings.accentPreset) {
+                        ForEach(AccentPreset.allCases) { preset in
+                            Text(preset.label).tag(preset)
+                        }
+                    }
                 }
                 Section("Chat text") {
                     Picker("Message size", selection: $settings.chatTextSize) {
@@ -39,9 +46,39 @@ struct SettingsRootView: View {
                             value: $settings.codeFontSize, in: 10...20)
                     Toggle("Send with Return", isOn: $settings.sendWithReturn)
                 }
+                Section("Chat defaults") {
+                    Picker("Default model", selection: $settings.defaultModelKey) {
+                        Text("Follow loaded model").tag(nil as String?)
+                        ForEach(modelStore.models) { model in
+                            Text(model.displayName).tag(model.key as String?)
+                        }
+                    }
+                    Picker("Default preset", selection: $settings.defaultPresetID) {
+                        Text("Built-in default").tag(nil as String?)
+                        ForEach(Preset.builtIns) { preset in
+                            Text(preset.name).tag(preset.id.uuidString as String?)
+                        }
+                    }
+                }
+                Section("Data") {
+                    ShareLink(
+                        item: ChatsExport(conversations: conversationStore.conversations),
+                        preview: SharePreview("Nex AI chats",
+                                              image: Image(systemName: "bubble.left.and.bubble.right"))) {
+                        Label("Export all chats", systemImage: "square.and.arrow.up")
+                    }
+                    Button(role: .destructive) {
+                        MarkdownCache.clearAll()
+                        URLCache.shared.removeAllCachedResponses()
+                        Haptics.success()
+                    } label: {
+                        Label("Clear cache", systemImage: "trash")
+                    }
+                }
                 Section("About") {
                     LabeledContent("Nex AI Hub", value: appVersion)
-                    LabeledContent("Bridge API", value: "1.0.0")
+                    LabeledContent("Bridge API",
+                                   value: connectionManager.bridgeVersion ?? "1.0.0")
                 }
             }
             .scrollContentBackground(.hidden)
@@ -69,6 +106,7 @@ struct SettingsRootView: View {
 struct ConnectionsSheet: View {
     @EnvironmentObject private var connectionManager: ConnectionManager
     @Environment(\.dismiss) private var dismiss
+    @State private var renamingConnection: BridgeConnection?
 
     var body: some View {
         NavigationStack {
@@ -95,6 +133,12 @@ struct ConnectionsSheet: View {
                         }
                     }
                     .foregroundStyle(.primary)
+                    .contextMenu {
+                        Button("Rename\u2026") { renamingConnection = connection }
+                        Button("Test connection") {
+                            Task { await connectionManager.probe() }
+                        }
+                    }
                 }
                 .onDelete { offsets in
                     for offset in offsets {
@@ -105,6 +149,22 @@ struct ConnectionsSheet: View {
             }
             .navigationTitle("Connections")
             .navigationBarTitleDisplayMode(.inline)
+            .alert("Rename connection", isPresented: Binding(
+                get: { renamingConnection != nil },
+                set: { if !$0 { renamingConnection = nil } })) {
+                TextField("Name", text: Binding(
+                    get: { renamingConnection?.name ?? "" },
+                    set: { renamingConnection?.name = $0 }))
+                Button("Save") {
+                    if let connection = renamingConnection,
+                       !connection.name.trimmingCharacters(in: .whitespaces).isEmpty {
+                        connectionManager.renameConnection(id: connection.id,
+                                                           name: connection.name)
+                    }
+                    renamingConnection = nil
+                }
+                Button("Cancel", role: .cancel) { renamingConnection = nil }
+            }
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done") { dismiss() }
@@ -117,6 +177,25 @@ struct ConnectionsSheet: View {
                                    message: "Pair with your laptop to get started.")
                 }
             }
+        }
+    }
+}
+
+// MARK: - Export all chats (M9)
+
+/// One-shot JSON export of every conversation for the share sheet.
+struct ChatsExport: Transferable {
+    let conversations: [Conversation]
+
+    static var transferRepresentation: some TransferRepresentation {
+        FileRepresentation(exportedContentType: .json) { export in
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+            let data = try encoder.encode(export.conversations)
+            let url = FileManager.default.temporaryDirectory
+                .appendingPathComponent("nexai-chats.json")
+            try data.write(to: url, options: .atomic)
+            return url
         }
     }
 }

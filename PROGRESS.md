@@ -43,23 +43,41 @@
       - Fixed CodeLines.split CRLF handling (components(separatedBy:
         .newlines) split CR and LF separately; now CRLF = one boundary).
       - CI: runs-on switched macos-15 -> macos-latest (queue congestion);
-        [test] commit: this one.
+        simulator picker fixed to resolve via `xcodebuild -showdestinations`
+        (89b9ccf) after an iOS 26 runtime drift failure (49909936918).
+      - VERIFIED: Build 49919350204 + Tests 49919550266 SUCCESS on d722a66
+        (M8 code complete; 84 tests incl. ConversationSyncTests green).
+- [x] M9 - Sync, offline, notifications, intents, settings
+      - M9-A (d722a66): ConversationStore.sync() - LWW merge against
+        /v1/conversations (pure ConversationSync helpers + tests), dirty
+        queue, tombstones; sync on foreground + pull-to-refresh; 409
+        conflict self-heals on the next pull.
+      - M9-B (844094a): local notification when a generation finishes in
+        the background (NotificationService, lazy authorization on first
+        send) + "Ask Nex AI" App Intent (AskNexRequestStore handoff: new
+        chat, prefilled draft, optional immediate send).
+      - M9-C (this commit): accent color setting (cyan/violet/indigo,
+        DESIGN.md stops) applied via RootView .tint; chat defaults (default
+        model + default preset honoured at chat creation); Send with Return
+        wired into the composer (onSubmit -> sendDraft); data export
+        (ShareLink JSON of all chats) + clear cache; live bridge version in
+        Settings > About (from the probe /ping); connection rename + test
+        in the ConnectionsSheet context menu; sync after each finished
+        message.
 
 ## Current milestone / Next step
-M8 - iPad excellence and polish: DONE (pending CI verdict on the [test]
-commit). Next: **M9 - Sync, offline, notifications, intents, settings**
-(/v1/conversations sync with LWW + tombstones, offline mode, local
-notification on finished background generation, App Intent "Ask Nex AI",
-complete Settings incl. the send-with-Return-on-iPad default from
-DESIGN.md section 6). Then M10 - polish pass, README, final checklist.
+M9 complete pending the CI verdict. Next: **M10 - final pass + README**
+(polish audit, README.md per the TASK.md section 7 outline, final
+checklist).
 
 ## Known problems / notes
 - CI workflows trigger on push to `main` only; we work on `main` now (user
   allowed commits there), so pushes trigger CI normally.
-- Runner queue can be slow (15-40+ min, jobs cancelled while queued with
-  zero steps = congestion, not compile errors); switched to macos-latest
-  2026-12-16. A fresh `gh workflow run` dispatch sometimes starts where
-  push-triggered runs stay queued.
+- macOS arm64 runner capacity is tight: runs can end "failed" with zero
+  steps and the annotation "The job was not acquired by Runner of type
+  hosted" - a GitHub capacity issue, not a code bug (macos-15 and
+  macos-latest share the same pool). Fix: re-dispatch with
+  `gh workflow run <file> --ref main`.
 - Root-level Cline debug leftovers: ci-fail.log, fail2.log, fail3.log,
   test_fail.log, testlog.txt, _gitstatus.txt, runs.json (logs + runs.json
   git-ignored; ask before deleting).
@@ -84,3 +102,12 @@ DESIGN.md section 6). Then M10 - polish pass, README, final checklist.
   String) instead of onDrop/NSItemProvider (no repo precedent, type-safe);
   drag payload = FileDragItem JSON over plainText; runs-on macos-latest
   (user instruction after macos-15 queue congestion).
+- 2026-12-16 (Hermes): M9 design - pure LWW helpers (ConversationSync) +
+  orchestration in ConversationStore.sync(); local wins on equal
+  timestamps; NotificationService is a lazy enum (no entitlement); intent
+  handoff via an environment AskNexRequestStore consumed in MainTabView
+  (always mounted); accent colors as an AccentPreset enum in SettingsStore;
+  chat defaults applied at creation (no per-chat overrides).
+- 2026-12-16 (Hermes): AGENTS.md refreshed - work on main + push, CI on
+  those pushes, runner-capacity note; milestone status lives only in
+  PROGRESS.md so AGENTS.md stops going stale.

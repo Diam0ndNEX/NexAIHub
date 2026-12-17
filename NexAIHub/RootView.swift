@@ -55,6 +55,7 @@ struct OnboardingFlowView: View {
 /// Root: onboarding until a connection exists and onboarding is finished.
 struct RootView: View {
     @EnvironmentObject private var connectionManager: ConnectionManager
+    @EnvironmentObject private var settings: SettingsStore
     /// Per-window navigation state (M8): every window gets its own tab
     /// selection and one-shot "open this chat" request.
     @StateObject private var router = AppRouter()
@@ -69,5 +70,7 @@ struct RootView: View {
             }
         }
         .environmentObject(router)
+        // Accent color (M9): DESIGN.md accent stops, user-selectable in Settings.
+        .tint(settings.accentPreset.color)
     }
 }

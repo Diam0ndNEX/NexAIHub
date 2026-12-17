@@ -14,6 +14,7 @@ struct ChatsView: View {
     @EnvironmentObject private var modelStore: ModelStore
     @EnvironmentObject private var chatController: ChatController
     @EnvironmentObject private var router: AppRouter
+    @EnvironmentObject private var settings: SettingsStore
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
     @State private var renaming: Conversation?
@@ -270,7 +271,9 @@ struct ChatsView: View {
 
     private func newChat() {
         Haptics.tap()
-        let conversation = conversationStore.newConversation(model: modelStore.loadedKey)
+        let conversation = conversationStore.newConversation(
+            model: settings.defaultModelKey ?? modelStore.loadedKey,
+            presetID: settings.defaultPreset)
         selectedConversation = conversation.id
     }
 

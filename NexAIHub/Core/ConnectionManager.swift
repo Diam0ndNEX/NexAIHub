@@ -76,6 +76,7 @@ enum LinkState: Equatable {
 struct ProbeResult: Hashable {
     var endpoint: Endpoint
     var latencyMs: Int? // nil = did not answer
+    var version: String? // bridge version from /ping; nil = no answer
 }
 
 /// Pure endpoint selection (unit tested): among endpoints that answered,
@@ -99,6 +100,8 @@ final class ConnectionManager: ObservableObject {
     @Published private(set) var connections: [BridgeConnection] = []
     @Published private(set) var activeConnectionID: UUID?
     @Published private(set) var linkState: LinkState = .unknown
+    /// Bridge version reported by the last successful probe (Settings > About).
+    @Published private(set) var bridgeVersion: String?
 
     private let defaults: UserDefaults
     private static let connectionsKey = "connections.list"
@@ -186,6 +189,14 @@ final class ConnectionManager: ObservableObject {
         Task { await probe() }
     }
 
+    func renameConnection(id: UUID, name: String) {
+        guard let index = connections.firstIndex(where: { $0.id == id }) else { return }
+        var updated = connections[index]
+        updated.name = name
+        connections[index] = updated
+        persist()
+    }
+
     private func persist() {
         if let data = try? BridgeJSON.encoder.encode(connections) {
             defaults.set(data, forKey: Self.connectionsKey)
@@ -210,20 +221,23 @@ final class ConnectionManager: ObservableObject {
         }
         if let best = chooseEndpoint(results: results), let latency = best.latencyMs {
             linkState = .connected(endpoint: best.endpoint, latencyMs: latency)
+            bridgeVersion = best.version
         } else {
             linkState = .offline("Your laptop did not answer the ping.")
+            bridgeVersion = nil
         }
     }
 
     private static func probeEndpoint(_ endpoint: Endpoint) async -> ProbeResult {
         let start = Date()
         do {
-            _ = try await BridgeClient.ping(host: endpoint.host, port: endpoint.port,
-                                            timeout: 2.5)
+            let info = try await BridgeClient.ping(host: endpoint.host, port: endpoint.port,
+                                                   timeout: 2.5)
             let ms = Int(Date().timeIntervalSince(start) * 1000)
-            return ProbeResult(endpoint: endpoint, latencyMs: max(0, ms))
+            return ProbeResult(endpoint: endpoint, latencyMs: max(0, ms),
+                               version: info.version)
         } catch {
-            return ProbeResult(endpoint: endpoint, latencyMs: nil)
+            return ProbeResult(endpoint: endpoint, latencyMs: nil, version: nil)
         }
     }
 

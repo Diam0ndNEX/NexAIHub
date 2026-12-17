@@ -16,6 +16,7 @@ struct MainTabView: View {
     @EnvironmentObject private var conversationStore: ConversationStore
     @EnvironmentObject private var chatController: ChatController
     @EnvironmentObject private var modelStore: ModelStore
+    @EnvironmentObject private var settings: SettingsStore
 
     var body: some View {
         TabView(selection: $router.tab) {
@@ -56,7 +57,9 @@ struct MainTabView: View {
         // intent effectively starts one chat per window.
         .onChange(of: askNex.pending) { _, request in
             guard let request else { return }
-            let conversation = conversationStore.newConversation()
+            let conversation = conversationStore.newConversation(
+                model: settings.defaultModelKey ?? modelStore.loadedKey,
+                presetID: settings.defaultPreset)
             router.tab = .chats
             router.openConversationRequest = conversation.id
             chatController.setDraft(request.prompt, for: conversation.id)

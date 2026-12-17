@@ -44,6 +44,11 @@ enum MarkdownCache {
         streamingTimestamps[id] = nil
     }
 
+    static func clearAll() {
+        cache.removeAll()
+        streamingTimestamps.removeAll()
+    }
+
     private static func store(id: UUID, hash: Int, blocks: [MDBlock]) {
         if cache.count >= maxEntries, let oldest = cache.keys.first {
             cache[oldest] = nil

@@ -152,8 +152,8 @@ final class ConversationStore: ObservableObject {
 
     /// Creates a new chat, persists it and returns it.
     @discardableResult
-    func newConversation(model: String? = nil) -> Conversation {
-        var conversation = Conversation(title: "New chat", model: model)
+    func newConversation(model: String? = nil, presetID: UUID? = nil) -> Conversation {
+        var conversation = Conversation(title: "New chat", model: model, presetID: presetID)
         conversation.updatedAt = Date()
         conversations.insert(conversation, at: 0)
         markDirty(conversation.id)

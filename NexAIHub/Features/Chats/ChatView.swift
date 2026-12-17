@@ -18,6 +18,7 @@ struct ChatView: View {
     @EnvironmentObject var chatController: ChatController
     @EnvironmentObject private var statsStore: StatsStore
     @EnvironmentObject private var fileStore: FileStore
+    @EnvironmentObject private var settings: SettingsStore
 
     @StateObject private var speaker = MessageSpeaker()
     @StateObject private var voice = VoiceInputController()
@@ -304,6 +305,8 @@ struct ChatView: View {
                 }
                 TextField("Message…", text: draftBinding, axis: .vertical)
                     .lineLimit(1...6)
+                    // TASK.md M9: Return sends, Shift+Return inserts a newline.
+                    .onSubmit(sendDraft)
                     .padding(.horizontal, Spacing.sm + 2)
                     .padding(.vertical, 10)
                     .background(.ultraThinMaterial,
@@ -389,13 +392,7 @@ struct ChatView: View {
                 .trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             let canSend = !draftEmpty || !pendingAttachments.isEmpty
             Button {
-                Haptics.tap()
-                let attachments = pendingAttachments
-                pendingAttachments = []
-                chatController.send(conversationID,
-                                    preset: preset(for: conversation),
-                                    modelKey: modelStore.modelKey(for: conversation.model),
-                                    attachments: attachments)
+                sendDraft()
             } label: {
                 Image(systemName: "arrow.up.circle.fill")
                     .font(.system(size: 30))
@@ -407,6 +404,17 @@ struct ChatView: View {
             .keyboardShortcut(.return, modifiers: .command)
             .accessibilityLabel("Send")
         }
+    }
+
+    /// Send the current draft (the send button and ⌘Return both call this).
+    private func sendDraft() {
+        Haptics.tap()
+        let attachments = pendingAttachments
+        pendingAttachments = []
+        chatController.send(conversationID,
+                            preset: preset(for: conversation),
+                            modelKey: modelStore.modelKey(for: conversation.model),
+                            attachments: attachments)
     }
 
     private var draftBinding: Binding<String> {

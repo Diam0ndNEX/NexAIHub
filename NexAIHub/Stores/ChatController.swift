@@ -262,6 +262,8 @@ final class ChatController: ObservableObject {
             NotificationService.notify(title: "Nex AI",
                                        body: "\(updated.title) is ready.")
         }
+        // TASK.md M9: sync after each finished message.
+        Task { await conversationStore.sync() }
     }
 
     private func fail(_ conversationID: UUID, message: String) {
