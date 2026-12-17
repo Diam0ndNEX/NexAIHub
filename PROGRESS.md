@@ -101,13 +101,51 @@
         responses carry a body under keep-alive (URLSession tolerates);
         /v1/status shells `lms ps` per poll (no cache); Bridge.pin_conversation
         is unrouted (pinning rides the whole-object PUT).
+- [x] M11 - Hardening
+      - [x] Files API: default root = the project folder; secret files
+            blocked by name/pattern in list/read/write (403); tests for
+            traversal, junctions, capitalisation, trailing dots/spaces
+            and NTFS ADS (1ab89f7).
+      - [x] Cancel before the first token: chat_stream polls the socket
+            in 0.5 s slices (should_stop honoured during long waits),
+            upstream connection closes in finally, 600 s silence cap;
+            fake TTFT sliced; slow-upstream unit test on a free port
+            (a1b054b).
+      - [x] BridgeClient builds one URLSession in init (request timeout
+            15 s, resource timeout >= 700 s, no cache/cookies);
+            ConnectionManager caches the client per (host, port, token)
+            (a0580be).
+      - [x] Store: pairing tokens stored as SHA-256 hashes with
+            constant-time comparison; plaintext entries migrate on
+            load; last_used written at most every 5 min, plus on
+            issue/expiry and a shutdown flush; tokens never logged
+            (a0580be).
+      - [x] Relaunch resume: ChatMessage.deltaOffset persisted on every
+            delta; resume() re-attaches at the persisted offset; a
+            streaming message without a jobId is marked interrupted
+            (new State.interrupted case, "Interrupted" label) instead
+            of staying stuck (5906d36).
+      - [x] conv_id sanitised to [A-Za-z0-9_-] max 64 wherever it forms
+            a path (store message files, conversation sync); server
+            gains a 60 s connection read/write timeout and a request
+            header budget (100 headers / 32 KB -> 431); 25 MB body cap
+            kept (5906d36).
+      - [x] Debug files deleted (ci-fail.log, fail2.log, fail3.log,
+            test_fail.log, testlog.txt, _gitstatus.txt, runs.json) and
+            git-ignored (closeout commit).
+      - Bridge suite ALL GREEN locally after every part; [test] closeout
+        commit triggers CI (run IDs filled in below when known).
+- [ ] M12 - llama-server support
+- [ ] M13 - Safe remote access
+- [ ] M14 - Agent screen
+- [ ] M15 - Code section design proposal
 
 ## Current milestone / Next step
-M10 complete - the project is done. Final green CI on 7a3c868:
-Build IPA 49985866913 SUCCESS, Tests 49985866950 SUCCESS (84 Swift
-tests + bridge suite). The per-milestone summary was delivered to the
-user 2026-12-17. Known limitations list in TASK.md section 7 closes the
-project.
+M11 complete - commits 1ab89f7 (files API), a1b054b (cancel), a0580be
+(URLSession + store), 5906d36 (resume + sanitisation + server limits)
+plus the debug-cleanup closeout. Bridge suite ALL GREEN locally after
+every part. Next: M12 - llama-server engine support (mock server on a
+free random port, never the real 8080).
 
 ## Known problems / notes
 - CI workflows trigger on push to `main` only; we work on `main` now (user
@@ -117,9 +155,8 @@ project.
   hosted" - a GitHub capacity issue, not a code bug (macos-15 and
   macos-latest share the same pool). Fix: re-dispatch with
   `gh workflow run <file> --ref main`.
-- Root-level Cline debug leftovers: ci-fail.log, fail2.log, fail3.log,
-  test_fail.log, testlog.txt, _gitstatus.txt, runs.json (logs + runs.json
-  git-ignored; ask before deleting).
+- Root-level Cline debug leftovers: deleted in M11 (2026-12-17);
+  .gitignore now covers *.log, runs.json, _gitstatus.txt, testlog.txt.
 - docs/ARCHITECTURE.md lists a few files folded into others (PresetStore,
   BenchmarkView) - code is the truth.
 - FileViewerView.swift is ~450 lines (over the old 400-line convention, under

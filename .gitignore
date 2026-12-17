@@ -12,3 +12,7 @@ bridge/config.json
 # scratch CI query files
 runs.json
 *.log
+
+# debug leftovers (M11)
+_gitstatus.txt
+testlog.txt
