@@ -135,17 +135,45 @@
             git-ignored (closeout commit).
       - [test] e7a7f77 -> Build IPA 50128477672 + Tests 50128477815
         SUCCESS (84 Swift tests + bridge suite, ALL GREEN).
-- [ ] M12 - llama-server support
+- [x] M12 - llama-server support
+      - [x] Engine behind one interface: new bridge/nexbridge/engine.py
+            (Engine base + LlamaCppEngine + make_engine factory);
+            LM Studio keeps its existing class, llama-server gets an
+            OpenAI-compatible client (/v1/models, /health, /props,
+            streaming /chat/completions) (a702d7d).
+      - [x] Config: engine key - "llamacpp" (default http://127.0.0.1:8080/v1)
+            for configs created from now on, pre-M12 configs keep
+            "lmstudio" via load() back-compat; --fake-llm ignores the
+            engine setting (a702d7d).
+      - [x] Streaming, model list from /v1/models, health check on
+            /health; cancel-before-first-token and the 600 s idle cap
+            reused via shared open_sse_stream/stream_sse helpers
+            (a702d7d).
+      - [x] Speed numbers: llama.cpp "timings" captured on the job;
+            stats/benchmark prefer timings.predicted_per_second over
+            the wall-clock estimate (fallback kept for fake + LM
+            Studio) (a702d7d).
+      - [x] reasoning_content maps to the existing collapsed "thinking"
+            stream (ThinkingBlockView) - no app change needed beyond
+            decoding the new optional status field lmstudio.engine
+            (a702d7d).
+      - [x] Tests: mock llama-server on a free random port, never the
+            real 8080 - health, model list, loaded context, streaming
+            content, reasoning, usage + timings, cancel before first
+            token, no-op load/unload/server_start, unreachable server,
+            engine selection, timings-driven speed. Bridge suite ALL
+            GREEN locally (13 new checks).
+      - [test] (PROGRESS commit below) -> CI run IDs filled in when known.
 - [ ] M13 - Safe remote access
 - [ ] M14 - Agent screen
 - [ ] M15 - Code section design proposal
 
 ## Current milestone / Next step
-M11 complete - commits 1ab89f7 (files API), a1b054b (cancel), a0580be
-(URLSession + store), 5906d36 (resume + sanitisation + server limits)
-plus the debug-cleanup closeout. Bridge suite ALL GREEN locally after
-every part. Next: M12 - llama-server engine support (mock server on a
-free random port, never the real 8080).
+M12 complete - commit a702d7d (engine.py + LlamaCppEngine + config
+engine key + timings speed + mock-server tests). Bridge suite ALL
+GREEN locally (13 new checks, none against the real 8080). Next:
+M13 - safe remote access (bind 127.0.0.1, tailscale serve README,
+per-client rate limiting, https + Keychain on the app).
 
 ## Known problems / notes
 - CI workflows trigger on push to `main` only; we work on `main` now (user
@@ -184,6 +212,12 @@ free random port, never the real 8080).
   handoff via an environment AskNexRequestStore consumed in MainTabView
   (always mounted); accent colors as an AccentPreset enum in SettingsStore;
   chat defaults applied at creation (no per-chat overrides).
+- 2026-12-17 (Hermes): M12 engine design - duck-typed Engine
+  interface (LM Studio matches it structurally, no base-class churn);
+  status keeps the "lmstudio" key and adds an optional "engine" field
+  so the app DTO stays backward compatible; llama.cpp timings win over
+  wall-clock speed when present; llama-server load/unload/server_start
+  are no-ops (the server runs standalone on 8080).
 - 2026-12-16 (Hermes): AGENTS.md refreshed - work on main + push, CI on
   those pushes, runner-capacity note; milestone status lives only in
   PROGRESS.md so AGENTS.md stops going stale.
