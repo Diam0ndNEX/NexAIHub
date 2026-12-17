@@ -108,6 +108,10 @@ final class ConnectionManager: ObservableObject {
     private let pathMonitor = NWPathMonitor()
     private var monitorStarted = false
     private var retryLoop: Task<Void, Never>?
+    /// Client cache (M11): one BridgeClient/URLSession per (host, port,
+    /// token); rebuilt only when the active endpoint or token changes.
+    private var cachedClient: BridgeClient?
+    private var cachedClientKey: (String, Int, String)?
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
@@ -128,12 +132,24 @@ final class ConnectionManager: ObservableObject {
     }
 
     /// Client for the active connection, or nil when offline / not paired yet.
+    /// Cached per (host, port, token) so one URLSession is reused (M11).
     var client: BridgeClient? {
         guard case .connected(let endpoint, _) = linkState,
               let connection = activeConnection,
               let token = KeychainStore.read(account: connection.id.uuidString),
-              !token.isEmpty else { return nil }
-        return BridgeClient(host: endpoint.host, port: endpoint.port, token: token)
+              !token.isEmpty else {
+            cachedClient = nil
+            cachedClientKey = nil
+            return nil
+        }
+        let key = (endpoint.host, endpoint.port, token)
+        if let cachedClientKey, cachedClientKey == key, let cachedClient {
+            return cachedClient
+        }
+        let client = BridgeClient(host: endpoint.host, port: endpoint.port, token: token)
+        cachedClient = client
+        cachedClientKey = key
+        return client
     }
 
     // MARK: - Lifecycle

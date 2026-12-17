@@ -145,6 +145,49 @@ def unit_tests() -> None:
           "elapsed=%.2fs chunks=%d" % (cancel_elapsed, len(chunks)))
     srv.shutdown()
 
+    # --- store: hashed tokens, migration, throttled pairings writes (M11) ---
+    import tempfile
+    from nexbridge.store import Store, _token_hash
+
+    with tempfile.TemporaryDirectory() as tmp:
+        store = Store(tmp)
+        plain = store.issue_token("Test iPhone", "127.0.0.1", 365)
+        keys = list(store.pairings)
+        check("pairing stored as SHA-256 hash",
+              len(keys) == 1 and len(keys[0]) == 64
+              and all(c in "0123456789abcdef" for c in keys[0]),
+              keys[0][:8] if keys else "none")
+        check("check_token accepts the plaintext token",
+              store.check_token(plain))
+        check("check_token rejects unknown tokens",
+              not store.check_token("nope"))
+
+        # Throttling: a second check within the interval must not rewrite.
+        path = store._paths["pairings"]
+        with open(path, "r", encoding="utf-8") as fh:
+            before = fh.read()
+        store.check_token(plain)
+        with open(path, "r", encoding="utf-8") as fh:
+            after = fh.read()
+        check("last_used write throttled", before == after)
+        store.flush_pairings()
+        with open(path, "r", encoding="utf-8") as fh:
+            flushed = fh.read()
+        check("flush_pairings persists on demand", flushed != before)
+
+    # Migration: a fresh Store over a plaintext-keyed file re-keys on load.
+    with tempfile.TemporaryDirectory() as tmp2:
+        legacy_path = os.path.join(tmp2, "pairings.json")
+        with open(legacy_path, "w", encoding="utf-8") as fh:
+            json.dump({"oldplaintexttoken": {"name": "Old", "ip": "",
+                                             "created": 1.0,
+                                             "last_used": None,
+                                             "expires": None}}, fh)
+        store2 = Store(tmp2)
+        check("plaintext tokens migrate to hashes on load",
+              list(store2.pairings) == [_token_hash("oldplaintexttoken")]
+              and store2.check_token("oldplaintexttoken"))
+
 
 def call(method: str, path: str, token: str | None = None, body=None, timeout=60):
     headers = {}

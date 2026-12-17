@@ -18,18 +18,22 @@ struct BridgeClient {
 
     var baseURL: URL? { URL(string: "http://\(host):\(port)") }
 
+    /// One stored session per client (M11): configuration is applied once at
+    /// init instead of building a URLSession per request. Per-request
+    /// overrides go through request.timeoutInterval.
+    let session: URLSession
+
     init(host: String, port: Int, token: String, timeout: TimeInterval = 15) {
         self.host = host
         self.port = port
         self.token = token
         self.timeout = timeout
-    }
-
-    private var session: URLSession {
         let config = URLSessionConfiguration.default
         config.timeoutIntervalForRequest = timeout
         config.timeoutIntervalForResource = max(timeout, 700)
-        return URLSession(configuration: config)
+        config.urlCache = nil
+        config.httpShouldSetCookies = false
+        self.session = URLSession(configuration: config)
     }
 
     // MARK: - Errors

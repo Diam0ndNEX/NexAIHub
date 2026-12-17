@@ -6,13 +6,23 @@ through a temp file + os.replace so a crash never truncates data.json.
 
 from __future__ import annotations
 
+import hashlib
+import hmac
 import json
 import os
+import re
 import secrets
 import tempfile
 import threading
 import time
 import uuid
+
+_PAIRINGS_SAVE_INTERVAL_S = 300.0  # throttle last_used writes (M11)
+_HASHED_KEY = re.compile("[0-9a-f]{64}")
+
+
+def _token_hash(token: str) -> str:
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()
 
 
 def data_dir() -> str:
@@ -54,6 +64,8 @@ class Store:
             "settings": os.path.join(directory, "settings.json"),
         }
         self.pairings: dict = self._load("pairings")
+        self._migrate_plaintext_tokens()
+        self._last_pairings_save = time.time()
         self.conversations: dict = self._load("conversations")
         self.settings: dict = self._load("settings")
 
@@ -73,10 +85,21 @@ class Store:
 
     # -------------------------------------------------------------- pairings
 
+    def _migrate_plaintext_tokens(self) -> None:
+        """Re-key old plaintext tokens to SHA-256 hashes (M11)."""
+        migrated = False
+        for key in list(self.pairings):
+            if _HASHED_KEY.fullmatch(key):
+                continue
+            self.pairings[_token_hash(key)] = self.pairings.pop(key)
+            migrated = True
+        if migrated:
+            self._save("pairings")
+
     def issue_token(self, device_name: str, ip: str, ttl_days: int) -> str:
         token = secrets.token_urlsafe(32)
         with self._lock:
-            self.pairings[token] = {
+            self.pairings[_token_hash(token)] = {
                 "name": device_name or "iPhone",
                 "ip": ip,
                 "created": time.time(),
@@ -84,20 +107,43 @@ class Store:
                 "expires": time.time() + ttl_days * 86400,
             }
             self._save("pairings")
-        return token
+            self._last_pairings_save = time.time()
+        return token  # the only place the plaintext token exists
 
     def check_token(self, token: str) -> bool:
+        want = _token_hash(token)
         with self._lock:
-            entry = self.pairings.get(token)
-            if entry is None:
+            match = None
+            for key in self.pairings:
+                # Constant-time comparison against every stored hash with no
+                # early exit, so timing does not leak the entry position.
+                if hmac.compare_digest(key, want):
+                    match = key
+            if match is None:
                 return False
+            entry = self.pairings[match]
             if entry.get("expires") and entry["expires"] < time.time():
-                del self.pairings[token]
+                del self.pairings[match]
                 self._save("pairings")
+                self._last_pairings_save = time.time()
                 return False
             entry["last_used"] = time.time()
-            self._save("pairings")
+            self._save_pairings_throttled()
             return True
+
+    def _save_pairings_throttled(self) -> None:
+        """last_used is written at most every few minutes (M11);
+        flush_pairings() covers issue, expiry and shutdown."""
+        now = time.time()
+        if now - self._last_pairings_save < _PAIRINGS_SAVE_INTERVAL_S:
+            return
+        self._save("pairings")
+        self._last_pairings_save = now
+
+    def flush_pairings(self) -> None:
+        with self._lock:
+            self._save("pairings")
+            self._last_pairings_save = time.time()
 
     def list_devices(self) -> list:
         with self._lock:

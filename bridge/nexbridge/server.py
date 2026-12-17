@@ -569,4 +569,5 @@ def run(port: int | None = None, data_dir: str | None = None,
     finally:
         httpd.shutdown()
         bridge.stop()
+        store.flush_pairings()  # persist last_used on shutdown (M11)
     return 0
