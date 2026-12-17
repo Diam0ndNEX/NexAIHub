@@ -114,9 +114,9 @@ final class ConnectionManager: ObservableObject {
     private var monitorStarted = false
     private var retryLoop: Task<Void, Never>?
     /// Client cache (M11): one BridgeClient/URLSession per (host, port,
-    /// token); rebuilt only when the active endpoint or token changes.
+    /// scheme, token); rebuilt only when the active endpoint or token changes.
     private var cachedClient: BridgeClient?
-    private var cachedClientKey: (String, Int, String)?
+    private var cachedClientKey: (String, Int, String, String)?
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
