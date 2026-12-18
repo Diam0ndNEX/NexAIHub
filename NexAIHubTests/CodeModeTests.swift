@@ -134,7 +134,7 @@ final class CodeModeTests: XCTestCase {
     }
 
     func testFileSearchResponseDecoding() throws {
-        let json = Data(#"{"query": "***", "results": [{"name": "***", "path": "docs/readme.md", "size": 10, "modified": 1.5}]}"#.utf8)
+        let json = Data(#"{"query": "read", "results": [{"name": "readme.md", "path": "docs/readme.md", "size": 10, "modified": 1.5}]}"#.utf8)
         let response = try JSONDecoder().decode(FileSearchResponse.self,
                                                 from: json)
         XCTAssertEqual(response.query, "read")
