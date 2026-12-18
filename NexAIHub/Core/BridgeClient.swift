@@ -312,10 +312,96 @@ struct BridgeClient {
         try await send(KeepAwakeState.self, method: "GET", path: "/v1/keepawake")
     }
 
+
     func setKeepAwake(enabled: Bool) async throws -> KeepAwakeState {
         let data = try body(KeepAwakeRequest(enabled: enabled))
         return try await send(KeepAwakeState.self, method: "POST", path: "/v1/keepawake",
                               requestBody: data)
+    }
+
+    // MARK: - Agent relay (M14)
+
+    func agentTask(prompt: String, sessionID: String? = nil) async throws -> AgentReceipt {
+        let data = try body(AgentTaskRequest(prompt: prompt, sessionID: sessionID))
+        return try await send(AgentReceipt.self, method: "POST", path: "/v1/agent/tasks",
+                              requestBody: data, timeoutOverride: 30)
+    }
+
+    func agentSessions() async throws -> AgentSessionsResponse {
+        try await send(AgentSessionsResponse.self, method: "GET", path: "/v1/agent/sessions")
+    }
+
+    func agentMessages(sessionID: String) async throws -> AgentMessagesResponse {
+        try await send(AgentMessagesResponse.self, method: "GET",
+                       path: "/v1/agent/sessions/\(sessionID)/messages")
+    }
+
+    func agentRespond(promptID: String, choice: String, sessionID: String? = nil) async throws -> OkResponse {
+        struct RespondRequest: Encodable {
+            var choice: String
+            var sessionID: String?
+            enum CodingKeys: String, CodingKey {
+                case choice
+                case sessionID = "session_id"
+            }
+        }
+        let data = try body(RespondRequest(choice: choice, sessionID: sessionID))
+        return try await sendOk(method: "POST",
+                                path: "/v1/agent/approvals/\(promptID)/respond",
+                                requestBody: data)
+    }
+
+    func agentInterrupt(sessionID: String) async throws -> OkResponse {
+        struct InterruptRequest: Encodable {
+            var sessionID: String
+            enum CodingKeys: String, CodingKey {
+                case sessionID = "session_id"
+            }
+        }
+        let data = try body(InterruptRequest(sessionID: sessionID))
+        return try await sendOk(method: "POST", path: "/v1/agent/interrupt",
+                                requestBody: data)
+    }
+
+    /// SSE feed of pushed gateway frames, resumable from `since`.
+    func agentEvents(since: Int) -> AsyncThrowingStream<AgentEvent, Error> {
+        AsyncThrowingStream { continuation in
+            let task = Task {
+                do {
+                    guard let request = makeRequest(method: "GET",
+                                                    path: "/v1/agent/events?since=\(since)",
+                                                    timeoutOverride: 180) else {
+                        throw BridgeError.offline
+                    }
+                    let (bytes, response) = try await session.bytes(for: request)
+                    guard let http = response as? HTTPURLResponse else { throw BridgeError.offline }
+                    if http.statusCode == 401 { throw BridgeError.unauthorized }
+                    guard (200..<300).contains(http.statusCode) else {
+                        throw BridgeError.httpStatus(http.statusCode)
+                    }
+                    var parser = SSEParser()
+                    for try await line in bytes.lines {
+                        if let event = parser.feed(line), let mapped = Self.mapAgentEvent(event) {
+                            continuation.yield(mapped)
+                        }
+                        if Task.isCancelled { break }
+                    }
+                    if let event = parser.flush(), let mapped = Self.mapAgentEvent(event) {
+                        continuation.yield(mapped)
+                    }
+                    continuation.finish()
+                } catch {
+                    continuation.finish(throwing: mapError(error))
+                }
+            }
+            continuation.onTermination = { _ in task.cancel() }
+        }
+    }
+
+    /// Control frames (`{"done":true}`) carry no id/frame and map to nil.
+    static func mapAgentEvent(_ event: SSEEvent) -> AgentEvent? {
+        guard let data = event.data.data(using: .utf8) else { return nil }
+        return try? BridgeJSON.decoder.decode(AgentEvent.self, from: data)
     }
 }
 

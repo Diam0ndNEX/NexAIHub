@@ -3,11 +3,11 @@ import SwiftUI
 // MARK: - Tabs
 
 enum AppTab: String, CaseIterable, Identifiable {
-    case chats, models, dashboard, files, settings
+    case chats, models, dashboard, files, agent, settings
     var id: String { rawValue }
 }
 
-/// Main shell: five tabs (sidebar-adaptable on iPad) + connection badge.
+/// Main shell: six tabs (sidebar-adaptable on iPad) + connection badge.
 /// Tab selection lives in AppRouter so other tabs can switch it
 /// (Files -> "Ask about this file" opens a chat).
 struct MainTabView: View {
@@ -44,6 +44,12 @@ struct MainTabView: View {
                         .keyboardShortcut("4", modifiers: .command)
                 }
                 .tag(AppTab.files)
+            AgentView()
+                .tabItem {
+                    Label("Agent", systemImage: "sparkles.rectangle.stack")
+                        .keyboardShortcut("5", modifiers: .command)
+                }
+                .tag(AppTab.agent)
             SettingsRootView()
                 .tabItem {
                     Label("Settings", systemImage: "gearshape")

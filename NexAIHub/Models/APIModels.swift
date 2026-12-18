@@ -333,3 +333,159 @@ struct BridgeErrorResponse: Codable, Hashable {
     var error: String
     var message: String?
 }
+
+// MARK: - Agent relay (M14)
+
+struct AgentTaskRequest: Encodable {
+    var prompt: String
+    var sessionID: String?
+
+    enum CodingKeys: String, CodingKey {
+        case prompt
+        case sessionID = "session_id"
+    }
+}
+
+struct AgentReceipt: Decodable, Hashable {
+    var accepted: Bool?
+    var receiptID: String?
+    var sessionID: String?
+
+    enum CodingKeys: String, CodingKey {
+        case accepted
+        case receiptID = "receipt_id"
+        case sessionID = "session_id"
+    }
+}
+
+/// One pushed gateway frame from the relay: `{"id":17,"frame":{...}}`.
+/// `id` is the bridge-assigned sequence number used for SSE resume.
+struct AgentEvent: Decodable, Hashable, Identifiable {
+    var id: Int
+    var frame: AgentFrame
+}
+
+/// A JSON-RPC frame as pushed by the Hermes gateway. `method`/`params` are
+/// absent on control frames such as the idle marker `{"done":true}`.
+struct AgentFrame: Decodable, Hashable {
+    var method: String?
+    var params: [String: AgentValue]?
+}
+
+/// Loose JSON value: approval params mix strings, numbers and nested data
+/// and the gateway adds keys over time, so nothing here is typed hard.
+enum AgentValue: Decodable, Hashable {
+    case string(String)
+    case number(Double)
+    case bool(Bool)
+    case array([AgentValue])
+    case object([String: AgentValue])
+
+    init(from decoder: Decoder) throws {
+        if let v = try? decoder.singleValueContainer().decode(Bool.self) {
+            self = .bool(v)
+            return
+        }
+        if let v = try? decoder.singleValueContainer().decode(Double.self) {
+            self = .number(v)
+            return
+        }
+        if let v = try? decoder.singleValueContainer().decode(String.self) {
+            self = .string(v)
+            return
+        }
+        if var u = try? decoder.unkeyedContainer() {
+            var arr: [AgentValue] = []
+            while !u.isAtEnd {
+                arr.append(try u.decode(AgentValue.self))
+            }
+            self = .array(arr)
+            return
+        }
+        if let c = try? decoder.container(keyedBy: AgentDynamicKey.self) {
+            var obj: [String: AgentValue] = [:]
+            for key in c.allKeys {
+                obj[key.stringValue] = try c.decode(AgentValue.self, forKey: key)
+            }
+            self = .object(obj)
+            return
+        }
+        self = .string("")   // null and anything exotic read as empty
+    }
+
+    /// Single-line rendering for the live-steps list.
+    var displayString: String? {
+        switch self {
+        case .string(let s): return s
+        case .number(let n):
+            return n == n.rounded() ? String(Int(n)) : String(n)
+        case .bool(let b): return b ? "yes" : "no"
+        case .array(let a): return a.count == 0 ? "[]" : "\(a.count) item(s)"
+        case .object: return "{...}"
+        }
+    }
+}
+
+struct AgentDynamicKey: CodingKey {
+    var stringValue: String
+    var intValue: Int?
+    init(stringValue: String) { self.stringValue = stringValue; self.intValue = nil }
+    init?(intValue: Int) { self.stringValue = "\(intValue)"; self.intValue = intValue }
+}
+
+/// An approval the agent is waiting on, lifted out of an
+/// `approval.request` frame. `prompt_id` is what `approval.respond` needs.
+struct AgentApproval: Identifiable, Hashable {
+    var id: String
+    var command: String?
+    var description: String?
+    var sessionID: String?
+
+    static func extract(from event: AgentEvent) -> AgentApproval? {
+        guard event.frame.method == "approval.request",
+              let params = event.frame.params,
+              case .string(let pid) = params["prompt_id"] else { return nil }
+        func text(_ key: String) -> String? {
+            if case .string(let s)? = params[key] { return s }
+            return nil
+        }
+        return AgentApproval(id: pid,
+                             command: text("command"),
+                             description: text("description"),
+                             sessionID: text("session_id"))
+    }
+}
+
+struct AgentSessionsResponse: Decodable, Hashable {
+    var sessions: [AgentSession]
+}
+
+struct AgentSession: Decodable, Hashable, Identifiable {
+    var id: String
+    var title: String?
+}
+
+struct AgentMessagesResponse: Decodable, Hashable {
+    var messages: [AgentMessage]
+}
+
+struct AgentMessage: Decodable, Hashable {
+    var role: String?
+    var content: String?
+}
+
+/// One-line text for a pushed frame, used by the live-steps list.
+enum AgentEventSummary {
+    static func text(for event: AgentEvent) -> String {
+        guard let method = event.frame.method else { return "event #\(event.id)" }
+        var parts = [method]
+        if let params = event.frame.params, !params.isEmpty {
+            for key in params.keys.sorted().prefix(3) {
+                if let value = params[key]?.displayString, !value.isEmpty {
+                    parts.append("\(key): \(value)")
+                }
+            }
+        }
+        return parts.joined(separator: " \u{2014} ")
+    }
+}
