@@ -270,7 +270,13 @@ final class ConnectionManager: ObservableObject {
     private static func probeEndpoint(_ endpoint: Endpoint) async -> ProbeResult {
         let start = Date()
         do {
+            // M17 field fix 4: probe with the endpoint's OWN scheme. The
+            // serve port (8443) speaks TLS; probing it as plain http made
+            // every https endpoint look dead - "can't reach your laptop"
+            // right after a successful pair. LAN/http endpoints unaffected
+            // (scheme nil -> http, as before).
             let info = try await BridgeClient.ping(host: endpoint.host, port: endpoint.port,
+                                                   scheme: endpoint.scheme ?? "http",
                                                    timeout: 2.5)
             let ms = Int(Date().timeIntervalSince(start) * 1000)
             return ProbeResult(endpoint: endpoint, latencyMs: max(0, ms),

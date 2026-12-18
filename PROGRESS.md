@@ -368,6 +368,12 @@ docs/code-section-design.md.
   your laptop" even though pairing succeeded and the token was stored.
   connectEndpoints() now always puts the typed endpoint first, pair
   addresses follow as fallbacks (53f5175; 125 Swift tests green).
+- 2026-12-18 (Hermes): M17 field fix 4 - probeEndpoint pinged every
+  endpoint as plain http (BridgeClient.ping default), so the https serve
+  port looked dead and the app said "can't reach your laptop" right
+  after a successful pair (the pair route itself was fine - the bridge
+  log showed the nexai://pair line arriving). Probes now use the
+  endpoint's own scheme; LAN/http endpoints unaffected.
 - 2026-12-18 (Hermes): M16 design - Option A phased A1-A4 (user
   confirmed). Code is a mode inside Files, not a 6th tab (iPhone
   would hide it under "More"; iPad gets a sizeClass-conditional
