@@ -283,6 +283,13 @@ struct BridgeClient {
                               requestBody: data)
     }
 
+    /// Recursive quick-open search (M16 A4): case-insensitive substring
+    /// match on root-relative paths inside the selected root.
+    func fileSearch(root: String, query: String) async throws -> FileSearchResponse {
+        try await send(FileSearchResponse.self, method: "GET",
+                       path: "/v1/files/search?root=\(q(root))&q=\(q(query))")
+    }
+
     // MARK: - Git (M16 A3)
 
     func gitStatus(root: String) async throws -> GitStatusResponse {

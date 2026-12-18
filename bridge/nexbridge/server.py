@@ -244,6 +244,13 @@ class Bridge:
                 "entries": [e for e in entries if not files.is_secret(
                     (prefix + "/" + e["name"]) if prefix else e["name"])]}
 
+    def file_search(self, root: str, query: str) -> dict:
+        # Quick open (M16 A4): same root rules as file_list; secrets and
+        # hidden dirs are skipped inside the walk.
+        base = self._root(root)
+        return {"query": query,
+                "results": files.search_files(base, query)}
+
     def file_read(self, root: str, path: str) -> dict:
         base = self._root(root)
         full = files.safe_join(base, path or "")
@@ -542,6 +549,9 @@ class Handler(BaseHTTPRequestHandler):
         elif method == "GET" and path == "/v1/files/read":
             self.send_json(200, bridge.file_read(query.get("root", ""),
                                                  query.get("path", "")))
+        elif method == "GET" and path == "/v1/files/search":
+            self.send_json(200, bridge.file_search(query.get("root", ""),
+                                                   query.get("q", "")))
         elif method == "POST" and path == "/v1/files/write":
             self.send_json(200, bridge.file_write(self.read_body()))
         # ------------------------------------------------------------- git (M16)

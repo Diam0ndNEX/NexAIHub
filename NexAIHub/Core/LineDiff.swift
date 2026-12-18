@@ -121,6 +121,14 @@ enum LineDiff {
                                       text: line))
             } else if line.hasPrefix("\\") {
                 continue  // "\ No newline at end of file"
+            } else if line.hasPrefix("diff ") || line.hasPrefix("index ")
+                        || line.hasPrefix("--- ")
+                        || line.hasPrefix("+++ ") {
+                // File headers BEFORE the +/- branches: "--- a/x" and
+                // "+++ b/x" would otherwise parse as removed/added.
+                lines.append(DiffLine(kind: .same,
+                                      oldNumber: nil, newNumber: nil,
+                                      text: line))
             } else if line.hasPrefix("+") {
                 newNumber += 1
                 lines.append(DiffLine(kind: .added,
@@ -131,19 +139,17 @@ enum LineDiff {
                 lines.append(DiffLine(kind: .removed,
                                       oldNumber: oldNumber, newNumber: nil,
                                       text: String(line.dropFirst())))
-            } else if line.hasPrefix("diff ") || line.hasPrefix("index ")
-                        || line.hasPrefix("--- ")
-                        || line.hasPrefix("+++ ") {
-                lines.append(DiffLine(kind: .same,
-                                      oldNumber: nil, newNumber: nil,
-                                      text: line))
             } else {
                 oldNumber += 1
                 newNumber += 1
+                // Context rows carry a leading space marker; drop it so
+                // the text column matches the added/removed rows.
+                let content = line.hasPrefix(" ")
+                    ? String(line.dropFirst()) : line
                 lines.append(DiffLine(kind: .same,
                                       oldNumber: oldNumber,
                                       newNumber: newNumber,
-                                      text: line))
+                                      text: content))
             }
         }
         return lines
@@ -151,7 +157,11 @@ enum LineDiff {
 
     /// Extracts the old/new start line numbers of `@@ -a,b +c,d @@`.
     private static func hunkStart(_ header: String) -> (Int, Int)? {
-        let parts = header.split(separator: "@@").map(String.init)
+        // keepingEmptySubsequences matters: the empty parts around the
+        // outer @@ markers are what make parts[1] the range fields.
+        let parts = header.split(separator: "@@",
+                                 omittingEmptySubsequences: false)
+            .map(String.init)
         guard parts.count >= 3 else { return nil }
         let fields = parts[1].split(separator: " ").map(String.init)
         guard fields.count >= 2 else { return nil }

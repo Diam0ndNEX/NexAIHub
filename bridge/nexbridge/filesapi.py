@@ -120,6 +120,32 @@ def list_dir(root: str, rel: str) -> list:
     return entries
 
 
+def search_files(root: str, query: str, limit: int = 50) -> list:
+    """Recursive quick-open search (M16 A4): case-insensitive substring
+    match on root-relative paths. Files only; hidden dirs (HIDDEN) and
+    secret files are skipped; results are walk-sorted and capped."""
+    needle = (query or "").strip().lower()
+    results = []
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames[:] = sorted(d for d in dirnames if d not in HIDDEN)
+        for name in sorted(filenames):
+            full = os.path.join(dirpath, name)
+            rel = os.path.relpath(full, root).replace("\\", "/")
+            if needle and needle not in rel.lower():
+                continue
+            if is_secret(rel):
+                continue
+            try:
+                stat = os.stat(full)
+            except OSError:
+                continue
+            results.append({"name": name, "path": rel,
+                            "size": stat.st_size, "modified": stat.st_mtime})
+            if len(results) >= limit:
+                return results
+    return results
+
+
 def read_text(path: str, max_bytes: int) -> dict:
     stat = os.stat(path)
     size = stat.st_size

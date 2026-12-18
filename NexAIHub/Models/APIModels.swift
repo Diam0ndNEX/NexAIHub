@@ -280,6 +280,22 @@ struct FileListResponse: Codable, Hashable {
     var entries: [FileEntry]
 }
 
+/// One quick-open hit (M16 A4): a file found by the recursive search.
+struct FileSearchHit: Codable, Hashable, Identifiable {
+    var name: String
+    /// Root-relative path - the list identity.
+    var path: String
+    var size: Int64?
+    var modified: Double?
+
+    var id: String { path }
+}
+
+struct FileSearchResponse: Codable, Hashable {
+    var query: String
+    var results: [FileSearchHit]
+}
+
 struct FileReadResponse: Codable, Hashable {
     var content: String
     var size: Int64?
