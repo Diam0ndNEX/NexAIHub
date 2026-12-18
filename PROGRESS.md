@@ -210,14 +210,22 @@
         REST on a free random port, never real Hermes) - bridge suite
         102 checks ALL GREEN; 7 Swift tests for frame decoding,
         approval extraction and step summaries.
-  - [test] P4 -> Build IPA + Tests (filled after CI).
-- [ ] M15 - Code section design proposal
+  - [test] 33267fe -> Build IPA 50191139388 SUCCESS; Tests
+        50191139188 SUCCESS (92 Swift tests, 0 failures).
+- [x] M15 - Code section design proposal
+  - [x] docs/code-section-design.md: Option A (light built-in editor:
+        file tree, promoted FileViewerView editor, line diff vs disk,
+        git porcelain route) vs Option B (VS Code tunnel in a
+        WKWebView); comparison table; recommendation A in four
+        phases; open questions listed. Nothing built.
+  - Decision waiting on the user: A, B, or A-then-B.
 
 ## Current milestone / Next step
-M14 complete - Agent tab end to end (bridge WS relay + app screen,
-102 bridge checks + 7 new Swift tests). Next: M15 - written design
-proposal for a Code section (nothing built yet), then stop and wait
-for the user's choice.
+M14 + M15 complete - Agent tab end to end (bridge WS relay + app
+screen, 102 bridge checks + 7 new Swift tests) and the Code-section
+design proposal (docs/code-section-design.md, recommendation: Option
+A phased). **Stopped here: waiting for the user's Code-section
+choice (A / B / A-then-B) before building anything.**
 
 ## Known problems / notes
 - CI workflows trigger on push to `main` only; we work on `main` now (user
