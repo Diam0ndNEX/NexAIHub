@@ -42,6 +42,12 @@ final class FileStore: ObservableObject {
     /// Viewer-local read failure (e.g. a binary file -> HTTP 415).
     @Published var readError: String?
     
+    /// Root-relative path of `openFile`, captured when the file opens.
+    /// The folder screen prefixes `currentPath` while the code tree
+    /// works from the root (A4), so reads/writes use this captured
+    /// path instead of recomputing it from navigation state.
+    private var openFilePath: String?
+    
     private let connectionManager: ConnectionManager
     
     init(connectionManager: ConnectionManager) {
@@ -86,6 +92,7 @@ final class FileStore: ObservableObject {
         selectedRoot = root
         currentPath = ""
         openFile = nil
+        openFilePath = nil
         pushToken = nil
         treeCache = [:]
         treeExpanded = []
@@ -103,6 +110,7 @@ final class FileStore: ObservableObject {
         currentPath = index == 0 ? ""
             : components[0..<index].joined(separator: "/")
         openFile = nil
+        openFilePath = nil
         pushToken = nil
         Task { await listCurrent() }
     }
@@ -120,13 +128,17 @@ final class FileStore: ObservableObject {
             return
         }
         Haptics.tap()
+        let rel = path(of: entry)
         openFile = entry
+        openFilePath = rel
+        rememberOpened(rel)
         pushToken = PushToken(entry: entry)
         Task { await readFile() }
     }
     
     func closeFile() {
         openFile = nil
+        openFilePath = nil
         pushToken = nil
         fileContent = ""
         fileLanguage = nil
@@ -191,7 +203,8 @@ final class FileStore: ObservableObject {
         var failure: String?
         do {
             let response = try await client.fileRead(root: root.name,
-                                                     path: path(of: file))
+                                                     path: openFilePath
+                                                        ?? path(of: file))
             fileContent = response.content
             fileLanguage = response.language
             fileModified = response.modified
@@ -238,7 +251,8 @@ final class FileStore: ObservableObject {
     }
     
     func bufferKey(for entry: FileEntry) -> String {
-        Self.bufferKey(root: selectedRoot?.name ?? "", path: path(of: entry))
+        Self.bufferKey(root: selectedRoot?.name ?? "",
+                       path: openFilePath ?? path(of: entry))
     }
     
     func isDirty(_ key: String) -> Bool {
@@ -312,6 +326,7 @@ final class FileStore: ObservableObject {
                 await loadTreeDir("")
             }
             await refreshGit()
+            await reopenLastFile()
         }
     }
     
@@ -361,7 +376,8 @@ final class FileStore: ObservableObject {
               let client = connectionManager.client else { return nil }
         do {
             let response = try await client.gitDiff(root: root.name,
-                                                    path: path(of: entry))
+                                                    path: openFilePath
+                                                        ?? path(of: entry))
             return response.repo ? (response.diff ?? "") : nil
         } catch {
             return nil
@@ -370,13 +386,89 @@ final class FileStore: ObservableObject {
 
     /// Tree selection on iPad: opens the file for editing WITHOUT the
     /// full-screen push (the split view shows it in the detail pane).
-    func openCodeFile(_ entry: FileEntry) {
+    /// `dir` is the entry's root-relative parent folder ("" = root);
+    /// the code tree works from the root, never `currentPath` (A4).
+    func openCodeFile(_ entry: FileEntry, in dir: String = "") {
         guard !entry.dir else { return }
         Haptics.tap()
         openFile = entry
+        let rel = dir.isEmpty ? entry.name : dir + "/" + entry.name
+        openFilePath = rel
+        rememberOpened(rel)
         pushToken = nil
         readError = nil
         Task { await readFile() }
+    }
+    
+    // MARK: - Quick open / last file (M16 A4)
+    
+    /// UserDefaults key holding the last opened file of a root.
+    nonisolated static func lastOpenedKey(root: String) -> String {
+        "nexaihub.lastOpenedFile.\(root)"
+    }
+    
+    private func rememberOpened(_ relPath: String) {
+        guard let root = selectedRoot, !relPath.isEmpty else { return }
+        UserDefaults.standard.set(relPath,
+                                  forKey: Self.lastOpenedKey(root: root.name))
+    }
+    
+    /// Reopens the last file of the selected root when entering code
+    /// mode (A4): expands its parent folders and opens it when it
+    /// still exists; a stale path is dropped silently. Skipped when a
+    /// file is already open.
+    private func reopenLastFile() async {
+        guard let root = selectedRoot, openFile == nil else { return }
+        let key = Self.lastOpenedKey(root: root.name)
+        guard let rel = UserDefaults.standard.string(forKey: key),
+              !rel.isEmpty else { return }
+        let components = rel.split(separator: "/").map(String.init)
+        guard let name = components.last else { return }
+        var dir = ""
+        for component in components.dropLast() {
+            dir = dir.isEmpty ? component : dir + "/" + component
+            treeExpanded.insert(dir)
+            _ = await loadTreeDir(dir)
+        }
+        let entries = await loadTreeDir(dir)
+        guard let entry = entries.first(where: { $0.name == name && !$0.dir })
+        else {
+            UserDefaults.standard.removeObject(forKey: key)
+            return
+        }
+        openCodeFile(entry, in: dir)
+    }
+    
+    /// Quick-open search results for the selected root (empty on error).
+    func searchFiles(_ query: String) async -> [FileSearchHit] {
+        guard let root = selectedRoot,
+              let client = connectionManager.client else { return [] }
+        do {
+            let response = try await client.fileSearch(root: root.name,
+                                                       query: query)
+            return response.results
+        } catch {
+            return []
+        }
+    }
+    
+    /// Opens a quick-open hit: expands its parent folders in the tree
+    /// and opens the file in the editor (A4).
+    func openSearchHit(_ hit: FileSearchHit) {
+        let parts = hit.path.split(separator: "/").map(String.init)
+        guard let name = parts.last else { return }
+        Task {
+            var dir = ""
+            for component in parts.dropLast() {
+                dir = dir.isEmpty ? component : dir + "/" + component
+                treeExpanded.insert(dir)
+                if treeCache[dir] == nil {
+                    await loadTreeDir(dir)
+                }
+            }
+            openCodeFile(FileEntry(name: name, dir: false, size: hit.size,
+                                   modified: hit.modified), in: dir)
+        }
     }
     
     /// Reads a file by root + relative path without touching the viewer
@@ -432,7 +524,9 @@ final class FileStore: ObservableObject {
         }
         do {
             let response = try await client.fileWrite(FileWriteRequest(
-                root: root.name, path: path(of: file), content: content,
+                root: root.name,
+                path: openFilePath ?? path(of: file),
+                content: content,
                 expectedModified: expectedModified, force: force))
             if response.ok {
                 fileModified = response.modified

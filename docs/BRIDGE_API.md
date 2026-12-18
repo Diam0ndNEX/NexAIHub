@@ -202,6 +202,10 @@ list, a ```python block, a table), ~30 chunks/s, usage at the end.
 `GET /v1/files/list?root=NexAIHub&path=NexAIHub/docs` ->
 `{"path":"NexAIHub/docs","entries":[{"name":"API.md","dir":false,"size":1234,"modified":1765620000.0}]}`
 (dirs first, then files, case-insensitive name sort; hide `.git`, `node_modules`, `__pycache__`, `build`, `DerivedData`).
+`GET /v1/files/search?root=NexAIHub&q=notes` ->
+`{"query":"notes","results":[{"name":"notes.md","path":"docs/notes.md","size":12,"modified":1765620000.0}]}`
+(case-insensitive substring match on root-relative paths; skips hidden dirs and secret files; max 50 results;
+empty `q` returns the first 50 files in walk order - backs the ⌘P quick open sheet, M16 A4).
 `GET /v1/files/read?root=NexAIHub&path=...` -> `{"content":"...","size":1234,"modified":...,"language":"python","truncated":false}`
 (binary detection: NUL byte in first 8 KB -> `415 {"error":"bad_request","message":"binary file"}`; > max_file_bytes -> first max bytes, `truncated:true`; decode utf-8 with `errors="replace"`).
 `POST /v1/files/write` `{"root","path","content","expected_modified","force"}` -> `{"ok":true,"modified":...}`;

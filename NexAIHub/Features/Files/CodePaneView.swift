@@ -114,7 +114,7 @@ struct CodePaneView: View {
                 gitStatus: entry.dir ? nil : fileStore.gitEntries[childPath],
                 isSelected: !entry.dir && fileStore.openFile?.id == entry.id,
                 onToggle: { fileStore.toggleTreeDir(childPath) },
-                onOpen: { openTarget(entry) })
+                onOpen: { openTarget(entry, in: childPath) })
             if entry.dir, fileStore.treeExpanded.contains(childPath) {
                 // AnyView breaks the recursive opaque-type chain.
                 AnyView(treeRows(dir: childPath, depth: depth + 1))
@@ -122,9 +122,12 @@ struct CodePaneView: View {
         }
     }
 
-    private func openTarget(_ entry: FileEntry) {
+    /// Opens a tree target. `dir` is the entry's root-relative parent
+    /// folder - the code tree works from the root, never `currentPath`
+    /// (A4), so the editor reads/writes the right file.
+    private func openTarget(_ entry: FileEntry, in dir: String) {
         if isRegular {
-            fileStore.openCodeFile(entry)
+            fileStore.openCodeFile(entry, in: dir)
         } else {
             fileStore.open(entry)
         }

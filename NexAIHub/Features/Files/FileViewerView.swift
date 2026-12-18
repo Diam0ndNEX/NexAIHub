@@ -185,6 +185,7 @@ struct FileViewerView: View {
                 }
                 .disabled(isSaving)
                 .accessibilityLabel("Save")
+                .keyboardShortcut("s", modifiers: .command)
             } else {
                 Button {
                     Haptics.selection()

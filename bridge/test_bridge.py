@@ -114,6 +114,31 @@ def unit_tests() -> None:
                   result.get("repo") is False
                   and result.get("reason") == "not_a_repo", str(result))
 
+    # --- quick open search (M16 A4) ---
+    with tempfile.TemporaryDirectory() as tmp:
+        os.makedirs(os.path.join(tmp, "docs"))
+        os.makedirs(os.path.join(tmp, ".git"))
+        for rel, body in [("README.md", "readme\n"),
+                          ("docs/notes.md", "notes\n"),
+                          ("config.json", "{}\n"),
+                          (".git/x.md", "hidden\n")]:
+            with open(os.path.join(tmp, rel.replace("/", os.sep)), "w",
+                      encoding="utf-8") as fh:
+                fh.write(body)
+        check("search_files: case-insensitive substring",
+              [h["path"] for h in filesapi.search_files(tmp, "ReAdMe")]
+              == ["README.md"],
+              str(filesapi.search_files(tmp, "ReAdMe")))
+        check("search_files: matches nested paths",
+              [h["path"] for h in filesapi.search_files(tmp, "notes")]
+              == ["docs/notes.md"])
+        check("search_files: skips secret files",
+              filesapi.search_files(tmp, "config") == [])
+        check("search_files: skips hidden dirs",
+              filesapi.search_files(tmp, "hidden") == [])
+        check("search_files: empty query returns capped listing",
+              len(filesapi.search_files(tmp, "", limit=1)) == 1)
+
     # --- cancel closes the upstream stream during a long wait (M11) ---
     # A mock upstream that goes quiet for 2 s before its first SSE line, then
     # streams slowly. Cancelling at ~0.3 s must stop the read well before the
@@ -843,6 +868,22 @@ def main() -> int:
                     os.remove(os.path.join(root_path, rel.replace("/", os.sep)))
                 except OSError:
                     pass
+
+            # --- quick open search (M16 A4) ---
+            status_code, srch = call(
+                "GET", "/v1/files/search?root=%s&q=BRIDGE_API" % root_name,
+                token)
+            check("GET /v1/files/search finds nested file",
+                  status_code == 200
+                  and any(h["path"] == "docs/BRIDGE_API.md"
+                          for h in srch.get("results", [])),
+                  str(status_code) + " " + str(srch)[:160])
+
+            status_code, snone = call(
+                "GET", "/v1/files/search?root=%s&q=zzz-no-such-file"
+                % root_name, token)
+            check("GET /v1/files/search no match -> empty results",
+                  status_code == 200 and snone.get("results") == [])
             step("files ok")
 
             # --- git (M16 A3): read-only routes over the project repo ---

@@ -46,6 +46,8 @@ struct FilesView: View {
     
     @State private var searchText = ""
     @State private var showConnections = false
+    /// Quick open sheet (M16 A4, code mode only, ⌘P).
+    @State private var showQuickOpen = false
     
     var body: some View {
         NavigationStack {
@@ -65,6 +67,18 @@ struct FilesView: View {
             .background(AppBackground())
             .navigationTitle(fileStore.codeMode ? "Code" : "Files")
             .toolbar {
+                if fileStore.codeMode {
+                    ToolbarItem(placement: .automatic) {
+                        Button {
+                            Haptics.tap()
+                            showQuickOpen = true
+                        } label: {
+                            Image(systemName: "magnifyingglass")
+                        }
+                        .accessibilityLabel("Quick open file")
+                        .keyboardShortcut("p", modifiers: .command)
+                    }
+                }
                 ToolbarItem(placement: .primaryAction) {
                     codeModeToggle
                 }
@@ -80,6 +94,9 @@ struct FilesView: View {
             }
             .sheet(isPresented: $showConnections) {
                 ConnectionsSheet()
+            }
+            .sheet(isPresented: $showQuickOpen) {
+                QuickOpenView()
             }
         }
         .task {

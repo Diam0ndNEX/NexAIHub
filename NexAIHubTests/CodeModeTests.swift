@@ -125,4 +125,21 @@ final class CodeModeTests: XCTestCase {
         XCTAssertNil(store.buffers[store.bufferKey(for: entry)])
         XCTAssertFalse(store.isDirty(store.bufferKey(for: entry)))
     }
+
+    // MARK: - Quick open / last file (M16 A4)
+
+    func testLastOpenedKeyFormat() {
+        XCTAssertEqual(FileStore.lastOpenedKey(root: "proj"),
+                       "nexaihub.lastOpenedFile.proj")
+    }
+
+    func testFileSearchResponseDecoding() throws {
+        let json = Data(#"{"query": "***", "results": [{"name": "***", "path": "docs/readme.md", "size": 10, "modified": 1.5}]}"#.utf8)
+        let response = try JSONDecoder().decode(FileSearchResponse.self,
+                                                from: json)
+        XCTAssertEqual(response.query, "read")
+        XCTAssertEqual(response.results.count, 1)
+        XCTAssertEqual(response.results.first?.path, "docs/readme.md")
+        XCTAssertEqual(response.results.first?.id, "docs/readme.md")
+    }
 }
