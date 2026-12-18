@@ -66,7 +66,7 @@ struct AgentView: View {
                                         .textSelection(.enabled)
                                 }
                                 if let description = approval.description,
-                                   description != command {
+                                   description != approval.command {
                                     Text(description)
                                         .font(.callout)
                                         .foregroundStyle(.secondary)

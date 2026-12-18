@@ -184,14 +184,40 @@
   - [x] Tests: RateLimiter unit checks + HTTP 401/429/reset checks +
         3 Swift scheme tests. Bridge suite ALL GREEN locally
         (88 checks, none against the real 8080).
-- [ ] M14 - Agent screen
+  - [test] f2645ae -> Tests 50172068410 SUCCESS (87 Swift tests) +
+        Build IPA 50174896317 SUCCESS (after a capacity re-dispatch).
+- [x] M14 - Agent screen
+  - [x] docs/agent-interface.md: Hermes interface recon - four surfaces,
+        decision: the bridge talks the Gateway WebSocket RPC (/api/ws,
+        subprotocol hermes-gateway-v1, Bearer token); approvals contract
+        (prompt.submit / approval.respond params) read from Hermes
+        source (1f7fcb0).
+  - [x] bridge: stdlib WebSocket client (bridge/nexbridge/wsclient.py,
+        RFC 6455 - masked frames, ping/pong/close, no deps) + AgentRelay
+        (bridge/nexbridge/agent.py): one long-lived WS, reader thread,
+        bounded event deque, SSE resume by relay event id (fcdbc9a).
+  - [x] bridge routes: POST /v1/agent/tasks, GET /v1/agent/events (SSE,
+        120 s idle close, client reconnects with the last id), GET
+        /v1/agent/sessions[/{id}[/messages]], POST
+        /v1/agent/approvals/{prompt_id}/respond, POST
+        /v1/agent/interrupt; config keys agent_url + agent_token
+        ("" = relay off -> 503 agent_unreachable) (fcdbc9a).
+  - [x] app: Agent tab (5th, Cmd+5) - send task, live step list from
+        pushed frames, approve/deny cards, session history + messages;
+        AgentStore owns the reconnecting SSE feed and lifts
+        approval.request frames into respondable cards (5c01553).
+  - [x] Tests: mock Hermes dashboard inside test_bridge.py (WS RPC +
+        REST on a free random port, never real Hermes) - bridge suite
+        102 checks ALL GREEN; 7 Swift tests for frame decoding,
+        approval extraction and step summaries.
+  - [test] P4 -> Build IPA + Tests (filled after CI).
 - [ ] M15 - Code section design proposal
 
 ## Current milestone / Next step
-M13 complete - commit 90278fa (loopback bind + bind_host config,
-per-client rate limiter, https support end to end, docs). Bridge suite
-ALL GREEN locally (88 checks). Next: M14 - Agent screen wired to
-Hermes (never start a real Hermes session from tests).
+M14 complete - Agent tab end to end (bridge WS relay + app screen,
+102 bridge checks + 7 new Swift tests). Next: M15 - written design
+proposal for a Code section (nothing built yet), then stop and wait
+for the user's choice.
 
 ## Known problems / notes
 - CI workflows trigger on push to `main` only; we work on `main` now (user
@@ -209,6 +235,14 @@ Hermes (never start a real Hermes session from tests).
   the new ~800-line rule); split only if it grows.
 
 ## Decisions
+- 2026-12-18 (Hermes): M14 design - the bridge, not the app, owns the
+  Hermes connection: one stdlib WebSocket to the dashboard's Gateway
+  RPC (/api/ws) plus REST reads with the same Bearer token, exposed to
+  the app as plain HTTP/SSE routes. Keeps the app zero-dependency and
+  the token on the laptop only. Tests never start a real Hermes
+  session: an in-process mock dashboard (WS + REST on a free port)
+  stands in. The SSE feed resumes from the relay's event id, so the
+  relay's 120 s idle close is normal, not an error.
 - 2026-12-17 (Hermes): M13 rate limiting is per client (`"<ip>:<kind>"`,
   kind token|pin), not global - one spamming device can't lock out the
   others, and the existing wrong-PIN/lock tests keep passing. Failures
