@@ -134,8 +134,8 @@ final class ConnectionSelectionTests: XCTestCase {
     func testOfflineMessageDistinguishesWrongAddress() {
         let wrong = [ProbeResult(endpoint: endpoint(.lan), latencyMs: 5, isBridge: false)]
         let silent = [ProbeResult(endpoint: endpoint(.lan), latencyMs: nil)]
-        XCTAssertTrue(offlineMessage(results: wrong).contains("not the Nex Bridge"))
-        XCTAssertFalse(offlineMessage(results: silent).contains("not the Nex Bridge"))
+        XCTAssertTrue(offlineMessage(results: wrong).contains("isn't the Nex Bridge"))
+        XCTAssertFalse(offlineMessage(results: silent).contains("isn't the Nex Bridge"))
     }
 
     func testPairLinkParsing() {
