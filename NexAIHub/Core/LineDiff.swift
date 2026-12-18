@@ -30,8 +30,11 @@ enum LineDiff {
 
     static func diff(old: String, new: String,
                      maxMiddleLines: Int = 1500) -> [DiffLine] {
-        let oldLines = CodeLines.split(old)
-        let newLines = CodeLines.split(new)
+        // An empty file is zero lines, not one empty line (git's
+        // `@@ -0,0 +1,2 @@` semantics); CodeLines.split("") would
+        // otherwise yield [""].
+        let oldLines = old.isEmpty ? [] : CodeLines.split(old)
+        let newLines = new.isEmpty ? [] : CodeLines.split(new)
 
         // Common prefix.
         var prefix = 0
@@ -94,6 +97,73 @@ enum LineDiff {
     static func summary(of lines: [DiffLine]) -> Summary {
         Summary(added: lines.count { $0.kind == .added },
                 removed: lines.count { $0.kind == .removed })
+    }
+
+    /// Parses `git diff` unified output (M16 A3, diff vs HEAD) into
+    /// renderable rows: hunk headers and file headers become context
+    /// rows without gutter numbers, "\ No newline" markers are skipped,
+    /// and `+`/`-` rows get their new/old line numbers from the hunk.
+    static func parseUnifiedDiff(_ text: String) -> [DiffLine] {
+        if text.isEmpty { return [] }
+        var lines: [DiffLine] = []
+        var oldNumber = 0
+        var newNumber = 0
+        for raw in text.split(separator: "\n",
+                              omittingEmptySubsequences: false) {
+            let line = String(raw)
+            if line.hasPrefix("@@") {
+                if let (oldStart, newStart) = hunkStart(line) {
+                    oldNumber = oldStart - 1
+                    newNumber = newStart - 1
+                }
+                lines.append(DiffLine(kind: .same,
+                                      oldNumber: nil, newNumber: nil,
+                                      text: line))
+            } else if line.hasPrefix("\\") {
+                continue  // "\ No newline at end of file"
+            } else if line.hasPrefix("+") {
+                newNumber += 1
+                lines.append(DiffLine(kind: .added,
+                                      oldNumber: nil, newNumber: newNumber,
+                                      text: String(line.dropFirst())))
+            } else if line.hasPrefix("-") {
+                oldNumber += 1
+                lines.append(DiffLine(kind: .removed,
+                                      oldNumber: oldNumber, newNumber: nil,
+                                      text: String(line.dropFirst())))
+            } else if line.hasPrefix("diff ") || line.hasPrefix("index ")
+                        || line.hasPrefix("--- ")
+                        || line.hasPrefix("+++ ") {
+                lines.append(DiffLine(kind: .same,
+                                      oldNumber: nil, newNumber: nil,
+                                      text: line))
+            } else {
+                oldNumber += 1
+                newNumber += 1
+                lines.append(DiffLine(kind: .same,
+                                      oldNumber: oldNumber,
+                                      newNumber: newNumber,
+                                      text: line))
+            }
+        }
+        return lines
+    }
+
+    /// Extracts the old/new start line numbers of `@@ -a,b +c,d @@`.
+    private static func hunkStart(_ header: String) -> (Int, Int)? {
+        let parts = header.split(separator: "@@").map(String.init)
+        guard parts.count >= 3 else { return nil }
+        let fields = parts[1].split(separator: " ").map(String.init)
+        guard fields.count >= 2 else { return nil }
+        func start(_ field: String) -> Int? {
+            let body = field.dropFirst()  // leading "-" or "+"
+            let numberText = body.split(separator: ",")
+                .first.map(String.init) ?? ""
+            return Int(numberText)
+        }
+        guard let oldStart = start(fields[0]),
+              let newStart = start(fields[1]) else { return nil }
+        return (oldStart, newStart)
     }
 
     /// LCS walk over the differing middles (both already prefix/suffix

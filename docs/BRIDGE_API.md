@@ -270,3 +270,26 @@ number, `frame` = the raw JSON-RPC frame). `since` skips events already seen
 
 `POST /v1/agent/interrupt` `{"session_id":"..."}` -> `{"ok":true}`
 (sends `session.interrupt`; missing session_id -> 400).
+
+## 11. Git (M16 A3, read-only)
+
+Same auth as everything else. Roots use the same allowed folders and
+secret-file blocking as §7 Files, and git runs with a fixed argv and no
+shell: a client-supplied path only ever lands after `--`, so nothing the
+client sends can be read as a git option. Only `rev-parse`, `status`,
+`ls-files` and `diff` are ever executed - nothing writes.
+
+`GET /v1/git/status?root=<name>` ->
+`200 {"repo":true,"branch":"main","entries":[{"path":"a.txt","status":"M"},{"path":"new.md","status":"??"}]}`.
+`status` is one porcelain letter (M, A, D, R, C, or `??` for untracked);
+detached HEADs report `"detached@<sha>"`. When the root is not a repo
+(or git is missing): `{"repo":false,"reason":"not_a_repo"}` /
+`"git_not_found"` - still 200.
+
+`GET /v1/git/diff?root=<name>&path=<rel>` ->
+`200 {"repo":true,"path":"a.txt","untracked":false,"diff":"<unified diff>"}`.
+Tracked files (including deleted ones) diff against HEAD; untracked files
+diff against /dev/null so new files show as pure additions. The unified
+text is parsed client-side by `LineDiff.parseUnifiedDiff` (M16 A3).
+Missing file -> 404 `not_found`; unsafe path or secret file -> 403;
+a failing git call -> `{"diff":"","error":"git_diff_failed"}`.

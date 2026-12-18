@@ -110,6 +110,57 @@ final class LineDiffTests: XCTestCase {
         XCTAssertEqual(rebuiltOld.joined(separator: "\n"), old)
         XCTAssertEqual(rebuiltNew.joined(separator: "\n"), new)
     }
+
+    // MARK: - parseUnifiedDiff (M16 A3, git diff vs HEAD)
+
+    func testParseUnifiedDiffNumbersAndKinds() {
+        let text = """
+        diff --git a/x.txt b/x.txt
+        index 1234567..89abcde 100644
+        --- a/x.txt
+        +++ b/x.txt
+        @@ -1,3 +1,3 @@
+         keep
+        -gone
+        +new
+        tail
+        """
+        let lines = LineDiff.parseUnifiedDiff(text)
+        // File header rows + hunk header become context rows without
+        // gutter numbers.
+        XCTAssertEqual(lines.count, 9)
+        XCTAssertTrue(lines[0..<5].allSatisfy { $0.kind == .same })
+        XCTAssertTrue(lines[0..<5].allSatisfy { $0.oldNumber == nil
+                                                    && $0.newNumber == nil })
+        XCTAssertEqual(lines[4].text, "@@ -1,3 +1,3 @@")
+        // Body rows: keep(1,1), gone(old 2), new(new 2), tail(3,3).
+        XCTAssertEqual(lines[5].text, "keep")
+        XCTAssertEqual(lines[5].oldNumber, 1)
+        XCTAssertEqual(lines[5].newNumber, 1)
+        XCTAssertEqual(lines[6].kind, .removed)
+        XCTAssertEqual(lines[6].oldNumber, 2)
+        XCTAssertNil(lines[6].newNumber)
+        XCTAssertEqual(lines[7].kind, .added)
+        XCTAssertEqual(lines[7].newNumber, 2)
+        XCTAssertNil(lines[7].oldNumber)
+        XCTAssertEqual(lines[8].text, "tail")
+        XCTAssertEqual(lines[8].oldNumber, 3)
+        XCTAssertEqual(lines[8].newNumber, 3)
+        let summary = LineDiff.summary(of: lines)
+        XCTAssertEqual(summary.added, 1)
+        XCTAssertEqual(summary.removed, 1)
+    }
+
+    func testParseUnifiedDiffNoNewlineMarkerIsSkipped() {
+        let text = "@@ -0,0 +1,2 @@\n+a\n+b\n\\ No newline at end of file"
+        let lines = LineDiff.parseUnifiedDiff(text)
+        XCTAssertEqual(lines.map(\.kind), [.same, .added, .added])
+        XCTAssertEqual(lines.count, 3)
+    }
+
+    func testParseUnifiedDiffEmptyTextIsNoRows() {
+        XCTAssertTrue(LineDiff.parseUnifiedDiff("").isEmpty)
+    }
 }
 
 private extension Array where Element == DiffLine.Kind {

@@ -95,6 +95,25 @@ def unit_tests() -> None:
             check("junction inside root allowed",
                   filesapi.safe_join(root, "in_link/inside.txt") is not None)
 
+    # --- git porcelain parsing (M16 A3) ---
+    from nexbridge import gitapi
+    entries = gitapi.parse_status(
+        " M a.txt\0?? b.txt\0R  old.md\0new.md\0MM d.txt\0")
+    check("parse_status: modified/untracked/rename/staged letters",
+          entries == [{"path": "a.txt", "status": "M"},
+                      {"path": "b.txt", "status": "??"},
+                      {"path": "new.md", "status": "R"},
+                      {"path": "d.txt", "status": "M"}],
+          str(entries))
+    check("parse_status: empty text -> no entries",
+          gitapi.parse_status("") == [])
+    if gitapi.available():
+        with tempfile.TemporaryDirectory() as tmp:
+            result = gitapi.status(tmp)
+            check("git status: non-repo dir -> repo False",
+                  result.get("repo") is False
+                  and result.get("reason") == "not_a_repo", str(result))
+
     # --- cancel closes the upstream stream during a long wait (M11) ---
     # A mock upstream that goes quiet for 2 s before its first SSE line, then
     # streams slowly. Cancelling at ~0.3 s must stop the read well before the
@@ -825,6 +844,66 @@ def main() -> int:
                 except OSError:
                     pass
             step("files ok")
+
+            # --- git (M16 A3): read-only routes over the project repo ---
+            from nexbridge import gitapi
+            if gitapi.available():
+                status_code, gstat = call(
+                    "GET", "/v1/git/status?root=%s" % root_name, token)
+                check("GET /v1/git/status (project repo)",
+                      status_code == 200 and gstat.get("repo") is True
+                      and isinstance(gstat.get("branch"), str),
+                      str(status_code) + " " + str(gstat)[:160])
+                step("git status ok")
+
+                # A path that looks like a git option must stay a
+                # pathspec: it lands after "--" in the fixed argv.
+                dash_rel = "docs/-dash-file.md"
+                dash_path = os.path.join(
+                    root_path or os.getcwd(), dash_rel.replace("/", os.sep))
+                try:
+                    with open(dash_path, "w", encoding="utf-8") as fh:
+                        fh.write("-dash content\n")
+                    status_code, gdash = call(
+                        "GET", "/v1/git/diff?root=%s&path=%s"
+                        % (root_name, dash_rel), token)
+                    check("git diff: leading-dash path stays a pathspec",
+                          status_code == 200 and gdash.get("untracked") is True
+                          and "-dash content" in gdash.get("diff", ""),
+                          str(status_code) + " " + str(gdash)[:160])
+                    status_code, gstat2 = call(
+                        "GET", "/v1/git/status?root=%s" % root_name, token)
+                    paths = {e["path"] for e in gstat2.get("entries", [])}
+                    check("git status lists the new dash file as untracked",
+                          status_code == 200 and dash_rel in paths,
+                          str(sorted(paths))[:160])
+                finally:
+                    try:
+                        os.remove(dash_path)
+                    except OSError:
+                        pass
+
+                status_code, gsec = call(
+                    "GET", "/v1/git/diff?root=%s&path=bridge/config.json"
+                    % root_name, token)
+                check("git diff: secret file blocked (403)",
+                      status_code == 403, str(status_code))
+
+                status_code, gtrav = call(
+                    "GET", "/v1/git/diff?root=%s&path=../secret.txt"
+                    % root_name, token)
+                check("git diff: path traversal rejected (403)",
+                      status_code == 403, str(status_code))
+
+                # Untracked-or-tracked: must return 200 either way.
+                status_code, gclean = call(
+                    "GET",
+                    "/v1/git/diff?root=%s&path=bridge/nexbridge/gitapi.py"
+                    % root_name, token)
+                check("git diff: new/tracked file returns 200 with diff key",
+                      status_code == 200 and "diff" in gclean,
+                      str(status_code) + " " + str(gclean)[:160])
+                step("git ok")
 
         status_code, convs = call("GET", "/v1/conversations?since=0", token)
         check("GET /v1/conversations", status_code == 200 and "items" in convs)

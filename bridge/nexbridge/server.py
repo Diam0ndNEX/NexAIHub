@@ -13,6 +13,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from . import VERSION
 from .agent import AgentError, AgentRelay
 from . import filesapi as files
+from . import gitapi
 from .config import config_path, default_data_dir, load as load_config, save as save_config
 from .convsync import ConversationStore
 from .jobs import JobManager
@@ -282,6 +283,25 @@ class Bridge:
                            extra={"modified": result["modified"]})
         return {"ok": True, "modified": result["modified"]}
 
+    # ----------------------------------------------------------------- git
+
+    def git_status(self, root: str) -> dict:
+        base = self._root(root)
+        return gitapi.status(base)
+
+    def git_diff(self, root: str, path: str) -> dict:
+        base = self._root(root)
+        rel = path or ""
+        full = files.safe_join(base, rel) if rel else base
+        if full is None:
+            raise ApiError(403, "forbidden", "unsafe path")
+        if files.is_secret(rel):
+            raise ApiError(403, "forbidden", "secret file")
+        result = gitapi.diff(base, rel, exists=os.path.isfile(full))
+        if result.get("error") == "file_not_found":
+            raise ApiError(404, "not_found", "file not found")
+        return result
+
     # ------------------------------------------------------- conversation sync
 
     def conversations(self, since: float) -> dict:
@@ -524,6 +544,12 @@ class Handler(BaseHTTPRequestHandler):
                                                  query.get("path", "")))
         elif method == "POST" and path == "/v1/files/write":
             self.send_json(200, bridge.file_write(self.read_body()))
+        # ------------------------------------------------------------- git (M16)
+        elif method == "GET" and path == "/v1/git/status":
+            self.send_json(200, bridge.git_status(query.get("root", "")))
+        elif method == "GET" and path == "/v1/git/diff":
+            self.send_json(200, bridge.git_diff(query.get("root", ""),
+                                                query.get("path", "")))
         elif method == "GET" and path == "/v1/conversations":
             try:
                 since = float(query.get("since", "0"))

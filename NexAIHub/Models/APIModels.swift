@@ -308,6 +308,29 @@ struct FileWriteResponse: Codable, Hashable {
     var modified: Double?
 }
 
+// MARK: - Git (M16 A3, read-only)
+
+struct GitStatusEntry: Codable, Hashable {
+    var path: String
+    /// One porcelain letter: M, A, D, R, C or "??" (untracked).
+    var status: String
+}
+
+struct GitStatusResponse: Codable, Hashable {
+    var repo: Bool
+    var reason: String?
+    var branch: String?
+    var entries: [GitStatusEntry]?
+}
+
+struct GitDiffResponse: Codable, Hashable {
+    var repo: Bool
+    var reason: String?
+    var path: String?
+    var untracked: Bool?
+    var diff: String?
+}
+
 // MARK: - Conversations sync
 
 struct ConversationSummary: Codable, Hashable {

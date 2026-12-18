@@ -69,6 +69,13 @@ struct CodePaneView: View {
             Text(fileStore.selectedRoot?.name ?? "No file root")
                 .font(.subheadline.weight(.semibold))
                 .lineLimit(1)
+            if let branch = fileStore.gitBranch {
+                Label(branch, systemImage: "arrow.triangle.branch")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .accessibilityLabel("Branch \(branch)")
+            }
             Spacer()
             Button {
                 Haptics.tap()
@@ -87,6 +94,7 @@ struct CodePaneView: View {
         for dir in fileStore.treeExpanded where dir != "" {
             await fileStore.loadTreeDir(dir)
         }
+        await fileStore.refreshGit()
     }
 
     /// Recursive tree rows; directories render their children only while
@@ -103,6 +111,7 @@ struct CodePaneView: View {
                     && fileStore.isDirty(FileStore.bufferKey(
                         root: fileStore.selectedRoot?.name ?? "",
                         path: childPath)),
+                gitStatus: entry.dir ? nil : fileStore.gitEntries[childPath],
                 isSelected: !entry.dir && fileStore.openFile?.id == entry.id,
                 onToggle: { fileStore.toggleTreeDir(childPath) },
                 onOpen: { openTarget(entry) })
@@ -175,6 +184,9 @@ private struct TreeRowView: View {
     let depth: Int
     let isExpanded: Bool
     let isDirty: Bool
+    /// Porcelain status letter from /v1/git/status (M16 A3); nil when
+    /// the folder is not a git repo or the entry has no status.
+    let gitStatus: String?
     let isSelected: Bool
     let onToggle: () -> Void
     let onOpen: () -> Void
@@ -193,6 +205,12 @@ private struct TreeRowView: View {
                     .font(.subheadline)
                     .lineLimit(1)
                 Spacer(minLength: 4)
+                if let gitStatus = gitStatus {
+                    Text(gitStatus)
+                        .font(.caption2.monospaced())
+                        .foregroundStyle(Self.gitBadgeColor(gitStatus))
+                        .accessibilityLabel("Git status: \(gitStatus)")
+                }
                 if isDirty {
                     Circle()
                         .fill(Theme.warning)
@@ -217,5 +235,12 @@ private struct TreeRowView: View {
         .accessibilityLabel(entry.dir
                             ? "\(entry.name), folder\(isExpanded ? ", expanded" : "")"
                             : entry.name)
+    }
+
+    static func gitBadgeColor(_ status: String) -> Color {
+        if status == "??" { return Theme.success }
+        if status == "D" { return Theme.danger }
+        if status == "M" { return Theme.warning }
+        return Theme.accent
     }
 }

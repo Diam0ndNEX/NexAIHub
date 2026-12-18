@@ -168,3 +168,84 @@ struct FileDiffSheet: View {
         .background(.ultraThinMaterial)
     }
 }
+
+// MARK: - GitDiffSheet
+
+/// Full-screen sheet with the open file's diff against HEAD (M16 A3:
+/// "a diff of the open file against the last commit"). `diffText` is
+/// the unified `git diff` output from the bridge, parsed into rows by
+/// LineDiff.parseUnifiedDiff.
+struct GitDiffSheet: View {
+    let path: String
+    let diffText: String
+    var language: String?
+    var fontSize: CGFloat = 13
+
+    @Environment(\.dismiss) private var dismiss
+
+    private var diffLines: [DiffLine] {
+        LineDiff.parseUnifiedDiff(diffText)
+    }
+
+    var body: some View {
+        NavigationStack {
+            diffContent
+                .background(AppBackground())
+                .navigationTitle("Diff vs HEAD")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("Done") { dismiss() }
+                    }
+                }
+                .safeAreaInset(edge: .bottom) {
+                    summaryBar
+                }
+        }
+    }
+
+    @ViewBuilder
+    private var diffContent: some View {
+        if diffLines.allSatisfy({ $0.kind == .same }) {
+            noChangesState
+        } else {
+            DiffLinesView(lines: diffLines,
+                          language: language,
+                          fontSize: fontSize)
+        }
+    }
+
+    private var noChangesState: some View {
+        VStack(spacing: Spacing.sm) {
+            Image(systemName: "checkmark.circle")
+                .font(.largeTitle)
+                .foregroundStyle(Theme.success)
+            Text("No changes vs HEAD")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private var summary: LineDiff.Summary {
+        LineDiff.summary(of: diffLines)
+    }
+
+    private var summaryBar: some View {
+        HStack(spacing: Spacing.md) {
+            Label("+\(summary.added)", systemImage: "plus.circle.fill")
+                .foregroundStyle(Theme.success)
+            Label("-\(summary.removed)", systemImage: "minus.circle.fill")
+                .foregroundStyle(Theme.danger)
+            Spacer()
+            Text(path)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+        }
+        .font(.subheadline.weight(.semibold))
+        .padding(.horizontal, Spacing.md)
+        .padding(.vertical, Spacing.xs)
+        .background(.ultraThinMaterial)
+    }
+}

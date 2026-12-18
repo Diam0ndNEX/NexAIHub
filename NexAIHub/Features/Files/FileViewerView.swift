@@ -21,6 +21,9 @@ struct FileViewerView: View {
     @State private var saveFailed = false
     @State private var showConflict = false
     @State private var showDiff = false
+    @State private var showGitDiff = false
+    @State private var gitDiffText = ""
+    @State private var gitDiffLoading = false
     @State private var codeFontSize: CGFloat = FileViewerFont.defaultSize
     @State private var showShareSheet = false
 
@@ -80,6 +83,12 @@ struct FileViewerView: View {
                           newContent: draftText,
                           language: language,
                           fontSize: codeFontSize)
+        }
+        .sheet(isPresented: $showGitDiff) {
+            GitDiffSheet(path: entry.name,
+                         diffText: gitDiffText,
+                         language: language,
+                         fontSize: codeFontSize)
         }
     }
 
@@ -196,6 +205,22 @@ struct FileViewerView: View {
             }
         }
         ToolbarItemGroup(placement: .automatic) {
+            // Diff vs HEAD (M16 A3): only in code mode, where the git
+            // routes make sense.
+            if fileStore.codeMode {
+                Button {
+                    Haptics.tap()
+                    Task { await showGitDiffNow() }
+                } label: {
+                    if gitDiffLoading {
+                        ProgressView()
+                    } else {
+                        Image(systemName: "arrow.left.arrow.right.square")
+                    }
+                }
+                .disabled(gitDiffLoading)
+                .accessibilityLabel("Diff vs HEAD")
+            }
             if !isEditing, !fileStore.fileTruncated {
                 Button {
                     Haptics.tap()
@@ -291,6 +316,17 @@ struct FileViewerView: View {
         Haptics.tap()
         fileStore.discardBuffer(for: entry)
         Task { await fileStore.readFile() }
+    }
+
+    /// "Diff vs HEAD": fetches the file's unified diff against the last
+    /// commit and opens the sheet (empty diff -> "No changes vs HEAD").
+    private func showGitDiffNow() async {
+        gitDiffLoading = true
+        let text = await fileStore.gitDiffText(for: entry)
+        gitDiffLoading = false
+        guard let text else { return }
+        gitDiffText = text
+        showGitDiff = true
     }
 
     /// "Ask about this file": new chat with the file attached, then switch

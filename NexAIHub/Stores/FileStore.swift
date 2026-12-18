@@ -90,7 +90,10 @@ final class FileStore: ObservableObject {
         treeCache = [:]
         treeExpanded = []
         error = nil
-        Task { await listCurrent() }
+        Task {
+            await listCurrent()
+            await refreshGit()
+        }
     }
     
     /// Breadcrumb component: index 0 = the root itself.
@@ -308,13 +311,63 @@ final class FileStore: ObservableObject {
             if treeCache[""] == nil {
                 await loadTreeDir("")
             }
+            await refreshGit()
         }
     }
     
     func exitCodeMode() {
         codeMode = false
     }
+
+    // MARK: - Git status (M16 A3, read-only)
+
+    /// Branch of the selected root's repo; nil when not a repo.
+    @Published private(set) var gitBranch: String?
+
+    /// Root-relative path -> porcelain status letter ("M", "A", "D",
+    /// "??" ...); drives the tree badges in code mode.
+    @Published private(set) var gitEntries: [String: String] = [:]
+
+    func refreshGit() async {
+        guard let root = selectedRoot,
+              let client = connectionManager.client else {
+            gitBranch = nil
+            gitEntries = [:]
+            return
+        }
+        do {
+            let response = try await client.gitStatus(root: root.name)
+            guard response.repo else {
+                gitBranch = nil
+                gitEntries = [:]
+                return
+            }
+            gitBranch = response.branch
+            var map: [String: String] = [:]
+            for entry in response.entries ?? [] {
+                map[entry.path] = entry.status
+            }
+            gitEntries = map
+        } catch {
+            gitBranch = nil
+            gitEntries = [:]
+        }
+    }
     
+    /// Unified diff of the open file against HEAD (M16 A3); nil when
+    /// offline, not a repo, or the route fails.
+    func gitDiffText(for entry: FileEntry) async -> String? {
+        guard let root = selectedRoot,
+              let client = connectionManager.client else { return nil }
+        do {
+            let response = try await client.gitDiff(root: root.name,
+                                                    path: path(of: entry))
+            return response.repo ? (response.diff ?? "") : nil
+        } catch {
+            return nil
+        }
+    }
+
     /// Tree selection on iPad: opens the file for editing WITHOUT the
     /// full-screen push (the split view shows it in the detail pane).
     func openCodeFile(_ entry: FileEntry) {
@@ -387,6 +440,7 @@ final class FileStore: ObservableObject {
                 markSaved(bufferKey(for: file), content: content)
                 error = nil
                 await listCurrent()
+                await refreshGit()
                 return .saved
             }
             return .conflict

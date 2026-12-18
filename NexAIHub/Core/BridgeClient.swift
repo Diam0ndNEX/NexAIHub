@@ -283,6 +283,18 @@ struct BridgeClient {
                               requestBody: data)
     }
 
+    // MARK: - Git (M16 A3)
+
+    func gitStatus(root: String) async throws -> GitStatusResponse {
+        try await send(GitStatusResponse.self, method: "GET",
+                       path: "/v1/git/status?root=\(q(root))")
+    }
+
+    func gitDiff(root: String, path: String) async throws -> GitDiffResponse {
+        try await send(GitDiffResponse.self, method: "GET",
+                       path: "/v1/git/diff?root=\(q(root))&path=\(q(path))")
+    }
+
     // MARK: - Conversations sync
 
     func conversations(since: Double? = nil) async throws -> ConversationListResponse {
