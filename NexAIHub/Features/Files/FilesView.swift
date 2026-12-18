@@ -42,6 +42,7 @@ struct FilesView: View {
     @EnvironmentObject private var conversationStore: ConversationStore
     @EnvironmentObject private var modelStore: ModelStore
     @EnvironmentObject private var router: AppRouter
+    @Environment(\.horizontalSizeClass) private var sizeClass
     
     @State private var searchText = ""
     @State private var showConnections = false
@@ -49,7 +50,10 @@ struct FilesView: View {
     var body: some View {
         NavigationStack {
             Group {
-                if fileStore.roots.isEmpty, !fileStore.isLoading {
+                if fileStore.codeMode {
+                    // M16 A1: code mode inside Files (tree + editor).
+                    CodePaneView()
+                } else if fileStore.roots.isEmpty, !fileStore.isLoading {
                     noRootsState
                 } else if fileStore.error != nil, fileStore.entries.isEmpty,
                           !fileStore.isLoading {
@@ -59,8 +63,11 @@ struct FilesView: View {
                 }
             }
             .background(AppBackground())
-            .navigationTitle("Files")
+            .navigationTitle(fileStore.codeMode ? "Code" : "Files")
             .toolbar {
+                ToolbarItem(placement: .primaryAction) {
+                    codeModeToggle
+                }
                 ToolbarItem(placement: .primaryAction) {
                     rootMenu
                 }
@@ -68,8 +75,8 @@ struct FilesView: View {
                     ConnectionBadge { showConnections = true }
                 }
             }
-            .navigationDestination(item: $fileStore.openFile) { entry in
-                FileViewerView(entry: entry)
+            .navigationDestination(item: $fileStore.pushToken) { token in
+                FileViewerView(entry: token.entry)
             }
             .sheet(isPresented: $showConnections) {
                 ConnectionsSheet()
@@ -80,6 +87,45 @@ struct FilesView: View {
                 await fileStore.refreshRoots()
             }
         }
+        // iPad sidebar: the Code entry and the Files entry switch the
+        // mode. On iPhone router.tab never becomes .code (no such tab),
+        // so the toolbar toggle is the only way in.
+        .onChange(of: router.tab) { _, newValue in
+            switch newValue {
+            case .code:
+                if !fileStore.codeMode {
+                    Task { await fileStore.enterCodeMode() }
+                }
+            case .files:
+                if fileStore.codeMode {
+                    fileStore.exitCodeMode()
+                }
+            default:
+                break
+            }
+        }
+    }
+    
+    // MARK: - Code mode toggle
+    
+    /// Toolbar toggle between the folder screen and code mode. On iPad
+    /// it also moves the sidebar entry, so both stay in sync.
+    private var codeModeToggle: some View {
+        Button {
+            Haptics.tap()
+            if fileStore.codeMode {
+                fileStore.exitCodeMode()
+                if sizeClass == .regular { router.tab = .files }
+            } else {
+                Task { await fileStore.enterCodeMode() }
+                if sizeClass == .regular { router.tab = .code }
+            }
+        } label: {
+            Image(systemName: fileStore.codeMode
+                  ? "folder"
+                  : "chevron.left.forward.slash")
+        }
+        .accessibilityLabel(fileStore.codeMode ? "Folder view" : "Code view")
     }
     
     // MARK: - Folder screen

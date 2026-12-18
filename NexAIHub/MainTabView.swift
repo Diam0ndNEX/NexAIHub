@@ -3,13 +3,17 @@ import SwiftUI
 // MARK: - Tabs
 
 enum AppTab: String, CaseIterable, Identifiable {
-    case chats, models, dashboard, files, agent, settings
+    case chats, models, dashboard, files, code, agent, settings
     var id: String { rawValue }
 }
 
 /// Main shell: six tabs (sidebar-adaptable on iPad) + connection badge.
 /// Tab selection lives in AppRouter so other tabs can switch it
 /// (Files -> "Ask about this file" opens a chat).
+///
+/// `code` is NOT a tab on iPhone: a sixth/seventh tab would hide under
+/// "More", so code mode lives inside Files there (M16 A1). On iPad it
+/// gets its own sidebar entry, which FilesView syncs with the mode.
 struct MainTabView: View {
     @EnvironmentObject private var router: AppRouter
     @EnvironmentObject private var askNex: AskNexRequestStore
@@ -17,6 +21,7 @@ struct MainTabView: View {
     @EnvironmentObject private var chatController: ChatController
     @EnvironmentObject private var modelStore: ModelStore
     @EnvironmentObject private var settings: SettingsStore
+    @Environment(\.horizontalSizeClass) private var sizeClass
 
     var body: some View {
         TabView(selection: $router.tab) {
@@ -44,6 +49,16 @@ struct MainTabView: View {
                         .keyboardShortcut("4", modifiers: .command)
                 }
                 .tag(AppTab.files)
+            if sizeClass == .regular {
+                // iPad-only sidebar entry (M16 A1); iPhone reaches code
+                // mode through the Files toolbar toggle instead.
+                FilesView()
+                    .tabItem {
+                        Label("Code", systemImage: "chevron.left.forward.slash")
+                            .keyboardShortcut("6", modifiers: .command)
+                    }
+                    .tag(AppTab.code)
+            }
             AgentView()
                 .tabItem {
                     Label("Agent", systemImage: "sparkles.rectangle.stack")

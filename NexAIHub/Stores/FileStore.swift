@@ -1,6 +1,16 @@
 import Foundation
 import Combine
 
+// MARK: - PushToken
+
+/// One push of the viewer onto the Files stack. The fresh `id` per open
+/// makes `.navigationDestination(item:)` fire again even when the same
+/// file is re-opened after a pop (A1).
+struct PushToken: Identifiable, Equatable {
+    let id = UUID()
+    let entry: FileEntry
+}
+
 // MARK: - FileStore
 
 /// Files tab state (M7, TASK.md): roots from /v1/files/roots, folder
@@ -19,6 +29,11 @@ final class FileStore: ObservableObject {
     
     /// File currently open in the viewer (nil = root/folder listing).
     @Published var openFile: FileEntry?
+    /// Drives the folder-screen push (`.navigationDestination(item:)`).
+    /// A fresh token per open so re-opening the same file after a pop
+    /// pushes again. Code mode on iPad keeps this nil so the tree can
+    /// show the editor in the split's detail pane instead (A1).
+    @Published var pushToken: PushToken?
     @Published var fileContent = ""
     @Published var fileLanguage: String?
     @Published var fileModified: Double?
@@ -71,6 +86,9 @@ final class FileStore: ObservableObject {
         selectedRoot = root
         currentPath = ""
         openFile = nil
+        pushToken = nil
+        treeCache = [:]
+        treeExpanded = []
         error = nil
         Task { await listCurrent() }
     }
@@ -82,6 +100,7 @@ final class FileStore: ObservableObject {
         currentPath = index == 0 ? ""
             : components[0..<index].joined(separator: "/")
         openFile = nil
+        pushToken = nil
         Task { await listCurrent() }
     }
     
@@ -99,11 +118,13 @@ final class FileStore: ObservableObject {
         }
         Haptics.tap()
         openFile = entry
+        pushToken = PushToken(entry: entry)
         Task { await readFile() }
     }
     
     func closeFile() {
         openFile = nil
+        pushToken = nil
         fileContent = ""
         fileLanguage = nil
         fileModified = nil
@@ -182,6 +203,129 @@ final class FileStore: ObservableObject {
         readError = failure
     }
     
+    // MARK: - Code mode (M16 A1)
+    
+    /// Code mode inside Files (user decision 2026-12-18): file tree +
+    /// editor instead of the folder screen. Not a tab of its own - on
+    /// iPhone a sixth tab would hide under "More".
+    @Published var codeMode = false
+    
+    /// Directories expanded in the code tree; key = root-relative dir
+    /// path ("" = the root itself).
+    @Published private(set) var treeExpanded: Set<String> = []
+    
+    /// Lazy per-directory listings, filled on first expand.
+    @Published private(set) var treeCache: [String: [FileEntry]] = [:]
+    
+    /// Editor buffers keyed by `bufferKey(root:path:)`; a nil entry means
+    /// "untouched" and the viewer falls back to the disk content.
+    @Published private(set) var buffers: [String: String] = [:]
+    
+    /// Buffer keys whose text differs from the content at first edit -
+    /// the unsaved markers in the tree.
+    @Published private(set) var dirtyBuffers: Set<String> = []
+    
+    /// Disk content per buffer key, captured on the first edit; the
+    /// dirty comparison baseline.
+    private var bufferOriginals: [String: String] = [:]
+    
+    /// "rootName/relPath" - one key per openable file across the roots.
+    static func bufferKey(root: String, path: String) -> String {
+        path.isEmpty ? root : root + "/" + path
+    }
+    
+    func bufferKey(for entry: FileEntry) -> String {
+        Self.bufferKey(root: selectedRoot?.name ?? "", path: path(of: entry))
+    }
+    
+    func isDirty(_ key: String) -> Bool {
+        guard let current = buffers[key],
+              let original = bufferOriginals[key] else { return false }
+        return current != original
+    }
+    
+    /// Records an edit. The first write for a key captures the disk
+    /// content as the dirty baseline (the viewer only edits the open
+    /// file, so `fileContent` is that file's content at that moment).
+    func setBuffer(_ text: String, key: String) {
+        if bufferOriginals[key] == nil {
+            bufferOriginals[key] = fileContent
+        }
+        buffers[key] = text
+        if text == bufferOriginals[key] {
+            dirtyBuffers.remove(key)
+        } else {
+            dirtyBuffers.insert(key)
+        }
+    }
+    
+    /// A successful save makes the new content the baseline.
+    func markSaved(_ key: String, content: String) {
+        bufferOriginals[key] = content
+        buffers[key] = content
+        dirtyBuffers.remove(key)
+    }
+    
+    func treeChildren(_ dir: String) -> [FileEntry] {
+        treeCache[dir] ?? []
+    }
+    
+    @discardableResult
+    func loadTreeDir(_ dir: String) async -> [FileEntry] {
+        guard let root = selectedRoot,
+              let client = connectionManager.client else { return [] }
+        do {
+            let response = try await client.filesList(root: root.name, path: dir)
+            treeCache[dir] = response.entries
+            return response.entries
+        } catch {
+            treeCache[dir] = []
+            return []
+        }
+    }
+    
+    func toggleTreeDir(_ dir: String) {
+        Haptics.tap()
+        if treeExpanded.contains(dir) {
+            treeExpanded.remove(dir)
+        } else {
+            treeExpanded.insert(dir)
+            if treeCache[dir] == nil {
+                Task { await loadTreeDir(dir) }
+            }
+        }
+    }
+    
+    /// Enters code mode: loads the roots if needed and the tree root,
+    /// with the root itself expanded.
+    func enterCodeMode() async {
+        codeMode = true
+        if selectedRoot == nil {
+            await refreshRoots()
+        }
+        if selectedRoot != nil {
+            treeExpanded.insert("")
+            if treeCache[""] == nil {
+                await loadTreeDir("")
+            }
+        }
+    }
+    
+    func exitCodeMode() {
+        codeMode = false
+    }
+    
+    /// Tree selection on iPad: opens the file for editing WITHOUT the
+    /// full-screen push (the split view shows it in the detail pane).
+    func openCodeFile(_ entry: FileEntry) {
+        guard !entry.dir else { return }
+        Haptics.tap()
+        openFile = entry
+        pushToken = nil
+        readError = nil
+        Task { await readFile() }
+    }
+    
     /// Reads a file by root + relative path without touching the viewer
     /// state (drag & drop onto chats and row context menus, M8).
     /// Nil when offline or unreadable.
@@ -208,6 +352,7 @@ final class FileStore: ObservableObject {
             if response.ok {
                 fileModified = response.modified
                 fileContent = content
+                markSaved(bufferKey(for: file), content: content)
                 error = nil
                 await listCurrent()
                 return true

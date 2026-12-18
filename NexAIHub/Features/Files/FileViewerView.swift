@@ -16,7 +16,6 @@ struct FileViewerView: View {
     @EnvironmentObject private var modelStore: ModelStore
     @EnvironmentObject private var router: AppRouter
 
-    @State private var draft = ""
     @State private var isEditing = false
     @State private var isSaving = false
     @State private var saveFailed = false
@@ -26,6 +25,19 @@ struct FileViewerView: View {
     private var language: String? {
         fileStore.fileLanguage ?? FileLanguage.name(for: entry.name)
     }
+
+    /// Editor text lives in the FileStore buffer (M16 A1) so the code
+    /// tree can mark unsaved files and switching files keeps each
+    /// file's edits. Falls back to the disk content when untouched.
+    private var bufferKey: String { fileStore.bufferKey(for: entry) }
+
+    private var draft: Binding<String> {
+        Binding(
+            get: { fileStore.buffers[bufferKey] ?? fileStore.fileContent },
+            set: { fileStore.setBuffer($0, key: bufferKey) })
+    }
+
+    private var draftText: String { draft.wrappedValue }
 
     var body: some View {
         Group {
@@ -50,7 +62,6 @@ struct FileViewerView: View {
             Text("The file changed on disk since it was opened. "
                 + "Reopen it to get the newest version.")
         }
-        .onAppear(perform: beginEditSession)
     }
 
     // MARK: - Body
@@ -76,7 +87,7 @@ struct FileViewerView: View {
     }
 
     private var editorPane: some View {
-        TextEditor(text: $draft)
+        TextEditor(text: draft)
             .font(Type.code(size: codeFontSize))
             .scrollContentBackground(.hidden)
             .padding(.horizontal, Spacing.xs)
@@ -121,7 +132,8 @@ struct FileViewerView: View {
                 Button {
                     Haptics.tap()
                     isEditing = false
-                    draft = fileStore.fileContent
+                    // Preview discards edits (same behaviour as before A1).
+                    fileStore.setBuffer(fileStore.fileContent, key: bufferKey)
                 } label: {
                     Image(systemName: "eye")
                 }
@@ -162,7 +174,12 @@ struct FileViewerView: View {
                 Button {
                     Haptics.tap()
                     isEditing = true
-                    draft = fileStore.fileContent
+                    // Seed the buffer from disk the first time; an
+                    // existing buffer keeps earlier unsaved edits (A1).
+                    if fileStore.buffers[bufferKey] == nil {
+                        fileStore.setBuffer(fileStore.fileContent,
+                                            key: bufferKey)
+                    }
                 } label: {
                     Image(systemName: "pencil")
                 }
@@ -201,13 +218,6 @@ struct FileViewerView: View {
 
     // MARK: - Actions
 
-    private func beginEditSession() {
-        // Re-sync the draft whenever the file is (re-)opened in read mode.
-        if !isEditing {
-            draft = fileStore.fileContent
-        }
-    }
-
     private func changeFontSize(by step: Int) {
         codeFontSize = (codeFontSize + CGFloat(step) * 2)
             .clamped(to: FileViewerFont.min...FileViewerFont.max)
@@ -215,7 +225,8 @@ struct FileViewerView: View {
 
     private func save() async {
         isSaving = true
-        let ok = await fileStore.write(draft, expectedModified: fileStore.fileModified)
+        let ok = await fileStore.write(draftText,
+                                       expectedModified: fileStore.fileModified)
         isSaving = false
         if ok {
             Haptics.success()
@@ -247,7 +258,7 @@ struct FileViewerView: View {
     }
 
     private func attachmentForChat() -> Attachment? {
-        let text = isEditing ? draft : fileStore.fileContent
+        let text = isEditing ? draftText : fileStore.fileContent
         guard !text.isEmpty else { return nil }
         return Attachment(id: UUID(), kind: .text, name: entry.name,
                           text: text, imageFile: nil)
