@@ -220,7 +220,10 @@
         phases; open questions listed. Nothing built.
   - [test] 1ed34d5 -> Build IPA 50193932852 SUCCESS + Tests
         50193932959 SUCCESS.
-  - Decision waiting on the user: A, B, or A-then-B.
+  - Decision waiting on the user: A, B, or A-then-B. Open questions:
+    (1) Code as its own tab or a mode inside Files; (2) line- vs
+    word-level diff; (3) git log/blame in scope for the milestone or
+    later. Recommendation on record: A, phased.
 
 ## Current milestone / Next step
 M14 + M15 complete - Agent tab end to end (bridge WS relay + app
