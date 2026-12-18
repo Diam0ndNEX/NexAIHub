@@ -220,17 +220,23 @@
         phases; open questions listed. Nothing built.
   - [test] 1ed34d5 -> Build IPA 50193932852 SUCCESS + Tests
         50193932959 SUCCESS.
-  - Decision waiting on the user: A, B, or A-then-B. Open questions:
-    (1) Code as its own tab or a mode inside Files; (2) line- vs
-    word-level diff; (3) git log/blame in scope for the milestone or
-    later. Recommendation on record: A, phased.
+  - User decision (2026-12-18): **Option A, phased A1-A4.** Answers:
+    (1) Code is a mode inside Files, not a 6th tab (iPhone would hide
+    it under "More"); iPad may get a sidebar entry if easy.
+    (2) Line-level diff is enough. (3) No git log/blame for now, but
+    diff of the open file against HEAD is wanted (review of changes).
+    Git routes: read-only, same allowed folders + secret-file blocking
+    as the files API, fixed argv (no shell), paths only after "--".
+
+- [ ] M16 - Code section, Option A phased (A1 tree/mode, A2 diff,
+      A3 git routes + badges + diff vs HEAD, A4 polish).
+  - [x] p0: test - pairing survives a bridge restart (terminate the
+        server, restart over the same data dir, the same token still
+        authenticates): the PIN is only needed once per device.
 
 ## Current milestone / Next step
-M14 + M15 complete - Agent tab end to end (bridge WS relay + app
-screen, 102 bridge checks + 7 new Swift tests) and the Code-section
-design proposal (docs/code-section-design.md, recommendation: Option
-A phased). **Stopped here: waiting for the user's Code-section
-choice (A / B / A-then-B) before building anything.**
+M16 in progress: Option A phased. Building A1 (code mode inside
+Files: lazy file tree, selection opens the editor, unsaved markers).
 
 ## Known problems / notes
 - CI workflows trigger on push to `main` only; we work on `main` now (user

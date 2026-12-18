@@ -947,6 +947,35 @@ def main() -> int:
         check("POST /v1/agent/interrupt",
               status_code == 200 and intr.get("ok") is True)
         step("agent ok")
+
+        # --- pairing survives a bridge restart (M16 p0) ---
+        # Terminate the server, start a fresh one over the SAME data dir:
+        # the token issued before the restart must still authenticate,
+        # so the PIN is only ever needed once per device.
+        step("restart")
+        proc.terminate()
+        try:
+            proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+        proc = subprocess.Popen(
+            [sys.executable, "bridge/nex_bridge.py", "--fake-llm",
+             "--port", str(PORT), "--data-dir", "bridge/data"],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        ready = False
+        for _ in range(40):
+            try:
+                code, _ping = call("GET", "/ping", timeout=2)
+                ready = code == 200
+                break
+            except OSError:
+                time.sleep(0.25)
+        check("restarted bridge answers /ping", ready)
+        status_code, st = call("GET", "/v1/status", token)
+        check("pairing token survives bridge restart (PIN only once)",
+              status_code == 200 and st.get("fake") is True)
+        status_code, bad = call("GET", "/v1/status", "wrongtoken")
+        check("unknown token still 401 after restart", status_code == 401)
     finally:
         proc.terminate()
         agent_srv.shutdown()
