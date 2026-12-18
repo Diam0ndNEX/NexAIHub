@@ -228,15 +228,61 @@
     Git routes: read-only, same allowed folders + secret-file blocking
     as the files API, fixed argv (no shell), paths only after "--".
 
-- [ ] M16 - Code section, Option A phased (A1 tree/mode, A2 diff,
+- [x] M16 - Code section, Option A phased (A1 tree/mode, A2 diff,
       A3 git routes + badges + diff vs HEAD, A4 polish).
   - [x] p0: test - pairing survives a bridge restart (terminate the
         server, restart over the same data dir, the same token still
         authenticates): the PIN is only needed once per device.
+        (238d10e; Build IPA 50212876412 SUCCESS; bridge suite 105
+        checks ALL GREEN.)
+  - [x] A1 (a2cdeb0): code mode inside Files - CodePaneView (lazy
+        tree, iPad tree+editor split / iPhone push navigation,
+        unsaved dots), FilesView codeMode branch + toggle, iPad-only
+        "Code" sidebar tab (Cmd+6), FileStore code-mode block
+        (bufferKey/setBuffer/markSaved/treeCache), CodeModeTests.
+        CI compile fixes: PushToken Hashable, TreeListStyle modifier,
+        AnyView to break recursive treeRows (50217790305 +
+        50217790436 failure -> carried into ee4c329).
+  - [x] A2 (ee4c329 + fix a0c9694): line-level diff - LineDiff.swift
+        (prefix/suffix trim + LCS, block-replace fallback beyond
+        1500 middle lines), DiffView + FileDiffSheet, 409 conflict
+        confirmation dialog (View changes / Reload from disk / Save
+        anyway / Keep editing), `force` write flag threaded
+        filesapi -> server -> app. Swift type-check timeout fixed by
+        splitting view expressions (a0c9694). CI: Build IPA
+        50223794555 SUCCESS; Tests 50223794869 found the empty-text
+        diff bug ("" must be zero lines), fixed.
+  - [x] A3 (eeb6f44 + fix 30b8f53): git - bridge/nexbridge/gitapi.py
+        (stdlib only; fixed argv, no shell, client paths only after
+        "--", LC_ALL=C, GIT_OPTIONAL_LOCKS=0, 15 s timeout),
+        GET /v1/git/status + /v1/git/diff with repo/reason
+        degradation (never a 500), app: tree status badges, branch
+        label + refresh, diff-vs-HEAD sheet. Bridge suite 114 checks
+        ALL GREEN (porcelain -z rename parsing verified with od).
+        CI: Build IPA 50230920684 SUCCESS; Tests 50230920649 found
+        two parseUnifiedDiff bugs (hunk-header split dropped empty
+        parts -> no hunk reset; file headers matched the +/-
+        branches first) - fixed in 30b8f53 -> Tests 50237005307 +
+        Build IPA 50237005251 SUCCESS.
+  - [x] A4 (7b1bfc4): polish - GET /v1/files/search (case-insensitive
+        substring on root-relative paths, hidden dirs + secret files
+        skipped, 50-result cap) + QuickOpenView sheet behind Cmd+P
+        (debounced .task(id:)), Cmd+S keyboard shortcut on Save,
+        open-path captured at open time (openFilePath - the code
+        tree works from the root, never currentPath; fixes wrong
+        file reads/writes from tree navigation), reopen-last-file
+        per root via UserDefaults (entering code mode reopens the
+        last file when it still exists; stale paths dropped).
+        Bridge suite 121 checks ALL GREEN. CI: 7b1bfc4 Build IPA
+        50240067090 SUCCESS, Tests 50240067152 red on one mangled
+        fixture string -> fixed in 6bfd827 -> Tests 50242994756 +
+        Build IPA 50242994852 SUCCESS (117 Swift tests, 0
+        failures).
 
 ## Current milestone / Next step
-M16 in progress: Option A phased. Building A1 (code mode inside
-Files: lazy file tree, selection opens the editor, unsaved markers).
+M16 complete (p0 + A1-A4, all CI green on 6bfd827). Next: M17 or
+whatever the user picks; Option B (VS Code tunnel in a WKWebView)
+stays deferred per docs/code-section-design.md.
 
 ## Known problems / notes
 - CI workflows trigger on push to `main` only; we work on `main` now (user
@@ -254,6 +300,15 @@ Files: lazy file tree, selection opens the editor, unsaved markers).
   the new ~800-line rule); split only if it grows.
 
 ## Decisions
+- 2026-12-18 (Hermes): M16 design - Option A phased A1-A4 (user
+  confirmed). Code is a mode inside Files, not a 6th tab (iPhone
+  would hide it under "More"; iPad gets a sizeClass-conditional
+  sidebar tab). Diff is line-level only; no git log/blame, but diff
+  of the open file against HEAD is in. Git routes are read-only with
+  the same allowed roots + secret-file blocking as the files API,
+  fixed argv (no shell) and client paths only after "--". Quick
+  open searches on the bridge (one rule set: hidden dirs + secret
+  files skipped), not in Swift.
 - 2026-12-18 (Hermes): M14 design - the bridge, not the app, owns the
   Hermes connection: one stdlib WebSocket to the dashboard's Gateway
   RPC (/api/ws) plus REST reads with the same Bearer token, exposed to
