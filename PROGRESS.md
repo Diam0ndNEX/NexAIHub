@@ -218,6 +218,8 @@
         git porcelain route) vs Option B (VS Code tunnel in a
         WKWebView); comparison table; recommendation A in four
         phases; open questions listed. Nothing built.
+  - [test] 1ed34d5 -> Build IPA 50193932852 SUCCESS + Tests
+        50193932959 SUCCESS.
   - Decision waiting on the user: A, B, or A-then-B.
 
 ## Current milestone / Next step
