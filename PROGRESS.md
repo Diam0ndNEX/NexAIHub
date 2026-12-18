@@ -353,6 +353,14 @@ docs/code-section-design.md.
   stop-bridge.ps1 matches `nex_bridge.py` in the command line, which
   also catches the venv launcher trampoline (parent + real python) -
   both get stopped, which is what you want.
+- 2026-12-18 (Hermes): M17 field fixes - manual connect now normalizes
+  pasted URLs in the host field (a pasted https:// prefix used to build
+  https://https://host... -> "can't reach your laptop"; 6d662da);
+  PinManager and AgentRelay printers flush every line, because with
+  stdout redirected to bridge.log bare print() block-buffered and the
+  rotating PIN boxes never reached the file - pin.ps1 kept reporting
+  the startup PIN (691226 was ~40 min stale during the first real
+  pairing attempt).
 - 2026-12-18 (Hermes): M16 design - Option A phased A1-A4 (user
   confirmed). Code is a mode inside Files, not a 6th tab (iPhone
   would hide it under "More"; iPad gets a sizeClass-conditional

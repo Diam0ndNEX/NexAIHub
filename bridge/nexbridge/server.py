@@ -56,9 +56,12 @@ class Bridge:
         self.netinfo = NetInfo()
         self.jobs = JobManager(self.engine, store=store)
         self.convs = ConversationStore(data_dir)
-        self.pin = PinManager(printer=print)
+        # M17: flush every line — with stdout redirected to bridge.log,
+        # bare print() block-buffers and the rotating PIN boxes never
+        # reached the file, so pin.ps1 kept reporting the startup PIN.
+        self.pin = PinManager(printer=lambda line: print(line, flush=True))
         self.limiter = RateLimiter()  # per-client failed-attempt cooldowns (M13)
-        self.agent = AgentRelay(printer=print)  # Hermes dashboard relay (M14)
+        self.agent = AgentRelay(printer=lambda line: print(line, flush=True))  # Hermes dashboard relay (M14)
         self.agent.configure(cfg)
         self.keepawake = KeepAwake(self._keepawake_enabled)
         self.jobs.keepawake = self.keepawake

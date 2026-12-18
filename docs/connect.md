@@ -92,6 +92,8 @@ it was.
 | Chat fails; status says engine `"lmstudio"` but llama-server answers | stale config key | `ops\start-bridge.ps1` fixes it; confirm with `ops\doctor.ps1` |
 | Phone on the tailnet can't connect, laptop can | 8443 serve entry missing | `ops\doctor.ps1` creates it (never funnel) |
 | Status issue: file root outside the project folder | `roots` point above NexAIHub | adjust `"roots"` in config.json (files still work) |
+| App: "Can't reach your laptop" after pasting the full address | the host field held `https://…`, so the URL became `https://https://host…` | host without the scheme; pasting a full URL works from the build with the normalize fix |
+| pin.ps1 shows the same PIN a long time; pairing: 403 wrong PIN | rotating PIN boxes were block-buffered and never reached bridge.log | printers flush now; restart the bridge if the log ends at an old box |
 | `pin.ps1` prints no PIN | `bridge.log` has no box (bridge started outside the scripts) | restart via `ops\start-bridge.ps1` |
 | Status issue: loopback bind, no `public_url` | `public_url` never filled | `ops\doctor.ps1` fills it from `tailscale serve status` |
 | Two bridge processes after a start | a venv launcher trampoline (parent + real python) | harmless — `stop-bridge.ps1` stops both |
