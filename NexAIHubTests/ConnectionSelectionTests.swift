@@ -160,6 +160,24 @@ final class ConnectionSelectionTests: XCTestCase {
         XCTAssertNil(PairLink.parse(urlString: "ftp://host:1", pin: ""))
     }
 
+    func testManualConnectEndpointsLeadWithTyped() {
+        let typed = Endpoint(kind: .custom, host: "laptop.ts.net",
+                             port: 8443, scheme: "https")
+        let addresses = [PairAddress(kind: "lan", host: "192.168.1.5"),
+                         PairAddress(kind: "tailscale_dns", host: "laptop.ts.net")]
+        let list = ManualConnectView.connectEndpoints(addresses: addresses,
+                                                      pairPort: 8765, typed: typed)
+        // The endpoint that just answered the ping leads the saved list...
+        XCTAssertEqual(list.first, typed)
+        // ...and the pair-advertised fallbacks keep their own (loopback) port.
+        XCTAssertEqual(list.count, 3)
+        XCTAssertEqual(list[1].port, 8765)
+        // Empty advertised list: only the typed one remains.
+        XCTAssertEqual(ManualConnectView.connectEndpoints(addresses: [],
+                                                          pairPort: 8765,
+                                                          typed: typed), [typed])
+    }
+
     func testHostNormalizesPastedUrls() {
         XCTAssertEqual(ManualConnectView.normalizeHost("  https://legion.ts.net:8443/ "),
                        "legion.ts.net")

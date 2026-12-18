@@ -120,6 +120,19 @@ struct ManualConnectView: View {
         return h
     }
 
+    /// M17 field fix: manual connect endpoints. The typed endpoint (the
+    /// host + port + scheme that JUST answered the ping) always leads; the
+    /// pair route's advertised addresses follow as fallbacks. Without this
+    /// the bridge's own port (loopback-only 8765) silently replaces the
+    /// working one — serve exposes 8443 — and every probe then fails with
+    /// "can't reach your laptop" even though pairing succeeded.
+    static func connectEndpoints(addresses: [PairAddress], pairPort: Int,
+                                 typed: Endpoint) -> [Endpoint] {
+        var endpoints = [typed]
+        endpoints += addresses.map { Endpoint.from(pairAddress: $0, port: pairPort) }
+        return endpoints
+    }
+
     private func connect() async {
         let trimmedHost = Self.normalizeHost(host)
         guard !trimmedHost.isEmpty,
@@ -173,16 +186,12 @@ struct ManualConnectView: View {
             let resolvedName = !displayName.isEmpty ? displayName
                 : (!pairName.isEmpty ? pairName
                    : (!info.name.isEmpty ? info.name : trimmedHost))
-            let endpoints: [Endpoint]
-            if !addresses.isEmpty {
-                endpoints = addresses.map {
-                    Endpoint.from(pairAddress: $0, port: pairPort)
-                }
-            } else {
-                endpoints = [Endpoint(kind: .custom, host: trimmedHost,
-                                      port: portNumber,
-                                      scheme: useHttps ? "https" : nil)]
-            }
+            let typed = Endpoint(kind: .custom, host: trimmedHost,
+                                 port: portNumber,
+                                 scheme: useHttps ? "https" : nil)
+            let endpoints = Self.connectEndpoints(addresses: addresses,
+                                                  pairPort: pairPort,
+                                                  typed: typed)
             connectionManager.addConnection(name: resolvedName,
                                             endpoints: endpoints,
                                             token: finalToken)
