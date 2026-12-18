@@ -99,8 +99,29 @@ struct ManualConnectView: View {
         }
     }
 
+    /// Accepts a bare host, or a pasted URL like `https://host:8443/` —
+    /// the scheme, path and trailing port are stripped; the HTTPS toggle
+    /// and the Port field still decide scheme and port. (M17 fix: pasting
+    /// the full address used to build https://https://host... -> "can't
+    /// reach your laptop".)
+    static func normalizeHost(_ raw: String) -> String {
+        var h = raw.trimmingCharacters(in: .whitespaces)
+        for prefix in ["https://", "http://"] where h.hasPrefix(prefix) {
+            h = String(h.dropFirst(prefix.count))
+        }
+        if let cut = h.firstIndex(where: { $0 == "/" || $0 == "?" }) {
+            h = String(h[..<cut])
+        }
+        if let colon = h.lastIndex(of: ":"),
+           h.index(after: colon) != h.endIndex,
+           h[h.index(after: colon)...].allSatisfy({ $0.isNumber }) {
+            h = String(h[..<colon])
+        }
+        return h
+    }
+
     private func connect() async {
-        let trimmedHost = host.trimmingCharacters(in: .whitespaces)
+        let trimmedHost = normalizeHost(host)
         guard !trimmedHost.isEmpty,
               let portNumber = Int(portText),
               (1...65_535).contains(portNumber) else {

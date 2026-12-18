@@ -160,6 +160,14 @@ final class ConnectionSelectionTests: XCTestCase {
         XCTAssertNil(PairLink.parse(urlString: "ftp://host:1", pin: ""))
     }
 
+    func testHostNormalizesPastedUrls() {
+        XCTAssertEqual(ManualConnectView.normalizeHost("  https://legion.ts.net:8443/ "),
+                       "legion.ts.net")
+        XCTAssertEqual(ManualConnectView.normalizeHost("http://10.0.0.8/path"), "10.0.0.8")
+        XCTAssertEqual(ManualConnectView.normalizeHost("legion.ts.net"), "legion.ts.net")
+        XCTAssertEqual(ManualConnectView.normalizeHost(""), "")
+    }
+
     func testStatusDecodesM17Fields() throws {
         let json = """
         {"version":"1.7.0","name":"L","public_url":"https://x.ts.net:8443","bind_host":"127.0.0.1","issues":["engine problem"]}
