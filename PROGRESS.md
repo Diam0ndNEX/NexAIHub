@@ -279,10 +279,48 @@
         Build IPA 50242994852 SUCCESS (117 Swift tests, 0
         failures).
 
+- [x] M17 - Connect me from anywhere.
+  - [x] docs/connect.md: every connect fact (addresses incl. the 8443
+        serve command + the dashboard-on-443 look-alike trap, config
+        keys, PIN rules, ops scripts) + a troubleshooting table.
+  - [x] config key `public_url` (default ""); doctor.ps1 fills it from
+        `tailscale serve status`; /v1/status reports it + `bind_host`.
+  - [x] ops\pin.ps1: prints the public address + the newest PIN box
+        from bridge\data\bridge.log (pinlog.py); says so when the
+        bridge is down. The 10-minute rotation is the existing pin
+        loop; pin.py now also rotates after 5 wrong tries.
+  - [x] App: ManualConnectView takes host+port+HTTPS+PIN (PairLink),
+        pairs via /v1/pair, token to Keychain; the 43-char token stays
+        an advanced option; probes verify /ping app == "nex-bridge"
+        (wrong address -> "it isn't the Nex Bridge" message, distinct
+        from "laptop did not answer"); nexai://pair?url=<address>&pin=
+        <pin> handled; Settings grows a Health section (engine +
+        plain-word status issues).
+  - [x] Bridge status issues in plain words (nexbridge/health.py):
+        stale engine key (+ which key to change), loopback bind
+        without public_url, file root outside the project folder.
+  - [x] ops scripts: doctor.ps1 (token masked, ports, ping, serve
+        entries, status issues; may create the 8443 entry, never
+        funnel), start-bridge.ps1 (hidden detached, no second copy,
+        log without token, engine-key fix via fixconfig.py — UTF-8 no
+        BOM, atomic), stop-bridge.ps1 (bridge only).
+        install_autostart.bat now starts the hidden bridge via
+        start-bridge.ps1 from the Startup folder (no admin).
+  - [x] Tests: bridge suite 141 checks ALL GREEN (m17_unit_tests:
+        diagnose messages, pinlog newest-box + CLI exits, fixconfig
+        fixed/unchanged/no-file + no BOM; plus a /v1/status M17-field
+        check); Swift: PairLink parse, wrong-address probe filter,
+        offline messages, scheme baseURL (CI runs them).
+  - VERIFIED on the real machine: doctor filled public_url; start
+        fixed the missing engine key + started the bridge hidden (PIN
+        box in bridge.log, no token); pin.ps1 printed address + PIN;
+        stop/start cycle + no-second-copy all good; the autostart .lnk
+        installs with the right target (hidden, WindowStyle 7).
+
 ## Current milestone / Next step
-M16 complete (p0 + A1-A4, all CI green on 6bfd827). Next: M17 or
-whatever the user picks; Option B (VS Code tunnel in a WKWebView)
-stays deferred per docs/code-section-design.md.
+M17 complete (CI ids below). Next: M18 or whatever the user picks;
+Option B (VS Code tunnel in a WKWebView) stays deferred per
+docs/code-section-design.md.
 
 ## Known problems / notes
 - CI workflows trigger on push to `main` only; we work on `main` now (user
@@ -300,6 +338,16 @@ stays deferred per docs/code-section-design.md.
   the new ~800-line rule); split only if it grows.
 
 ## Decisions
+- 2026-12-18 (Hermes): M17 design - health.diagnose() stays pure
+  (config + two reachability booleans in, sentences out) so the tests
+  assert status messages without servers; PIN parsing lives in Python
+  (pinlog.py, CLI exit 0/1) so ops\pin.ps1 shells out instead of
+  duplicating the regex; config edits go through fixconfig.py (JSON
+  round-trip: key order kept, UTF-8 no BOM, atomic replace); no new
+  pin timer (the existing loop already rotates every 600 s);
+  stop-bridge.ps1 matches `nex_bridge.py` in the command line, which
+  also catches the venv launcher trampoline (parent + real python) -
+  both get stopped, which is what you want.
 - 2026-12-18 (Hermes): M16 design - Option A phased A1-A4 (user
   confirmed). Code is a mode inside Files, not a 6th tab (iPhone
   would hide it under "More"; iPad gets a sizeClass-conditional

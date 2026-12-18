@@ -47,6 +47,13 @@ NexAIHub/                    repo root
     ARCHITECTURE.md          app layout, stores, data models, networking, persistence
     DESIGN.md                design system, every screen, UX
     SWIFT_PITFALLS.md        read before writing Swift; check whenever a build fails
+    connect.md               M17: every connect fact + troubleshooting table
+  ops/
+    doctor.ps1               checks config/ports/ping/serve/status; may create
+                             the 8443 serve entry, fill public_url
+    start-bridge.ps1         hidden detached bridge start + engine-key fix
+    stop-bridge.ps1          stops only the bridge
+    pin.ps1                  prints the public address + current PIN
   bridge/
     nex_bridge.py            entry point (thin; logic in nexbridge/)
     nexbridge/               config, server, jobs (SSE+resume), fake LLM, files API,
@@ -177,3 +184,21 @@ check-run-while-working idea); PowerShell-specific advice (`;` chaining,
 the user questions" (user is present); context-percentage handoff + `new_task`
 ritual (PROGRESS.md + this file replace it); `[test]`-in-last-commit-per-
 milestone cadence tied to pushing (CI now triggered per §3).
+
+## 9. "Connect me" (M17)
+
+When the user asks to be connected (pair the phone):
+
+1. Run `ops\doctor.ps1` — it checks config (token masked), ports, the
+   local `/ping`, the Tailscale serve entries and the bridge's status
+   issues; it may create the 8443 serve entry (never funnel) and fill
+   an empty `public_url`.
+2. Fix what the scripts allow: if the bridge is off, run
+   `ops\start-bridge.ps1` (hidden, detached, never a second copy; it
+   also fixes a stale/missing `engine` key). These scripts may run the
+   REAL bridge — the exception to §7's `--fake-llm` rule.
+3. Run `ops\pin.ps1` and answer with the public address
+   (`https://legion15ahp10.tail625cd0.ts.net:8443`), the 6-digit PIN,
+   and the note that the PIN is valid for about 10 minutes.
+
+All connect facts + a troubleshooting table: `docs/connect.md`.
