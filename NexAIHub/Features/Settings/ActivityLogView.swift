@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 /// M18: the activity log sheet — everything the app did, newest last, with
 /// a share button that hands the whole log to the share sheet, plus copy
@@ -47,7 +48,8 @@ struct ActivityLogView: View {
                 }
                 ToolbarItemGroup(placement: .primaryAction) {
                     ShareLink(item: lines.joined(separator: "\n"),
-                              preview: SharePreview("Nex AI activity log")) {
+                              preview: SharePreview("Nex AI activity log",
+                                                    image: Image(systemName: "doc.text"))) {
                         Image(systemName: "square.and.arrow.up")
                     }
                     Button {

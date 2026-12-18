@@ -278,7 +278,7 @@ final class ConnectionManager: ObservableObject {
         } else {
             let message = offlineMessage(results: results)
             ActivityLog.shared.log("probe: OFFLINE — \(message) ["
-                + results.map { "\($0.endpoint.host):\($0.port) -> \($0.latencyMs.map { "\($0) ms" } ?? "no answer")" }
+                + results.map { "\($0.endpoint.host):\($0.endpoint.port) -> \($0.latencyMs.map { "\($0) ms" } ?? "no answer")" }
                     .joined(separator: ", ") + "]", level: "app")
             linkState = .offline(message)
             bridgeVersion = nil
