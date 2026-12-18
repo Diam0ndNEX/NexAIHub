@@ -148,6 +148,7 @@ struct ManualConnectView: View {
             error = "Enter the 6-digit PIN from the bridge — or a token under Advanced."
             return
         }
+        ActivityLog.shared.log("manual connect -> \(scheme)://\(trimmedHost):\(portNumber) (\(token.isEmpty ? "PIN" : "advanced token"))", level: "app")
         connecting = true
         error = nil
         defer { connecting = false }
@@ -160,6 +161,7 @@ struct ManualConnectView: View {
                                                    timeout: 4)
             guard info.app == "nex-bridge" else {
                 error = "That is not the Nex Bridge — something else answered at \(trimmedHost):\(portNumber). Check the address (the Hermes dashboard looks similar)."
+                ActivityLog.shared.log("manual connect: WRONG ADDRESS — \"\(info.app)\" answered at \(trimmedHost):\(portNumber)", level: "err")
                 return
             }
             let finalToken: String
@@ -195,12 +197,15 @@ struct ManualConnectView: View {
             connectionManager.addConnection(name: resolvedName,
                                             endpoints: endpoints,
                                             token: finalToken)
+            ActivityLog.shared.log("manual connect: SUCCESS — paired as \"\(resolvedName)\"", level: "app")
             Haptics.success()
             onDone()
         } catch {
             Haptics.error()
-            self.error = (error as? BridgeError)?.errorDescription
+            let message = (error as? BridgeError)?.errorDescription
                 ?? "Could not reach \(trimmedHost)."
+            self.error = message
+            ActivityLog.shared.log("manual connect: FAILED — \(message)", level: "err")
         }
     }
 }

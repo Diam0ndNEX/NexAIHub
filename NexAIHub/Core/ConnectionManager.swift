@@ -211,20 +211,29 @@ final class ConnectionManager: ObservableObject {
             KeychainStore.save(token, account: connection.id.uuidString)
         }
         persist()
+        // M18: no token in the log — the log gets shared.
+        ActivityLog.shared.log("paired: saved \"\(name)\" with \(endpoints.count) endpoint(s): "
+            + endpoints.map { "\($0.baseScheme)://\($0.host):\($0.port)" }
+                .joined(separator: ", "), level: "app")
     }
 
     func removeConnection(id: UUID) {
+        let name = connections.first(where: { $0.id == id })?.name ?? "?"
         connections.removeAll { $0.id == id }
         KeychainStore.delete(account: id.uuidString)
         if activeConnectionID == id { activeConnectionID = connections.first?.id }
         persist()
         linkState = .unknown
+        ActivityLog.shared.log("removed connection \"\(name)\"", level: "app")
     }
 
     func setActive(id: UUID) {
         guard connections.contains(where: { $0.id == id }) else { return }
         activeConnectionID = id
         linkState = .unknown
+        if let name = connections.first(where: { $0.id == id })?.name {
+            ActivityLog.shared.log("active connection -> \"\(name)\"", level: "app")
+        }
         Task { await probe() }
     }
 
@@ -248,9 +257,13 @@ final class ConnectionManager: ObservableObject {
         linkState = .connecting
         let endpoints = activeConnection?.endpoints ?? []
         guard !endpoints.isEmpty else {
+            ActivityLog.shared.log("probe: no connection saved yet", level: "app")
             linkState = .offline("No connection saved yet.")
             return
         }
+        ActivityLog.shared.log("probe: trying \(endpoints.count) endpoint(s): "
+            + endpoints.map { "\($0.baseScheme)://\($0.host):\($0.port)" }
+                .joined(separator: ", "), level: "app")
         var results: [ProbeResult] = []
         await withTaskGroup(of: ProbeResult.self) { group in
             for endpoint in endpoints {
@@ -259,10 +272,15 @@ final class ConnectionManager: ObservableObject {
             for await result in group { results.append(result) }
         }
         if let best = chooseEndpoint(results: results), let latency = best.latencyMs {
+            ActivityLog.shared.log("probe: CONNECTED via \(best.endpoint.host):\(best.endpoint.port) (\(latency) ms)", level: "app")
             linkState = .connected(endpoint: best.endpoint, latencyMs: latency)
             bridgeVersion = best.version
         } else {
-            linkState = .offline(offlineMessage(results: results))
+            let message = offlineMessage(results: results)
+            ActivityLog.shared.log("probe: OFFLINE — \(message) ["
+                + results.map { "\($0.endpoint.host):\($0.port) -> \($0.latencyMs.map { "\($0) ms" } ?? "no answer")" }
+                    .joined(separator: ", ") + "]", level: "app")
+            linkState = .offline(message)
             bridgeVersion = nil
         }
     }

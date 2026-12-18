@@ -7,6 +7,7 @@ struct SettingsRootView: View {
     @EnvironmentObject private var modelStore: ModelStore
     @EnvironmentObject private var conversationStore: ConversationStore
     @State private var showConnections = false
+    @State private var showActivityLog = false
     @State private var exportURL: URL?
     /// M17: /v1/status health — engine + plain-word issues.
     @State private var healthStatus: StatusInfo?
@@ -89,6 +90,16 @@ struct SettingsRootView: View {
                     }
                     Button("Refresh health") { Task { await loadHealth() } }
                 }
+                Section("Diagnostics") {
+                    Button {
+                        showActivityLog = true
+                    } label: {
+                        Label("Activity log", systemImage: "doc.text.magnifyingglass")
+                    }
+                    Text("Every request, reply and error the app sees. Open it and share the log when something goes wrong.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
                 Section("Data") {
                     if let url = exportURL {
                         ShareLink(item: url,
@@ -127,6 +138,9 @@ struct SettingsRootView: View {
             }
             .sheet(isPresented: $showConnections) {
                 ConnectionsSheet()
+            }
+            .sheet(isPresented: $showActivityLog) {
+                ActivityLogView()
             }
             .onAppear { Task { await loadHealth() } }
         }

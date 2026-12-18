@@ -85,31 +85,58 @@ struct BridgeClient {
     }
 
     /// Runs a request, decodes a non-2xx error body, and decodes the success type.
+    /// M18: every request, reply and failure is also written to ActivityLog
+    /// (method + URL + status + duration, or the URLError detail) — never the
+    /// body, so the token and PIN stay out of the shareable log.
     private func send<T: Decodable>(_ type: T.Type, method: String, path: String,
                                     requestBody: Data? = nil, auth: Bool = true,
                                     timeoutOverride: TimeInterval? = nil) async throws -> T {
         guard let request = makeRequest(method: method, path: path, body: requestBody,
                                         auth: auth, timeoutOverride: timeoutOverride) else {
+            ActivityLog.shared.log("BAD URL \(method) \(scheme)://\(host):\(port)\(path)",
+                                   level: "err")
             throw BridgeError.offline
         }
+        let url = request.url?.absoluteString ?? path
+        ActivityLog.shared.log("-> \(method) \(url)", level: "net")
+        let start = Date()
         let data: Data
         let response: URLResponse
         do {
             (data, response) = try await session.data(for: request)
         } catch {
+            let ms = Int(Date().timeIntervalSince(start) * 1000)
+            let detail = (error as? URLError)
+                .map { "URLError \($0.code.rawValue) (\($0.localizedDescription))" }
+                ?? String(describing: error)
+            ActivityLog.shared.log("<- FAIL after \(ms) ms: \(detail)", level: "err")
             throw mapError(error)
         }
-        guard let http = response as? HTTPURLResponse else { throw BridgeError.offline }
-        if http.statusCode == 401 { throw BridgeError.unauthorized }
+        let ms = Int(Date().timeIntervalSince(start) * 1000)
+        guard let http = response as? HTTPURLResponse else {
+            ActivityLog.shared.log("<- NOT HTTP after \(ms) ms", level: "err")
+            throw BridgeError.offline
+        }
+        if http.statusCode == 401 {
+            ActivityLog.shared.log("<- 401 after \(ms) ms (token rejected)", level: "err")
+            throw BridgeError.unauthorized
+        }
         guard (200..<300).contains(http.statusCode) else {
+            ActivityLog.shared.log("<- \(http.statusCode) after \(ms) ms (\(data.count) B)",
+                                   level: "err")
             if let err = try? BridgeJSON.decoder.decode(BridgeErrorResponse.self, from: data) {
                 throw BridgeError.server(code: err.error, message: err.message)
             }
             throw BridgeError.httpStatus(http.statusCode)
         }
         do {
-            return try BridgeJSON.decoder.decode(T.self, from: data)
+            let value = try BridgeJSON.decoder.decode(T.self, from: data)
+            ActivityLog.shared.log("<- \(http.statusCode) OK after \(ms) ms (\(data.count) B)",
+                                   level: "net")
+            return value
         } catch {
+            ActivityLog.shared.log("<- \(http.statusCode) but DECODE FAILED after \(ms) ms",
+                                   level: "err")
             throw BridgeError.decoding(error)
         }
     }
@@ -208,10 +235,14 @@ struct BridgeClient {
                                                     timeoutOverride: 120) else {
                         throw BridgeError.offline
                     }
+                    ActivityLog.shared.log("-> STREAM /v1/chat/jobs/\(id)/stream?from=\(from)",
+                                           level: "net")
                     let (bytes, response) = try await session.bytes(for: request)
                     guard let http = response as? HTTPURLResponse else { throw BridgeError.offline }
                     if http.statusCode == 401 { throw BridgeError.unauthorized }
                     guard (200..<300).contains(http.statusCode) else {
+                        ActivityLog.shared.log("<- STREAM \(http.statusCode) (job \(id))",
+                                               level: "err")
                         throw BridgeError.httpStatus(http.statusCode)
                     }
                     var parser = SSEParser()
@@ -228,6 +259,7 @@ struct BridgeClient {
                     }
                     continuation.finish()
                 } catch {
+                    ActivityLog.shared.log("<- STREAM FAILED (job \(id)): \(error)", level: "err")
                     continuation.finish(throwing: mapError(error))
                 }
             }
@@ -392,10 +424,14 @@ struct BridgeClient {
                                                     timeoutOverride: 180) else {
                         throw BridgeError.offline
                     }
+                    ActivityLog.shared.log("-> STREAM /v1/agent/events?since=\(since)",
+                                           level: "net")
                     let (bytes, response) = try await session.bytes(for: request)
                     guard let http = response as? HTTPURLResponse else { throw BridgeError.offline }
                     if http.statusCode == 401 { throw BridgeError.unauthorized }
                     guard (200..<300).contains(http.statusCode) else {
+                        ActivityLog.shared.log("<- STREAM \(http.statusCode) (agent events)",
+                                               level: "err")
                         throw BridgeError.httpStatus(http.statusCode)
                     }
                     var parser = SSEParser()
@@ -410,6 +446,8 @@ struct BridgeClient {
                     }
                     continuation.finish()
                 } catch {
+                    ActivityLog.shared.log("<- STREAM FAILED (agent events): \(error)",
+                                           level: "err")
                     continuation.finish(throwing: mapError(error))
                 }
             }

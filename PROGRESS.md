@@ -368,6 +368,18 @@ docs/code-section-design.md.
   your laptop" even though pairing succeeded and the token was stored.
   connectEndpoints() now always puts the typed endpoint first, pair
   addresses follow as fallbacks (53f5175; 125 Swift tests green).
+- 2026-12-18 (Hermes): M18 - activity log + share button.
+  ActivityLog.swift (Core): file-backed log in Application Support
+  (survives restarts, trimmed to a 256 KB newest tail), lines
+  "MM-dd HH:mm:ss [level] message", levels app/net/err; token and PIN
+  are never logged because the log gets shared. Hooked into every
+  BridgeClient request/reply/failure (method + URL + status + duration
+  or the URLError detail), both SSE streams, probe rounds (per-endpoint
+  answers), pairing/removal/active-connection changes, manual connect
+  (attempt / wrong-address / success / failed), app launch, scene-phase
+  changes and pair-link receipt. Settings > Diagnostics > "Activity
+  log" opens ActivityLogView: newest-last list, the ShareLink share
+  button, copy, clear, pull-to-refresh. 6 new Swift tests.
 - 2026-12-18 (Hermes): M17 field fix 4 - probeEndpoint pinged every
   endpoint as plain http (BridgeClient.ping default), so the https serve
   port looked dead and the app said "can't reach your laptop" right

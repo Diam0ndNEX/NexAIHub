@@ -56,6 +56,7 @@ struct NexAIHubApp: App {
                 .environmentObject(agentStore)
                 .preferredColorScheme(settings.themePreference.colorScheme)
                 .onAppear {
+                    ActivityLog.shared.log("app launched (Nex AI Hub)", level: "app")
                     connectionManager.start()
                     Task {
                         await connectionManager.probe()
@@ -67,6 +68,7 @@ struct NexAIHubApp: App {
                     handlePairURL(url)
                 }
                 .onChange(of: scenePhase) { _, phase in
+                    ActivityLog.shared.log("scene phase -> \(String(describing: phase))", level: "app")
                     chatController.isForeground = (phase == .active)
                     if phase == .active {
                         Task {
@@ -88,6 +90,7 @@ struct NexAIHubApp: App {
         if let urlString = items.first(where: { $0.name == "url" })?.value,
            !urlString.isEmpty {
             let pin = items.first(where: { $0.name == "pin" })?.value ?? ""
+            ActivityLog.shared.log("pair link received: \(urlString) (pin: \(pin.isEmpty ? "no" : "yes"))", level: "app")
             if let link = PairLink.parse(urlString: urlString, pin: pin) {
                 pendingLink = link
             }
