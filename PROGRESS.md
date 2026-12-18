@@ -361,6 +361,13 @@ docs/code-section-design.md.
   rotating PIN boxes never reached the file - pin.ps1 kept reporting
   the startup PIN (691226 was ~40 min stale during the first real
   pairing attempt).
+- 2026-12-18 (Hermes): M17 field fix 3 - manual connect DISCARDED the
+  typed host:port (the endpoint that just pinged OK) and saved only the
+  addresses the pair route advertises, all on the bridge's loopback-only
+  port 8765; serve exposes 8443, so every probe failed with "can't reach
+  your laptop" even though pairing succeeded and the token was stored.
+  connectEndpoints() now always puts the typed endpoint first, pair
+  addresses follow as fallbacks (53f5175; 125 Swift tests green).
 - 2026-12-18 (Hermes): M16 design - Option A phased A1-A4 (user
   confirmed). Code is a mode inside Files, not a 6th tab (iPhone
   would hide it under "More"; iPad gets a sizeClass-conditional
