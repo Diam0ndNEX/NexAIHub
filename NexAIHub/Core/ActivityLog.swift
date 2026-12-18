@@ -54,21 +54,18 @@ final class ActivityLog {
     }
 
     /// Keeps the newest tail while the file is bigger than maxBytes.
+    /// Pure Data read/write — no resourceValues/stat (the CI macOS runner
+    /// reported a stale/zero file size there, so the trim never fired).
     private func trimIfNeeded() {
-        guard var size = try? fileSize(), size > maxBytes else { return }
-        while size > maxBytes {
-            guard let text = try? String(contentsOf: fileURL, encoding: .utf8) else { return }
+        guard var data = try? Data(contentsOf: fileURL), data.count > maxBytes else { return }
+        while data.count > maxBytes {
+            guard let text = String(data: data, encoding: .utf8) else { return }
             let lines = text.components(separatedBy: "\n").filter { !$0.isEmpty }
             guard lines.count > 20 else { return }
             let keep = lines.suffix(max(20, lines.count / 2))
-            let data = Data((keep.joined(separator: "\n") + "\n").utf8)
+            data = Data((keep.joined(separator: "\n") + "\n").utf8)
             try? data.write(to: fileURL, options: .atomic)
-            size = (try? fileSize()) ?? 0
         }
-    }
-
-    private func fileSize() throws -> Int {
-        try fileURL.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
     }
 
     // MARK: - Reading
