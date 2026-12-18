@@ -204,8 +204,8 @@ list, a ```python block, a table), ~30 chunks/s, usage at the end.
 (dirs first, then files, case-insensitive name sort; hide `.git`, `node_modules`, `__pycache__`, `build`, `DerivedData`).
 `GET /v1/files/read?root=NexAIHub&path=...` -> `{"content":"...","size":1234,"modified":...,"language":"python","truncated":false}`
 (binary detection: NUL byte in first 8 KB -> `415 {"error":"bad_request","message":"binary file"}`; > max_file_bytes -> first max bytes, `truncated:true`; decode utf-8 with `errors="replace"`).
-`POST /v1/files/write` `{"root","path","content","expected_modified"}` -> `{"ok":true,"modified":...}`;
-`409 conflict` if file modified time differs from `expected_modified` (null = new file must not exist); `403` if `allow_file_write` is false.
+`POST /v1/files/write` `{"root","path","content","expected_modified","force"}` -> `{"ok":true,"modified":...}`;
+`409 conflict` if file modified time differs from `expected_modified` (null = new file must not exist); `force: true` skips the check; `403` if `allow_file_write` is false.
 Path safety: reject absolute paths, drive letters, `..` parts, NUL; resolve with
 `os.path.realpath` and require the result to be inside the root's realpath (`os.path.commonpath`). Violations -> 403.
 NTFS alternate data streams (`file.txt::$DATA`) resolve to the base file;

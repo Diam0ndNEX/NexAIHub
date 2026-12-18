@@ -6,7 +6,7 @@ import Combine
 /// One push of the viewer onto the Files stack. The fresh `id` per open
 /// makes `.navigationDestination(item:)` fire again even when the same
 /// file is re-opened after a pop (A1).
-struct PushToken: Identifiable, Equatable {
+struct PushToken: Identifiable, Hashable {
     let id = UUID()
     let entry: FileEntry
 }
@@ -339,31 +339,63 @@ final class FileStore: ObservableObject {
         }
     }
     
-    /// Saves the edited content. `expectedModified` gives the conflict check
-    /// (409 when the file changed on disk). Returns true on success.
-    @discardableResult
-    func write(_ content: String, expectedModified: Double?) async -> Bool {
+    /// Result of a write attempt (M16 A2): saved, the disk moved on
+    /// first (409 -> conflict prompt in the viewer), or a plain failure.
+    enum FileWriteResult: Equatable {
+        case saved
+        case conflict
+        case failed(String)
+    }
+
+    /// Maps a write error to a result. Pure so the 409 conflict path is
+    /// unit-testable without a bridge.
+    static func mapWriteError(_ error: Error) -> FileWriteResult {
+        if case BridgeError.server(let code, _) = error, code == "conflict" {
+            return .conflict
+        }
+        if let localized = error as? LocalizedError,
+           let description = localized.errorDescription, !description.isEmpty {
+            return .failed(description)
+        }
+        return .failed(error.localizedDescription)
+    }
+
+    /// Drops the editing buffer for a file (conflict "Reload from disk"
+    /// in A2): the viewer falls back to freshly-read disk content.
+    func discardBuffer(for entry: FileEntry) {
+        let key = bufferKey(for: entry)
+        buffers[key] = nil
+        bufferOriginals[key] = nil
+        dirtyBuffers.remove(key)
+    }
+
+    /// Saves the edited content. `expectedModified` gives the conflict
+    /// check (409 -> `.conflict`); `force` overwrites regardless.
+    func write(_ content: String, expectedModified: Double?,
+               force: Bool = false) async -> FileWriteResult {
         guard let root = selectedRoot, let file = openFile,
-              let client = connectionManager.client else { return false }
+              let client = connectionManager.client else {
+            return .failed("No file selected")
+        }
         do {
             let response = try await client.fileWrite(FileWriteRequest(
                 root: root.name, path: path(of: file), content: content,
-                expectedModified: expectedModified))
+                expectedModified: expectedModified, force: force))
             if response.ok {
                 fileModified = response.modified
                 fileContent = content
                 markSaved(bufferKey(for: file), content: content)
                 error = nil
                 await listCurrent()
-                return true
+                return .saved
             }
-            return false
-        } catch let bridgeError as BridgeError {
-            error = bridgeError.errorDescription
-            return false
+            return .conflict
         } catch {
-            self.error = error.localizedDescription
-            return false
+            let result = Self.mapWriteError(error)
+            if case .failed(let message) = result {
+                self.error = message
+            }
+            return result
         }
     }
 }

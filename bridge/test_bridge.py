@@ -805,7 +805,19 @@ def main() -> int:
             status_code, conf = call("POST", "/v1/files/write", token,
                                      {"root": root_name, "path": rel,
                                       "content": "x", "expected_modified": 0})
-            check("stale expected_modified -> 409", status_code == 409)
+            check("stale expected_modified -> 409 with disk modified",
+                  status_code == 409 and conf.get("error") == "conflict"
+                  and "modified" in conf,
+                  str(status_code) + " " + str(conf)[:160])
+
+            # M16 A2: an explicit overwrite (expected_modified None)
+            # wins over the conflict.
+            status_code, over = call("POST", "/v1/files/write", token,
+                                     {"root": root_name, "path": rel,
+                                      "content": "overwrite\n",
+                                      "expected_modified": 0, "force": True})
+            check("force overwrite beats a stale expected_modified",
+                  status_code == 200 and over.get("ok"), str(status_code))
 
             if root_path:
                 try:

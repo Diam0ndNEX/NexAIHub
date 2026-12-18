@@ -294,9 +294,11 @@ struct FileWriteRequest: Encodable {
     var content: String
     /// Bridge decoder does NOT convertFromSnakeCase, so spell it out.
     var expectedModified: Double?
+    /// True skips the mtime conflict check ("Save anyway", M16 A2).
+    var force: Bool = false
 
     enum CodingKeys: String, CodingKey {
-        case root, path, content
+        case root, path, content, force
         case expectedModified = "expected_modified"
     }
 }

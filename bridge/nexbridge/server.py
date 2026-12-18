@@ -275,9 +275,11 @@ class Bridge:
         parent = os.path.dirname(full)
         if parent and not os.path.isdir(parent):
             os.makedirs(parent, exist_ok=True)
-        result = files.write_text(full, content, body.get("expected_modified"))
+        result = files.write_text(full, content, body.get("expected_modified"),
+                                  bool(body.get("force", False)))
         if not result["ok"]:
-            raise ApiError(409, "conflict", "file changed on disk")
+            raise ApiError(409, "conflict", "file changed on disk",
+                           extra={"modified": result["modified"]})
         return {"ok": True, "modified": result["modified"]}
 
     # ------------------------------------------------------- conversation sync

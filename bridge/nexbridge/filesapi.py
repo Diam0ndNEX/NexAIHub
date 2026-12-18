@@ -142,12 +142,12 @@ def read_text(path: str, max_bytes: int) -> dict:
             "language": language_of(path), "truncated": truncated}
 
 
-def write_text(path: str, content: str, expected_modified) -> dict:
-    if os.path.isfile(path):
+def write_text(path: str, content: str, expected_modified, force: bool = False) -> dict:
+    if not force and os.path.isfile(path):
         modified = os.stat(path).st_mtime
         if expected_modified is None or abs(modified - float(expected_modified)) > 1e-3:
             return {"ok": False, "error": "conflict", "modified": modified}
-    elif expected_modified is not None:
+    elif not force and expected_modified is not None:
         return {"ok": False, "error": "conflict", "modified": None}
     data = content.encode("utf-8")
     tmp = path + ".tmp"

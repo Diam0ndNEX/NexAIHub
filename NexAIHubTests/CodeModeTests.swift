@@ -93,4 +93,36 @@ final class CodeModeTests: XCTestCase {
         XCTAssertNotNil(second)
         XCTAssertNotEqual(first?.id, second?.id)
     }
+
+    // MARK: Write result mapping (A2 conflict)
+
+    func testMapWriteErrorConflict() {
+        // The bridge's 409 arrives as .server(code: "conflict").
+        XCTAssertEqual(FileStore.mapWriteError(
+            BridgeError.server(code: "conflict", message: "file changed")),
+            .conflict)
+    }
+
+    func testMapWriteErrorOtherFailures() {
+        XCTAssertEqual(FileStore.mapWriteError(BridgeError.offline),
+                       .failed("Can't reach your laptop. Check that Nex Bridge is running."))
+        // Non-conflict server codes stay failures.
+        if case .failed = FileStore.mapWriteError(
+                BridgeError.server(code: "forbidden", message: "secret file")) {
+            // ok
+        } else {
+            XCTFail("non-conflict server error must be .failed")
+        }
+    }
+
+    func testDiscardBufferClearsDirtyState() {
+        let store = makeStore()
+        let entry = FileEntry(name: "a.swift", dir: false)
+        store.openCodeFile(entry)
+        store.setBuffer("edits", key: store.bufferKey(for: entry))
+        XCTAssertTrue(store.isDirty(store.bufferKey(for: entry)))
+        store.discardBuffer(for: entry)
+        XCTAssertNil(store.buffers[store.bufferKey(for: entry)])
+        XCTAssertFalse(store.isDirty(store.bufferKey(for: entry)))
+    }
 }

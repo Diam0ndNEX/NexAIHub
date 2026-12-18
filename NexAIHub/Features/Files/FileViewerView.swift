@@ -19,6 +19,8 @@ struct FileViewerView: View {
     @State private var isEditing = false
     @State private var isSaving = false
     @State private var saveFailed = false
+    @State private var showConflict = false
+    @State private var showDiff = false
     @State private var codeFontSize: CGFloat = FileViewerFont.defaultSize
     @State private var showShareSheet = false
 
@@ -61,6 +63,23 @@ struct FileViewerView: View {
         } message: {
             Text("The file changed on disk since it was opened. "
                 + "Reopen it to get the newest version.")
+        }
+        // M16 A2: 409 conflict prompt - the file was saved elsewhere
+        // while editing. Edits stay in the buffer either way.
+        .confirmationDialog("File changed on disk", isPresented: $showConflict) {
+            Button("View changes") { showDiff = true }
+            Button("Reload from disk") { reloadFromDisk() }
+            Button("Save anyway") { Task { await forceSave() } }
+            Button("Keep editing", role: .cancel) {}
+        } message: {
+            Text("This file was saved somewhere else since you opened it. "
+                + "Reload to discard your edits, or overwrite the file.")
+        }
+        .sheet(isPresented: $showDiff) {
+            FileDiffSheet(oldContent: fileStore.fileContent,
+                          newContent: draftText,
+                          language: language,
+                          fontSize: codeFontSize)
         }
     }
 
@@ -129,6 +148,13 @@ struct FileViewerView: View {
         ToolbarItemGroup(placement: .automatic) {
             // Reading: font size. Editing: preview + save.
             if isEditing {
+                Button {
+                    Haptics.tap()
+                    showDiff = true
+                } label: {
+                    Image(systemName: "arrow.left.arrow.right")
+                }
+                .accessibilityLabel("Show changes")
                 Button {
                     Haptics.tap()
                     isEditing = false
@@ -225,15 +251,46 @@ struct FileViewerView: View {
 
     private func save() async {
         isSaving = true
-        let ok = await fileStore.write(draftText,
-                                       expectedModified: fileStore.fileModified)
+        let result = await fileStore.write(draftText,
+                                           expectedModified: fileStore.fileModified)
         isSaving = false
-        if ok {
+        switch result {
+        case .saved:
             Haptics.success()
-        } else {
+        case .conflict:
+            Haptics.error()
+            showConflict = true
+        case .failed:
             Haptics.error()
             saveFailed = true
         }
+    }
+
+    /// Overwrites the file ignoring the conflict check (A2 prompt).
+    private func forceSave() async {
+        isSaving = true
+        let result = await fileStore.write(draftText,
+                                           expectedModified: fileStore.fileModified,
+                                           force: true)
+        isSaving = false
+        switch result {
+        case .saved:
+            Haptics.success()
+        case .conflict:
+            Haptics.error()
+            showConflict = true
+        case .failed:
+            Haptics.error()
+            saveFailed = true
+        }
+    }
+
+    /// Conflict prompt "Reload from disk": drops the buffer and reads
+    /// the newest version from the bridge.
+    private func reloadFromDisk() {
+        Haptics.tap()
+        fileStore.discardBuffer(for: entry)
+        Task { await fileStore.readFile() }
     }
 
     /// "Ask about this file": new chat with the file attached, then switch

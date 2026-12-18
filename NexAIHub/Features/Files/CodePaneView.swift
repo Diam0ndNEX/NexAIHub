@@ -44,16 +44,20 @@ struct CodePaneView: View {
     private var treePane: some View {
         VStack(spacing: 0) {
             treeHeader
-            List {
-                if fileStore.treeCache[""] == nil {
-                    ShimmerRowsView(count: 6)
-                        .listRowSeparator(.hidden)
-                } else {
-                    treeRows(dir: "", depth: 0)
-                }
+            treeList
+                .modifier(TreeListStyle(isRegular: isRegular))
+                .scrollContentBackground(.hidden)
+        }
+    }
+
+    private var treeList: some View {
+        List {
+            if fileStore.treeCache[""] == nil {
+                ShimmerRowsView(count: 6)
+                    .listRowSeparator(.hidden)
+            } else {
+                treeRows(dir: "", depth: 0)
             }
-            .listStyle(isRegular ? .sidebar : .insetGrouped)
-            .scrollContentBackground(.hidden)
         }
     }
 
@@ -103,7 +107,8 @@ struct CodePaneView: View {
                 onToggle: { fileStore.toggleTreeDir(childPath) },
                 onOpen: { openTarget(entry) })
             if entry.dir, fileStore.treeExpanded.contains(childPath) {
-                treeRows(dir: childPath, depth: depth + 1)
+                // AnyView breaks the recursive opaque-type chain.
+                AnyView(treeRows(dir: childPath, depth: depth + 1))
             }
         }
     }
@@ -142,6 +147,22 @@ struct CodePaneView: View {
                        actionTitle: "Refresh",
                        action: { Task { await fileStore.refreshRoots() } })
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+// MARK: - TreeListStyle
+
+/// Sidebar list style on iPad, inset grouped on iPhone (a ternary of
+/// two different ListStyle types does not type-check).
+private struct TreeListStyle: ViewModifier {
+    let isRegular: Bool
+
+    func body(content: Content) -> some View {
+        if isRegular {
+            content.listStyle(.sidebar)
+        } else {
+            content.listStyle(.insetGrouped)
+        }
     }
 }
 
