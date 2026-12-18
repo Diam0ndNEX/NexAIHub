@@ -121,7 +121,7 @@ struct ManualConnectView: View {
     }
 
     private func connect() async {
-        let trimmedHost = normalizeHost(host)
+        let trimmedHost = Self.normalizeHost(host)
         guard !trimmedHost.isEmpty,
               let portNumber = Int(portText),
               (1...65_535).contains(portNumber) else {
