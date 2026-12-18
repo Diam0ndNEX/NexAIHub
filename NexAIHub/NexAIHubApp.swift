@@ -13,6 +13,8 @@ struct NexAIHubApp: App {
     @StateObject private var keepAwakeStore: KeepAwakeStore
     @StateObject private var fileStore: FileStore
     @StateObject private var agentStore: AgentStore
+    /// M17: a `nexai://pair?url=&pin=` link waiting for manual connect.
+    @State private var pendingLink: PairLink?
     @Environment(\.scenePhase) private var scenePhase
 
     init() {
@@ -40,7 +42,7 @@ struct NexAIHubApp: App {
 
     var body: some Scene {
         WindowGroup {
-            RootView()
+            RootView(pendingLink: $pendingLink)
                 .environmentObject(settings)
                 .environmentObject(connectionManager)
                 .environmentObject(conversationStore)
@@ -81,6 +83,16 @@ struct NexAIHubApp: App {
         guard url.scheme == "nexai", url.host == "pair",
               let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
               let items = components.queryItems else { return }
+        // M17 link: nexai://pair?url=<address>&pin=<pin> — prefill manual
+        // connect instead of typing anything.
+        if let urlString = items.first(where: { $0.name == "url" })?.value,
+           !urlString.isEmpty {
+            let pin = items.first(where: { $0.name == "pin" })?.value ?? ""
+            if let link = PairLink.parse(urlString: urlString, pin: pin) {
+                pendingLink = link
+            }
+            return
+        }
         guard let token = items.first(where: { $0.name == "token" })?.value,
               !token.isEmpty else { return }
         let port = Int(items.first(where: { $0.name == "port" })?.value ?? "")

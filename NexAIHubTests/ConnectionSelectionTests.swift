@@ -111,4 +111,71 @@ final class ConnectionSelectionTests: XCTestCase {
         XCTAssertEqual(plain.baseURL?.absoluteString, "http://h:8765")
         XCTAssertEqual(secure.baseURL?.absoluteString, "https://h:443")
     }
+
+    // MARK: - M17: wrong-address detection, pair links, status issues
+
+    func testNonBridgeResponderIsIgnored() {
+        let results = [
+            ProbeResult(endpoint: endpoint(.lan), latencyMs: 5, version: "2.0",
+                        isBridge: false),
+            ProbeResult(endpoint: endpoint(.tailscale), latencyMs: 9, version: "1.7",
+                        isBridge: true),
+        ]
+        XCTAssertEqual(chooseEndpoint(results: results)?.endpoint.kind, .tailscale)
+    }
+
+    func testOnlyWrongAddressAnsweringChoosesNil() {
+        let results = [
+            ProbeResult(endpoint: endpoint(.lan), latencyMs: 5, isBridge: false),
+        ]
+        XCTAssertNil(chooseEndpoint(results: results))
+    }
+
+    func testOfflineMessageDistinguishesWrongAddress() {
+        let wrong = [ProbeResult(endpoint: endpoint(.lan), latencyMs: 5, isBridge: false)]
+        let silent = [ProbeResult(endpoint: endpoint(.lan), latencyMs: nil)]
+        XCTAssertTrue(offlineMessage(results: wrong).contains("not the Nex Bridge"))
+        XCTAssertFalse(offlineMessage(results: silent).contains("not the Nex Bridge"))
+    }
+
+    func testPairLinkParsing() {
+        let link = PairLink.parse(urlString: "https://legion.tail625cd0.ts.net:8443",
+                                  pin: " 123456 ")
+        XCTAssertEqual(link?.host, "legion.tail625cd0.ts.net")
+        XCTAssertEqual(link?.port, 8443)
+        XCTAssertEqual(link?.https, true)
+        XCTAssertEqual(link?.pin, "123456")
+
+        let plain = PairLink.parse(urlString: "http://192.168.1.20:8765", pin: "111111")
+        XCTAssertEqual(plain?.https, false)
+        XCTAssertEqual(plain?.port, 8765)
+
+        // Missing port falls back to the scheme default.
+        let noPort = PairLink.parse(urlString: "https://legion.ts.net", pin: "222222")
+        XCTAssertEqual(noPort?.port, 443)
+        let noPortHttp = PairLink.parse(urlString: "http://192.168.1.20", pin: "")
+        XCTAssertEqual(noPortHttp?.port, 8765)
+
+        XCTAssertNil(PairLink.parse(urlString: "not a url", pin: ""))
+        XCTAssertNil(PairLink.parse(urlString: "ftp://host:1", pin: ""))
+    }
+
+    func testStatusDecodesM17Fields() throws {
+        let json = """
+        {"version":"1.7.0","name":"L","public_url":"https://x.ts.net:8443","bind_host":"127.0.0.1","issues":["engine problem"]}
+        """
+        let status = try BridgeJSON.decoder.decode(StatusInfo.self,
+                                                   from: Data(json.utf8))
+        XCTAssertEqual(status.publicUrl, "https://x.ts.net:8443")
+        XCTAssertEqual(status.bindHost, "127.0.0.1")
+        XCTAssertEqual(status.issues, ["engine problem"])
+    }
+
+    func testStatusDecodesWithoutM17Fields() throws {
+        let json = #"{"version":"1.6.0","name":"L"}"#
+        let status = try BridgeJSON.decoder.decode(StatusInfo.self,
+                                                   from: Data(json.utf8))
+        XCTAssertNil(status.issues)
+        XCTAssertNil(status.publicUrl)
+    }
 }

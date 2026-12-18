@@ -60,6 +60,9 @@ struct RootView: View {
     /// selection and one-shot "open this chat" request.
     @StateObject private var router = AppRouter()
     @AppStorage("onboarding.done") private var onboardingDone = false
+    /// M17: a `nexai://pair?url=&pin=` link from onOpenURL, shown as a
+    /// prefilled manual-connect sheet.
+    @Binding var pendingLink: PairLink?
 
     var body: some View {
         Group {
@@ -70,6 +73,9 @@ struct RootView: View {
             }
         }
         .environmentObject(router)
+        .sheet(item: $pendingLink) { link in
+            ManualConnectView(prefill: link) { pendingLink = nil }
+        }
         // Accent color (M9): DESIGN.md accent stops, user-selectable in Settings.
         .tint(settings.accentPreset.color)
     }

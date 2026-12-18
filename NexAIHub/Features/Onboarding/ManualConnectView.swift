@@ -1,18 +1,55 @@
 import SwiftUI
 
-/// Fallback for onboarding step 2: connect with a host + port + token
-/// (e.g. from the `nexai://pair` URL or a Tailscale MagicDNS name).
+/// A `nexai://pair?url=<address>&pin=<pin>` link (M17): the address + PIN
+/// prefill for manual connect, so the phone never types anything.
+/// Identifiable so RootView can sheet it.
+struct PairLink: Identifiable, Hashable {
+    var host: String
+    var port: Int
+    var https: Bool
+    var pin: String
+
+    var id: String { "\(host):\(port)" }
+
+    /// Parses `http(s)://host[:port]`. The scheme decides HTTPS; a missing
+    /// port falls back to 8765 (http) or 443 (https). Nil when unusable.
+    static func parse(urlString: String, pin: String) -> PairLink? {
+        guard let components = URLComponents(string: urlString.trimmingCharacters(in: .whitespaces)),
+              let scheme = components.scheme?.lowercased(),
+              scheme == "http" || scheme == "https",
+              let host = components.host, !host.isEmpty else { return nil }
+        let port = components.port ?? (scheme == "https" ? 443 : LANScanner.defaultPort)
+        return PairLink(host: host, port: port, https: scheme == "https",
+                        pin: pin.trimmingCharacters(in: .whitespaces))
+    }
+}
+
+/// Manual connect (M17): address + PIN. Pairs through the existing pairing
+/// route and stores the token it receives, so the token is never typed.
+/// The old token field stays as an advanced option. Pings first and
+/// refuses anything that isn't the Nex Bridge (wrong-address detection).
 struct ManualConnectView: View {
     @EnvironmentObject private var connectionManager: ConnectionManager
+    let prefill: PairLink?
     let onDone: () -> Void
 
     @State private var host = ""
     @State private var portText = String(LANScanner.defaultPort)
     @State private var useHttps = false
+    @State private var pin = ""
     @State private var name = ""
-    @State private var token = ""
+    @State private var advancedToken = ""
     @State private var connecting = false
     @State private var error: String?
+
+    init(prefill: PairLink? = nil, onDone: @escaping () -> Void) {
+        self.prefill = prefill
+        self.onDone = onDone
+        _host = State(initialValue: prefill?.host ?? "")
+        _portText = State(initialValue: String(prefill?.port ?? LANScanner.defaultPort))
+        _useHttps = State(initialValue: prefill?.https ?? false)
+        _pin = State(initialValue: prefill?.pin ?? "")
+    }
 
     var body: some View {
         NavigationStack {
@@ -25,11 +62,15 @@ struct ManualConnectView: View {
                     TextField("Port", text: $portText)
                         .keyboardType(.numberPad)
                     Toggle("HTTPS (tailscale serve)", isOn: $useHttps)
-                    TextField("Token (from the bridge console)", text: $token)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
+                    TextField("PIN (6 digits from the bridge)", text: $pin)
+                        .keyboardType(.numberPad)
                     TextField("Name (optional)", text: $name)
                         .textInputAutocapitalization(.words)
+                }
+                Section("Advanced") {
+                    TextField("Token (only if pairing is off)", text: $advancedToken)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
                 }
                 if let error {
                     Section {
@@ -66,24 +107,64 @@ struct ManualConnectView: View {
             error = "Enter a host and a valid port."
             return
         }
+        let scheme = useHttps ? "https" : "http"
+        let token = advancedToken.trimmingCharacters(in: .whitespaces)
+        let trimmedPin = pin.trimmingCharacters(in: .whitespaces)
+        if token.isEmpty && trimmedPin.count != 6 {
+            error = "Enter the 6-digit PIN from the bridge — or a token under Advanced."
+            return
+        }
         connecting = true
         error = nil
         defer { connecting = false }
         do {
-            let scheme = useHttps ? "https" : "http"
+            // Wrong-address detection: ping first and only accept a real
+            // Nex Bridge (the Hermes dashboard answers similarly).
             let info = try await BridgeClient.ping(host: trimmedHost,
                                                    port: portNumber,
                                                    scheme: scheme,
                                                    timeout: 4)
+            guard info.app == "nex-bridge" else {
+                error = "That is not the Nex Bridge — something else answered at \(trimmedHost):\(portNumber). Check the address (the Hermes dashboard looks similar)."
+                return
+            }
+            let finalToken: String
+            let pairName: String
+            let addresses: [PairAddress]
+            let pairPort: Int
+            if token.isEmpty {
+                // PIN path: pair through the existing route, keep the token.
+                let response = try await BridgeClient.pair(
+                    host: trimmedHost, port: portNumber,
+                    pin: trimmedPin, device: UIDevice.current.name,
+                    scheme: scheme)
+                finalToken = response.token
+                pairName = response.name
+                addresses = response.addresses
+                pairPort = response.port
+            } else {
+                finalToken = token
+                pairName = info.name
+                addresses = []
+                pairPort = portNumber
+            }
             let displayName = name.trimmingCharacters(in: .whitespaces)
-            let finalName = !displayName.isEmpty ? displayName
-                : (!info.name.isEmpty ? info.name : trimmedHost)
-            connectionManager.addConnection(
-                name: finalName,
-                endpoints: [Endpoint(kind: .custom, host: trimmedHost,
-                                     port: portNumber,
-                                     scheme: useHttps ? "https" : nil)],
-                token: token)
+            let resolvedName = !displayName.isEmpty ? displayName
+                : (!pairName.isEmpty ? pairName
+                   : (!info.name.isEmpty ? info.name : trimmedHost))
+            let endpoints: [Endpoint]
+            if !addresses.isEmpty {
+                endpoints = addresses.map {
+                    Endpoint.from(pairAddress: $0, port: pairPort)
+                }
+            } else {
+                endpoints = [Endpoint(kind: .custom, host: trimmedHost,
+                                      port: portNumber,
+                                      scheme: useHttps ? "https" : nil)]
+            }
+            connectionManager.addConnection(name: resolvedName,
+                                            endpoints: endpoints,
+                                            token: finalToken)
             Haptics.success()
             onDone()
         } catch {

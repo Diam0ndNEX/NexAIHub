@@ -8,6 +8,9 @@ struct SettingsRootView: View {
     @EnvironmentObject private var conversationStore: ConversationStore
     @State private var showConnections = false
     @State private var exportURL: URL?
+    /// M17: /v1/status health — engine + plain-word issues.
+    @State private var healthStatus: StatusInfo?
+    @State private var healthError: String?
 
     var body: some View {
         NavigationStack {
@@ -61,6 +64,31 @@ struct SettingsRootView: View {
                         }
                     }
                 }
+                Section("Health") {
+                    if let status = healthStatus {
+                        LabeledContent("Engine",
+                                       value: status.lmstudio?.engine ?? "unknown")
+                        if let issues = status.issues, !issues.isEmpty {
+                            ForEach(issues, id: \.self) { issue in
+                                Label(issue, systemImage: "exclamationmark.triangle")
+                                    .font(.footnote)
+                            }
+                        } else {
+                            Label("No issues reported.",
+                                  systemImage: "checkmark.circle")
+                                .font(.footnote)
+                        }
+                    } else if let healthError {
+                        Text(healthError)
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    } else {
+                        Text("Connect to see the bridge's health.")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
+                    Button("Refresh health") { Task { await loadHealth() } }
+                }
                 Section("Data") {
                     if let url = exportURL {
                         ShareLink(item: url,
@@ -100,8 +128,21 @@ struct SettingsRootView: View {
             .sheet(isPresented: $showConnections) {
                 ConnectionsSheet()
             }
+            .onAppear { Task { await loadHealth() } }
         }
         .background(AppBackground())
+    }
+
+    /// M17: pull /v1/status (engine + issues) when a client exists.
+    private func loadHealth() async {
+        guard let client = connectionManager.client else { return }
+        do {
+            healthStatus = try await client.status()
+            healthError = nil
+        } catch {
+            healthError = (error as? BridgeError)?.errorDescription
+                ?? "Health unavailable."
+        }
     }
 
     private var appVersion: String {

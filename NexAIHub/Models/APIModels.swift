@@ -74,6 +74,11 @@ struct StatusInfo: Codable, Hashable {
     var lmstudio: LmStudioInfo?
     var keepAwake: KeepAwakeState?
     var jobsRunning: Int?
+    // M17: the public address the phone should use, the bind host, and
+    // plain-word issues (empty list / absent = nothing wrong).
+    var publicUrl: String?
+    var bindHost: String?
+    var issues: [String]?
 }
 
 struct GpuSample: Codable, Hashable {

@@ -82,13 +82,17 @@ struct ProbeResult: Hashable {
     var endpoint: Endpoint
     var latencyMs: Int? // nil = did not answer
     var version: String? // bridge version from /ping; nil = no answer
+    /// False when something else answered (e.g. the Hermes dashboard) —
+    /// M17 wrong-address detection. Defaults true: an endpoint that
+    /// answered is assumed to be the bridge unless the probe says so.
+    var isBridge: Bool = true
 }
 
 /// Pure endpoint selection (unit tested): among endpoints that answered,
 /// pick the best by kind priority (lan < tailscaleDNS < tailscale < custom),
 /// ties broken by latency.
 func chooseEndpoint(results: [ProbeResult]) -> ProbeResult? {
-    let answered = results.filter { $0.latencyMs != nil }
+    let answered = results.filter { $0.latencyMs != nil && $0.isBridge }
     guard let best = answered.min(by: { lhs, rhs in
         if lhs.endpoint.priority != rhs.endpoint.priority {
             return lhs.endpoint.priority < rhs.endpoint.priority
@@ -96,6 +100,18 @@ func chooseEndpoint(results: [ProbeResult]) -> ProbeResult? {
         return (lhs.latencyMs ?? Int.max) < (rhs.latencyMs ?? Int.max)
     }) else { return nil }
     return best
+}
+
+/// Plain-word offline message (M17): distinguishes "nothing answered" from
+/// "something else answered" (e.g. the Hermes dashboard on a similar
+/// address) so the user knows to check the address, not the laptop.
+func offlineMessage(results: [ProbeResult]) -> String {
+    let anyAnswer = results.contains { $0.latencyMs != nil }
+    let bridgeAnswer = results.contains { $0.latencyMs != nil && $0.isBridge }
+    if anyAnswer && !bridgeAnswer {
+        return "Something answered, but it isn't the Nex Bridge — check the address (the Hermes dashboard on this machine looks similar)."
+    }
+    return "Your laptop did not answer the ping."
 }
 
 // MARK: - ConnectionManager
@@ -246,7 +262,7 @@ final class ConnectionManager: ObservableObject {
             linkState = .connected(endpoint: best.endpoint, latencyMs: latency)
             bridgeVersion = best.version
         } else {
-            linkState = .offline("Your laptop did not answer the ping.")
+            linkState = .offline(offlineMessage(results: results))
             bridgeVersion = nil
         }
     }
@@ -258,7 +274,8 @@ final class ConnectionManager: ObservableObject {
                                                    timeout: 2.5)
             let ms = Int(Date().timeIntervalSince(start) * 1000)
             return ProbeResult(endpoint: endpoint, latencyMs: max(0, ms),
-                               version: info.version)
+                               version: info.version,
+                               isBridge: info.app == "nex-bridge")
         } catch {
             return ProbeResult(endpoint: endpoint, latencyMs: nil, version: nil)
         }
