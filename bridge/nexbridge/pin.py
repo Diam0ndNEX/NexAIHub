@@ -54,7 +54,7 @@ class PinManager:
                 self._wrong += 1
                 if self._wrong >= 5:
                     self._locked_until = now + 60
-                    self._wrong = 0
+                    self.rotate()  # M17: print a fresh box for the log
                     return "rotated"
                 return "wrong"
             return ""

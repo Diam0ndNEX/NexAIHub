@@ -18,8 +18,9 @@ from .config import config_path, default_data_dir, load as load_config, save as 
 from .convsync import ConversationStore
 from .jobs import JobManager
 from .keepawake import KeepAwake
-from .engine import make_engine
-from .lmstudio import LmsBusy, LmsFailed, LmsMissing
+from .engine import LlamaCppEngine, make_engine
+from .health import diagnose
+from .lmstudio import LMStudio, LmsBusy, LmsFailed, LmsMissing
 from .netinfo import NetInfo
 from .pin import PinManager
 from .ratelimit import RateLimiter
@@ -47,6 +48,10 @@ class Bridge:
         self.started_at = time.time()
         self.last_client_seen = 0.0
         self.engine = make_engine(cfg, fake=fake)
+        # Diagnostic engines for /v1/status issues (M17): separate instances
+        # so the 5-second health caches do the probing, not the request path.
+        self._diag_lm = LMStudio(cfg, fake=fake)
+        self._diag_llamacpp = LlamaCppEngine(cfg)
         self.sampler = Sampler()
         self.netinfo = NetInfo()
         self.jobs = JobManager(self.engine, store=store)
@@ -124,6 +129,12 @@ class Bridge:
 
     # ---------------------------------------------------------------- status
 
+    def issues(self) -> list[str]:
+        """Plain-word list of what is wrong (M17 item 5). Empty = all good."""
+        return diagnose(self.cfg,
+                        lm_reachable=bool(self._diag_lm.reachable()),
+                        llamacpp_reachable=bool(self._diag_llamacpp.reachable()))
+
     def status(self) -> dict:
         return {
             "version": VERSION,
@@ -136,6 +147,10 @@ class Bridge:
                          "engine": str(self.cfg.get("engine") or "lmstudio")},
             "keep_awake": self.keepawake_state(),
             "jobs_running": self.jobs.running_count(),
+            # M17: the address the phone should use + plain-word diagnostics.
+            "public_url": str(self.cfg.get("public_url") or ""),
+            "bind_host": str(self.cfg.get("bind_host") or "127.0.0.1"),
+            "issues": self.issues(),
         }
 
     def system(self) -> dict:

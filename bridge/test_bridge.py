@@ -566,12 +566,125 @@ def read_sse(req, max_deltas: int | None = None):
     return events, content_parts
 
 
+def m17_unit_tests() -> None:
+    """M17: plain-word status diagnostics, PIN log reading, config fixes."""
+    import contextlib
+    import io
+    import json
+    import os
+    import tempfile
+
+    from nexbridge import fixconfig, health, pinlog
+
+    # --- health.diagnose: plain-word issues ------------------------------
+    # Stale engine: "lmstudio" + LM down + llama up -> names the key to fix.
+    cfg = {"engine": "lmstudio", "bind_host": "0.0.0.0",
+           "public_url": "https://x.ts.net:8443", "roots": []}
+    issues = health.diagnose(cfg, lm_reachable=False, llamacpp_reachable=True)
+    check("diagnose flags a stale lmstudio engine",
+          any('Chat engine is "lmstudio"' in i and '"engine"' in i
+              for i in issues), str(issues))
+    issues2 = health.diagnose({**cfg, "engine": "llamacpp"},
+                              lm_reachable=False, llamacpp_reachable=True)
+    check("diagnose is quiet when the engine is llamacpp",
+          not any("Chat engine" in i for i in issues2), str(issues2))
+
+    # Loopback bind without a public address.
+    cfg3 = {"engine": "llamacpp", "bind_host": "127.0.0.1",
+            "public_url": "", "roots": []}
+    issues3 = health.diagnose(cfg3, lm_reachable=True, llamacpp_reachable=True)
+    check("diagnose flags a loopback bind without public_url",
+          any("public_url" in i for i in issues3), str(issues3))
+
+    # File roots: one outside the project folder, one without a path.
+    cfg4 = {"engine": "llamacpp", "bind_host": "0.0.0.0",
+            "public_url": "https://x", "roots": [
+                {"name": "elsewhere", "path": tempfile.gettempdir()},
+                {"name": "ghost", "path": ""}]}
+    issues4 = health.diagnose(cfg4, lm_reachable=True, llamacpp_reachable=True)
+    check("diagnose flags a root outside the project folder",
+          any("elsewhere" in i and "outside" in i for i in issues4),
+          str(issues4))
+    check("diagnose flags a root without a path",
+          any("ghost" in i for i in issues4), str(issues4))
+
+    # --- pinlog: the newest PIN box wins ----------------------------------
+    def box(pin: str) -> str:
+        return ("+---------------------------+\n"
+                "|   Nex Bridge pairing PIN  |\n"
+                "|                           |\n"
+                "|          %s           |\n"
+                "|                           |\n"
+                "+---------------------------+\n" % pin)
+
+    log = box("111111") + "noise\n" + box("222222") + box("333333")
+    check("pinlog reads the newest PIN", pinlog.latest_pin(log) == "333333")
+    check("pinlog returns None without a box",
+          pinlog.latest_pin("nothing here") is None)
+
+    with tempfile.TemporaryDirectory() as td:
+        path = os.path.join(td, "bridge.log")
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write(box("424242"))
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            rc = pinlog.main(["pinlog", path])
+        check("pinlog CLI prints the PIN (exit 0)",
+              rc == 0 and buf.getvalue().strip() == "424242")
+        empty = os.path.join(td, "empty.log")
+        with open(empty, "w", encoding="utf-8") as fh:
+            fh.write("no boxes here\n")
+        check("pinlog CLI exits 1 without a box",
+              pinlog.main(["pinlog", empty]) == 1)
+
+    # --- fixconfig: surgical edits ----------------------------------------
+    with tempfile.TemporaryDirectory() as td:
+        path = os.path.join(td, "config.json")
+        # Missing engine + LM down + llama up -> fixed to llamacpp.
+        with open(path, "w", encoding="utf-8") as fh:
+            json.dump({"token": "tok", "engine": "",
+                       "bind_host": "127.0.0.1",
+                       "lmstudio_url": "http://127.0.0.1:1234",
+                       "llamacpp_url": "http://127.0.0.1:8080/v1"}, fh)
+        llama_answers = lambda url: url.endswith("/health")
+        check("fixconfig fixes a missing engine",
+              fixconfig.fix_engine(path, probe=llama_answers) == "fixed")
+        with open(path, encoding="utf-8") as fh:
+            raw = fh.read()
+        check("fixconfig writes UTF-8 without a BOM",
+              not raw.startswith("\ufeff"))
+        fixed = json.loads(raw)
+        check("fixconfig set engine=llamacpp", fixed["engine"] == "llamacpp")
+        check("fixconfig kept every other key",
+              fixed["token"] == "tok" and fixed["bind_host"] == "127.0.0.1"
+              and fixed["llamacpp_url"] == "http://127.0.0.1:8080/v1")
+        check("fixconfig leaves llamacpp alone",
+              fixconfig.fix_engine(path, probe=llama_answers) == "unchanged")
+        # Stale lmstudio but LM Studio answers -> unchanged.
+        with open(path, "w", encoding="utf-8") as fh:
+            json.dump({**fixed, "engine": "lmstudio"}, fh)
+        check("fixconfig keeps lmstudio while LM Studio answers",
+              fixconfig.fix_engine(path, probe=lambda url: True) == "unchanged")
+        # public_url fill.
+        check("fixconfig fills public_url",
+              fixconfig.set_public_url(path, "https://x.ts.net:8443") == "fixed")
+        with open(path, encoding="utf-8") as fh:
+            check("fixconfig wrote the public_url",
+                  json.load(fh)["public_url"] == "https://x.ts.net:8443")
+        check("fixconfig public_url is unchanged on re-run",
+              fixconfig.set_public_url(path, "https://x.ts.net:8443")
+              == "unchanged")
+        check("fixconfig reports no-file",
+              fixconfig.fix_engine(os.path.join(td, "gone.json")) == "no-file")
+
+
 def main() -> int:
     # Dump all thread stacks if the test hangs (stderr, so it lands in the log).
     faulthandler.dump_traceback_later(120, exit=True)
 
     # In-process checks first (fast, no server needed).
     unit_tests()
+    m17_unit_tests()
 
     # Fresh data dir so the default config (project-folder root) applies
     # deterministically on every run (M11).
@@ -656,6 +769,10 @@ def main() -> int:
 
         status_code, st = call("GET", "/v1/status", token)
         check("GET /v1/status", status_code == 200 and st.get("fake") is True)
+        check("GET /v1/status carries the M17 fields",
+              isinstance(st.get("public_url"), str)
+              and isinstance(st.get("bind_host"), str)
+              and isinstance(st.get("issues"), list))
 
         status_code, sysinfo = call("GET", "/v1/system", token)
         check("GET /v1/system", status_code == 200 and "t" in sysinfo)

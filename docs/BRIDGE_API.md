@@ -72,6 +72,8 @@ strip trailing dot) if the CLI exists; ignore failures.
 
 Pairing URL printed in console too:
 `nexai://pair?name=LEGION&port=8765&token=...&hosts=192.168.1.23,100.101.102.103`
+(M17) `nexai://pair?url=<address>&pin=<pin>` — the app pairs with the PIN
+through `/v1/pair` and stores the returned token; the token is never typed.
 
 ## 4. Status and system
 
@@ -81,8 +83,18 @@ Pairing URL printed in console too:
  "lmstudio":{"reachable":true,"url":"http://127.0.0.1:8080/v1","engine":"llamacpp",
              "loaded":[{"key":"openuncensored_qwen4-35b-a3b-uncensored","context_length":131072}]},
  "keep_awake":{"enabled":true,"active":true},
- "jobs_running":0}
+ "jobs_running":0,
+ "public_url":"https://legion15ahp10.tail625cd0.ts.net:8443",
+ "bind_host":"127.0.0.1",
+ "issues":[]}
 ```
+
+`public_url` (M17): the address the phone should use — `""` until
+`ops/doctor.ps1` fills it from `tailscale serve status`. `bind_host`: what
+the bridge actually listens on (default `127.0.0.1`). `issues` (M17):
+plain-word diagnostics, empty list = nothing wrong; the rules live in
+`nexbridge/health.py` (stale engine, loopback without `public_url`, file
+roots outside the project folder or missing).
 
 `GET /v1/system` -> latest sample (sampler thread every 2 s, ring buffer 30 min):
 ```json

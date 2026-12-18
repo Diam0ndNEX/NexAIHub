@@ -23,6 +23,11 @@ def config_path(data_dir: str | None) -> str:
     return os.path.join(_BRIDGE_DIR, "config.json")
 
 
+def project_root() -> str:
+    """The repo root (the parent of bridge/)."""
+    return os.path.dirname(_BRIDGE_DIR)
+
+
 def default_config() -> dict:
     # Default root: the project folder itself (M11). _BRIDGE_DIR is <repo>/bridge.
     repo_root = os.path.dirname(_BRIDGE_DIR)
@@ -31,6 +36,9 @@ def default_config() -> dict:
         # Bind address (M13): loopback by default; tailscale serve proxies
         # to it. Set "0.0.0.0" to serve the whole LAN.
         "bind_host": "127.0.0.1",
+        # Public address the phone should use (M17). Empty until
+        # ops/doctor.ps1 fills it from `tailscale serve status`.
+        "public_url": "",
         "token": secrets.token_urlsafe(32),
         "device_name": socket.gethostname(),
         # Engine (M12): "lmstudio" or "llamacpp". llama-server is the
