@@ -11,11 +11,14 @@ struct DiffLinesView: View {
     var fontSize: CGFloat = 13
 
     private var cardBackground: Color { Color(hex: 0x171226) }
+
     private var gutterWidth: CGFloat {
-        let width = Swift.max(lines.count,
-                              lines.flatMap { [$0.oldNumber, $0.newNumber] }
-                                  .compactMap { $0 }.max() ?? 1)
-        return CGFloat(width).description.count * fontSize * 0.62 + 34
+        let maxNumber = Swift.max(lines.count,
+                                  lines.flatMap { [$0.oldNumber, $0.newNumber] }
+                                      .compactMap { $0 }.max() ?? 1)
+        let digits = String(maxNumber).count
+        let charWidth = fontSize * 0.62
+        return CGFloat(digits) * charWidth + 34
     }
 
     var body: some View {
@@ -43,9 +46,7 @@ struct DiffLinesView: View {
             // Content.
             Text(line.text.isEmpty ? " " : line.text)
                 .font(Type.code(size: fontSize))
-                .foregroundStyle(.white.opacity(line.kind == .same
-                                                ? 0.92
-                                                : 1))
+                .foregroundStyle(rowTextColor(line))
                 .lineLimit(1)
                 .fixedSize(horizontal: true, vertical: false)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -76,6 +77,10 @@ struct DiffLinesView: View {
         }
     }
 
+    private func rowTextColor(_ line: DiffLine) -> Color {
+        line.kind == .same ? .white.opacity(0.92) : .white
+    }
+
     private func rowBackground(_ line: DiffLine) -> Color {
         switch line.kind {
         case .same: .clear
@@ -104,40 +109,50 @@ struct FileDiffSheet: View {
 
     var body: some View {
         NavigationStack {
-            Group {
-                if diffLines.allSatisfy({ $0.kind == .same }) {
-                    VStack(spacing: Spacing.sm) {
-                        Image(systemName: "checkmark.circle")
-                            .font(.largeTitle)
-                            .foregroundStyle(Theme.success)
-                        Text("No changes")
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
+            diffContent
+                .background(AppBackground())
+                .navigationTitle("Changes")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("Done") { dismiss() }
                     }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                } else {
-                    DiffLinesView(lines: diffLines,
-                                  language: language,
-                                  fontSize: fontSize)
                 }
-            }
-            .background(AppBackground())
-            .navigationTitle("Changes")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") { dismiss() }
+                .safeAreaInset(edge: .bottom) {
+                    summaryBar
                 }
-            }
-            .safeAreaInset(edge: .bottom) {
-                summaryBar
-            }
         }
     }
 
+    @ViewBuilder
+    private var diffContent: some View {
+        if diffLines.allSatisfy({ $0.kind == .same }) {
+            noChangesState
+        } else {
+            DiffLinesView(lines: diffLines,
+                          language: language,
+                          fontSize: fontSize)
+        }
+    }
+
+    private var noChangesState: some View {
+        VStack(spacing: Spacing.sm) {
+            Image(systemName: "checkmark.circle")
+                .font(.largeTitle)
+                .foregroundStyle(Theme.success)
+            Text("No changes")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private var summary: LineDiff.Summary {
+        LineDiff.summary(of: diffLines)
+    }
+
     private var summaryBar: some View {
-        let summary = LineDiff.summary(of: diffLines)
-        return HStack(spacing: Spacing.md) {
+        HStack(spacing: Spacing.md) {
             Label("+\(summary.added)", systemImage: "plus.circle.fill")
                 .foregroundStyle(Theme.success)
             Label("-\(summary.removed)", systemImage: "minus.circle.fill")
