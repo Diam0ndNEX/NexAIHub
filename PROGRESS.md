@@ -316,9 +316,14 @@
         box in bridge.log, no token); pin.ps1 printed address + PIN;
         stop/start cycle + no-second-copy all good; the autostart .lnk
         installs with the right target (hidden, WindowStyle 7).
+  - CI on 8467da1: Build IPA 50280852178 SUCCESS; Tests 50280852190
+        SUCCESS (123 Swift tests, 0 failures; bridge suite 141 checks).
+        The first Tests run (b72435f, 50276410204) was red on one
+        mangled substring in the offline-message test -> fixed in
+        8467da1.
 
 ## Current milestone / Next step
-M17 complete (CI ids below). Next: M18 or whatever the user picks;
+M17 complete (CI green on 8467da1). Next: M18 or whatever the user picks;
 Option B (VS Code tunnel in a WKWebView) stays deferred per
 docs/code-section-design.md.
 
