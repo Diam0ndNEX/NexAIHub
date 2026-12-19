@@ -397,14 +397,84 @@
     through tailscale serve (the phone's path), schedules.json
     persists.
 
+- [x] M21 - Nex AI 3.0.0, the giant update (phased: commit + push +
+      CI after every phase; intermediate version 2.2.0, final 3.0.0).
+  - Phase 0+1 (a8ef873): full review of app + bridge, then the
+    owner's eight bugs: commands_editable gate (403 + the app hides
+    the editor; running saved commands stays open), honest alerts
+    text, ops\install-startup-task.ps1 + uninstall (bridge as a
+    before-login scheduled task; /v1/status reports the startup
+    mode; the app shows it), sleep says it cannot be woken remotely
+    and uses a non-hibernating SetSuspendState(FALSE, TRUE, FALSE),
+    Basalt start waits on health_url "loaded" for 2 minutes with a
+    loading state + elapsed time (same for any service with a
+    health_url), the gateway card uses the Hermes CLI
+    (hermes gateway status/start/stop/restart) and the dashboard
+    card checks port 9119 only, Tailscale + bridge are status-only
+    and the bridge card restarts itself (relaunch via
+    ops/start-bridge.ps1, the app waits 6 s), model speed reads
+    Basalt's /metrics JSON so it works with the owner's own
+    Start Basalt.bat too (log-tail parsing kept as fallback).
+    Suite 222 checks.
+  - Phase 2 (a232af3 + c04d151): service states + uptime + /health
+    details, pull-to-refresh + live updates, full-screen log viewer
+    (live tail, search, copy, share), terminal streaming jobs
+    (POST /v1/terminal/run + poll/cancel, up/down history, save as
+    command, ANSI stripped), emergency chat (copy/regenerate, system
+    prompt, thinking switch via chat_template_kwargs, max tokens +
+    the empty-reply warning), 24 h stats (coarse ring; 30 min/6 h/
+    24 h zoom), backup export/import as one file (scheduler.reload()
+    on import), iPad Services split view. Suite 253. Versions
+    2.2.0 on both sides (the CI changelog test enforces
+    changelog-head == app version on every commit).
+  - Phase 3a bridge (fb79f11): speedtest.py (one standard prompt;
+    Basalt /metrics first, wall-clock fallback; history in
+    speedtests.json; baseline = median of the last 10 runs, warns
+    below 70%; optional daily timer), watchdog.py (per-service
+    auto-restart with max restarts per hour, 10 s user-action
+    grace, never watches the bridge card, RAM alert under 1 GB with
+    1.5x hysteresis), ntfy.py (the topic is the secret — generated
+    once, never logged; one events->ntfy path via
+    EventHub.add_observer), processes.py (PowerShell CPU% +
+    nvidia-smi, 5 s cache, taskkill end), store.py
+    (list_devices/delete_by_hash_prefix/rotate_tokens — the
+    caller's own old token dies too), server.py routes /v1/speedtest*,
+    /v1/watchdog, /v1/ntfy*, /v1/processes*, /v1/security/*.
+    Suite 303 checks (a self-restart test race fixed: wait for the
+    old process to exit before pinging the port).
+  - Phase 3b app (37a1fb2 + f735dec): Overview first tab (model +
+    latest speed, gateway, RAM, GPU temp, battery, recent alerts,
+    quick actions), SpeedTestView (run, history chart, the baseline,
+    slowdown warning + Basalt restart, daily schedule), ProcessesView
+    (RAM/CPU lists, GPU processes, end behind a confirmation),
+    SecurityView (paired devices + last seen + remove + rotate token
+    -> replaceActiveToken), BiometricGate (Face ID for terminal,
+    power, end process, command editor, stopping services; default
+    on), App Intents (Laptop status, Restart Basalt, Restart gateway,
+    Run speed test, Run saved command + Shortcuts phrases), Settings
+    sections for ntfy / watchdog / Face ID, alertsWatchdog toggle.
+    CI fixes: MoveCommandDirection is not nameable on iOS (the
+    movement is mapped inside the onMoveCommand closure), computed
+    intent dialogs need IntentDialog(stringLiteral:),
+    .navigationBarDrawer spelling, WidgetSnapshot needs
+    import WidgetKit.
+  - Phase 3c widget (b8fd367 + aa26b16): NexWidget extension target
+    (WidgetKit, systemSmall "Nex AI status") + the app-side snapshot
+    writer (App Group group.com.diam0ndnex.nexaihub; written at
+    launch and on background; the widget labels it stale after
+    45 min). The widget cannot reach the laptop itself — it renders
+    whatever the app last wrote, so it needs the app opened at least
+    once. Kept: CI green; the owner confirms it appears and syncs
+    with his self-signed IPA.
+
 ## Current milestone / Next step
-M20 complete (app + bridge 2.1.0). Bridge suite 186 checks ALL GREEN;
-live bridge on the laptop runs 2.1.0 with every M20 endpoint verified
-(including SSE through tailscale serve). Next: CI green on the 2.1.0
-commit, then the owner installs the new build and tests the real
-buttons (alerts, schedules, command editor, power, QR, chat
-persistence). Option B (VS Code tunnel in a WKWebView) stays deferred
-per docs/code-section-design.md.
+M21 complete: app + bridge 3.0.0, bridge suite 303 checks ALL GREEN,
+CI green. The owner installs the new build and works through the
+M21 test list (startup task, ntfy setup, widget, Face ID, intents,
+speed test, watchdog, security page). Nothing was started/stopped/
+restarted for real during the build (Basalt, llama-server, gateway,
+power actions, processes) — all testing used fake services,
+--fake-llm and short real requests to 8080.
 
 **Fix 2.0.1 (2026-12-19, same day):** the owner reported the LAN scan
 logging `BAD URL` for every host and that pairing has NEVER worked on

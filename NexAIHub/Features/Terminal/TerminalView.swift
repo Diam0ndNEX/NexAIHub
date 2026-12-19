@@ -146,19 +146,19 @@ struct TerminalView: View {
                                                             style: .continuous))
                             .autocorrectionDisabled()
                             .textInputAutocapitalization(.never)
-                            // M21 phase 2: up/down arrow history with a
-                            // hardware keyboard. (MoveCommandDirection
-                            // cannot be NAMED on iOS, so the movement
-                            // is mapped inside the closure.)
-                            .onMoveCommand { movement in
-                                switch movement {
-                                case .up, .left:
-                                    moveHistory(up: true)
-                                case .down, .right:
-                                    moveHistory(up: false)
-                                @unknown default:
-                                    break
-                                }
+                            // M21 phase 2: up/down arrow history with
+                            // a hardware keyboard. onMoveCommand is
+                            // macOS-only, so on iOS the keys are
+                            // intercepted with onKeyPress; the
+                            // "Command history" sheet is the
+                            // guaranteed path either way.
+                            .onKeyPress(.upArrow) { _ in
+                                moveHistory(up: true)
+                                return .handled
+                            }
+                            .onKeyPress(.downArrow) { _ in
+                                moveHistory(up: false)
+                                return .handled
                             }
                         HStack {
                             Stepper("Timeout \(timeoutS) s",
@@ -354,9 +354,10 @@ struct TerminalView: View {
     private func moveHistory(up: Bool) {
         guard !history.isEmpty else { return }
         if up {
-            let next = (historyIndex ?? history.count) - 1
-            historyIndex = max(0, min(next, history.count - 1))
-            command = history[historyIndex!]
+            let next = max(0, min((historyIndex ?? history.count) - 1,
+                                  history.count - 1))
+            historyIndex = next
+            command = history[next]
         } else {
             guard let index = historyIndex else { return }
             if index >= history.count - 1 {
@@ -364,7 +365,7 @@ struct TerminalView: View {
                 command = ""
             } else {
                 historyIndex = index + 1
-                command = history[historyIndex]
+                command = history[index + 1]
             }
         }
     }
