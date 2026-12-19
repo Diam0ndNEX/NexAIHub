@@ -28,6 +28,10 @@ final class EventsStore: ObservableObject {
     @Published private(set) var recentEvents: [EventRecord] = []
     /// True while the /v1/events stream is actually open.
     @Published private(set) var streamUp = false
+    /// M21 phase 2: bumps on every service_state event so the
+    /// Services screen can refresh immediately (live updates) instead
+    /// of waiting for its polling cycle.
+    @Published private(set) var serviceStateVersion = 0
 
     private let connectionManager: ConnectionManager
     private let settings: SettingsStore
@@ -103,13 +107,22 @@ final class EventsStore: ObservableObject {
             record("Watching \(snapshot.services.count) laptop services")
         case .serviceState(let state):
             streamUp = true
+            serviceStateVersion += 1
             let verb = state.running ? "started" : "stopped"
             record("\(state.name) \(verb)")
             if settings.alertsServiceState {
                 NotificationService.requestAuthorizationIfNeeded()
+                // M21: a service that opens its port before the model
+                // is loaded reports "loading" — say that honestly.
+                let detail: String
+                if state.running && state.state == "loading" {
+                    detail = "\(state.name) is starting — its model is still loading."
+                } else {
+                    detail = "\(state.name) is now \(state.running ? "running" : "stopped") on your laptop."
+                }
                 NotificationService.notify(
                     title: state.running ? "Service started" : "Service stopped",
-                    body: "\(state.name) is now \(state.running ? "running" : "stopped") on your laptop.")
+                    body: detail)
             }
         case .battery(let battery):
             streamUp = true

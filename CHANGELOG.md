@@ -8,7 +8,8 @@ update the newest entry is shown once on first launch.
 
 M21 — the giant 3.0.0 update lands in phases; this entry grows with
 each phase and becomes the 3.0.0 entry at the release. Phase 0+1
-(full review + your bug list):
+(full review + your bug list), then Phase 2 (making what exists
+better):
 
 - Full review of the app and bridge: the code matched its docs; the
   real findings are the fixes below, plus a settle delay after
@@ -57,6 +58,43 @@ each phase and becomes the 3.0.0 entry at the release. Phase 0+1
   stream seconds after the app goes to the background — alerts only
   arrive while the app is open. Real push for a closed app (ntfy)
   comes with a later phase of M21.
+
+Phase 2 (making what exists better):
+
+- Services cards are honest about time: a service that is starting
+  or loading shows "Loading… 0m 12s" with the elapsed time instead
+  of looking broken, Basalt's card shows the model, context and load
+  progress from its health page, and a service that died before
+  becoming ready shows Crashed.
+- Live updates: a pushed service-state event refreshes the Services
+  screen immediately, and both Services and Stats now support pull
+  to refresh.
+- New: full-screen log viewer per service ("Full log…" on any card
+  with a log file): live tail while it is open, search, copy and
+  share. The quick log preview on the card stays.
+- Terminal rework: output streams while the command runs, a Stop
+  button cancels it, the last 20 commands are kept for up/down-arrow
+  history (and a history menu), "Save as command" puts the text into
+  the command editor, and ANSI colour codes are stripped so the
+  output is readable text.
+- Emergency chat: copy (long-press) and Regenerate (long-press the
+  newest reply), a system-prompt field, a Thinking on/off switch and
+  an optional max-tokens limit — with a clear hint under an empty
+  reply instead of a blank bubble (Qwen can spend a small limit
+  entirely on thinking). Settings live in Chat settings (⋯ menu).
+- Stats history now keeps 24 hours on the laptop (fine samples for
+  the first 30 minutes, coarse beyond) and the chart zooms 30 min /
+  6 h / 24 h.
+- New: one backup file for everything. Settings > Data > Export
+  backup writes your services.json, commands.json and schedules.json
+  into a single shareable JSON file; Import backup replaces all three
+  and the bridge picks the change up without a restart.
+- iPad: the Services tab uses the space — a sidebar with the service
+  list and the selected service's card beside it (the whole tab bar
+  was already sidebar-adaptable).
+- Under the hood: the engine forwards chat_template_kwargs (the
+  thinking switch), the scheduler reloads schedules without a
+  restart, and the bridge test suite grew to 253 checks.
 
 ## 2.1.0 - 2026-12-19
 

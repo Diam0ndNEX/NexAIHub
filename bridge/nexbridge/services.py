@@ -58,6 +58,8 @@ _NEW_GROUP = 0x00000200         # NOT DETACHED_PROCESS: it breaks stdout
                                 # redirection to the log file (verified)
 _LOG_TAIL_BYTES = 65536
 _LOG_TAIL_LINES = 40
+_LOG_VIEW_BYTES = 4 * 1024 * 1024   # M21 phase 2: the log viewer reads
+                                    # up to 4 MiB from the end of the file
 _PORT_PROBE_TIMEOUT = 0.4
 _PROC_TABLE_TTL = 2.0           # seconds the full-tasklist cache lives
 # M21 bug 5: the synchronous wait inside a start action is short (the
@@ -528,6 +530,7 @@ class ServiceManager:
             "details": self._details_for(defn),
             "restart_warning": defn.restart_warning,
             "stop_warning": defn.stop_warning,
+            "has_log": defn.log is not None,
             "log_tail": self.log_tail(defn.log) if (with_log and defn.log) else [],
         }
 
@@ -551,6 +554,33 @@ class ServiceManager:
             return []
         text = data.decode("utf-8", errors="replace")
         return text.splitlines()[-lines:]
+
+    def log_lines(self, service_id: str, lines: int = 200) -> dict:
+        """The last N lines of a service's log file (M21 phase 2: the
+        full-screen log viewer with live tail). ``lines`` is clamped
+        to 1..5000; the viewer polls this endpoint and appends.
+
+        Raises KeyError for an unknown service id (the route answers
+        404).
+        """
+        lines = max(1, min(int(lines), 5000))
+        defn = self._find(service_id)
+        if not defn.log:
+            return {"id": defn.id, "name": defn.name, "log": None,
+                    "lines": [], "truncated": False}
+        try:
+            size = os.path.getsize(defn.log)
+            with open(defn.log, "rb") as handle:
+                if size > _LOG_VIEW_BYTES:
+                    handle.seek(size - _LOG_VIEW_BYTES)
+                data = handle.read()
+        except OSError:
+            return {"id": defn.id, "name": defn.name, "log": defn.log,
+                    "lines": [], "truncated": False}
+        all_lines = data.decode("utf-8", errors="replace").splitlines()
+        tail = all_lines[-lines:]
+        return {"id": defn.id, "name": defn.name, "log": defn.log,
+                "lines": tail, "truncated": len(all_lines) > len(tail)}
 
     # ------------------------------------------------------------ actions
 

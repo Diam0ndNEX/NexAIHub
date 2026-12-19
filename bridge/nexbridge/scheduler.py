@@ -135,6 +135,13 @@ class Scheduler:
                       indent=2, ensure_ascii=False)
         os.replace(tmp, self._path)
 
+    def reload(self) -> None:
+        """Re-read schedules.json (M21 phase 2: after a backup import
+        the scheduler must see the imported schedules without a
+        bridge restart)."""
+        with self._lock:
+            self._load()
+
     # ------------------------------------------------------------- thread
 
     def start(self) -> None:

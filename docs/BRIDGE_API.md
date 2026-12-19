@@ -48,8 +48,10 @@ fewer routes, less that can reach into the laptop.
   "llamacpp_url": "http://127.0.0.1:8080/v1",
   "keep_awake_when_connected": true,
   "terminal_enabled": false,
+  "commands_editable": false,
   "chat_model": "",
-  "basalt_log": ""
+  "basalt_log": "",
+  "basalt_metrics_url": ""
 }
 ```
 
@@ -58,10 +60,18 @@ fewer routes, less that can reach into the laptop.
   (`/v1/chat/completions`, `/v1/models`) to it.
 - `terminal_enabled` (M19): the free terminal is **off** until the owner sets
   this true and restarts the bridge.
+- `commands_editable` (M21): creating/editing/deleting saved commands needs
+  this true **or** `terminal_enabled` true (both off by default). Running
+  existing saved commands is allowed either way. Advertised in `/v1/status`
+  and `/v1/commands` so the app can hide the editor.
 - `chat_model` (M19): model key the emergency chat uses when the app does not
   name one. Empty = the model server's first model.
 - `basalt_log` (M19): Basalt log to read model speed from. Empty = take the
   log path from `services.json` (the `basalt` service's `log` field).
+- `basalt_metrics_url` (M21): Basalt's JSON stats endpoint used as the
+  primary model-speed source (works whether the bridge or the owner's .bat
+  started Basalt). Empty = derived from `llamacpp_url`
+  (`<url-without-/v1>/metrics`); the log-tail parsing stays the fallback.
 - `public_url` (M17): the address the phone should use; `ops/doctor.ps1` fills
   it from `tailscale serve status`.
 
@@ -140,7 +150,10 @@ Wrong PIN -> 403. After 5 wrong PINs the PIN is replaced (new PIN printed) and
  "public_url":"https://legion15ahp10.tail625cd0.ts.net:8443",
  "bind_host":"127.0.0.1",
  "issues":[],
- "terminal_enabled":false}
+ "terminal_enabled":false,
+ "commands_editable":false,
+ "startup":{"mode":"startup-folder","task_installed":false,
+            "description":"Started from the Startup folder (after login)."}}
 ```
 
 - `version`: the bridge's own version (M19). The app shows it in Settings and
@@ -151,6 +164,13 @@ Wrong PIN -> 403. After 5 wrong PINs the PIN is replaced (new PIN printed) and
 - `issues` (M17): plain-word diagnostics, empty list = nothing wrong
   (`nexbridge/health.py`).
 - `terminal_enabled` (M19): the app uses it to hide/disable the Terminal tab.
+- `commands_editable` (M21): gates command create/edit/delete (403 otherwise);
+  the app hides the editor when false.
+- `startup` (M21): how this bridge copy was started — `mode` is
+  `"scheduled-task"` (before login; `ops\install-startup-task.ps1` was run),
+  `"startup-folder"` (after login) or `"unknown"`; `description` is the
+  plain-word text shown in Settings > Health. The bridge reads the
+  `NEX_BRIDGE_STARTUP` environment marker its starter set.
 
 `GET /v1/system` -> latest sample (sampler thread every 2 s, ring buffer 30 min):
 ```json
@@ -166,7 +186,10 @@ Wrong PIN -> 403. After 5 wrong PINs the PIN is replaced (new PIN printed) and
 `CREATE_NO_WINDOW`); CPU via `ctypes` `GetSystemTimes` delta; RAM via
 `GlobalMemoryStatusEx` (`ullAvailPhys`); battery via `GetSystemPowerStatus`.
 
-`GET /v1/system/history?seconds=600` -> `{"samples":[<sample>, ...]}` (oldest first, max 900).
+`GET /v1/system/history?seconds=600` -> `{"samples":[<sample>, ...]}` (oldest first).
+M21: the bridge keeps **24 hours** — fine 2 s samples for the first 30
+minutes, coarse samples (every 15th, ~30 s resolution) beyond that;
+`seconds` is clamped to 1..86400. The app zooms 30 min / 6 h / 24 h.
 
 ## 6. Services (M19)
 
@@ -207,6 +230,30 @@ Wrong PIN -> 403. After 5 wrong PINs the PIN is replaced (new PIN printed) and
 - Services are started with `shell=True`; on Windows the child gets
   `CREATE_NEW_PROCESS_GROUP` only (NOT `DETACHED_PROCESS`, which breaks
   stdout redirection to the log file).
+
+### M21 card fields
+
+Every card now carries (M21):
+
+- `state`: `"stopped"` / `"starting"` / `"loading"` / `"ready"` /
+  `"crashed"`, and `state_elapsed_s` (seconds in the current state while it
+  is still coming up). A service with a `health_url` is `"loading"` while
+  its port is open but the health answer says the model is not loaded yet
+  (wait up to 2 minutes); `"crashed"` when a bridge-spawned process died
+  before becoming ready.
+- `uptime_s` while running, `details` (from a `health_url` answer:
+  `model`, `max_context`, `loaded`, `loading`, `percent`, `service`) when
+  the service answers one.
+- `actions`: which buttons the app may show (`["start","stop","restart"]`,
+  `["restart"]` for the bridge card, `[]` for status-only cards).
+- `status_only` (true for Tailscale-style cards whose state comes from a
+  `status_command`, never from a pid or port) and `has_log`.
+
+`GET /v1/services/<id>/log?lines=200` (M21 phase 2, the log viewer's tail
+source) -> `{"id":"basalt","name":"Basalt","log":"C:\\...\\basalt.log",
+"lines":["..."],"truncated":false}`. `lines` clamped 1..5000; reads the last
+4 MiB of the log; a service without a `log` answers `{"log":null,"lines":[]}`;
+unknown id -> 404.
 
 ## 7. Saved commands (M19)
 
@@ -285,6 +332,31 @@ same ShellResult shape as commands (§7), plus `name:null, id:null`.
 - Security stance: anyone holding the token can run anything on the laptop, so
   the terminal stays behind the token, Tailscale-only, nothing exposed to the
   internet.
+
+### Streaming terminal jobs (M21 phase 2)
+
+The synchronous route above stays for one-shot callers. The app uses jobs so
+output **streams while the command runs** and a Stop button works:
+
+`POST /v1/terminal/run` `{"command":"...","timeout_s":60}` (same
+`terminal_enabled` gate) -> `201 {"job_id":"<id>","state":"running"}`.
+
+`GET /v1/terminal/run/<id>?after=<chars>` ->
+```json
+{"job_id":"<id>","command":"...","state":"running","output":"<new text>",
+ "total":1234,"exit_code":null,"timed_out":null,"cancelled":null,
+ "seconds":null}
+```
+- `output` is everything produced since the caller's last read; `total` is
+  the full buffer length — pass it back as `after` next time. `state` is
+  `"running"` or `"done"`; when done, `exit_code`/`timed_out`/`cancelled`/
+  `seconds` are filled. Unknown id -> 404.
+- Buffer capped at 2 000 000 chars (older text is dropped, `total` keeps
+  counting); max 20 jobs, finished jobs kept 1 h.
+
+`POST /v1/terminal/run/<id>/cancel` -> `{"ok":true,"cancelled":true,
+"state":"done"}` (the process tree is killed; `cancelled:false` when it had
+already finished).
 
 ## 9. Model speed from the Basalt log (M19)
 
@@ -449,3 +521,31 @@ data: {"id":"s1","command_id":"free-space","command_name":"Disk free space",
   only (plugged in / unplugged / dropped to <=20% / <=10% while not charging /
   charging resumed); `schedule_run` fires after every scheduled run.
 - `: ping` comment every 20 s. The stream ends when the client disconnects.
+
+## 16. Backup (M21 phase 2)
+
+One file for everything the owner configured on the laptop.
+
+`GET /v1/backup/export` ->
+```json
+{"kind":"nexai-backup","version":1,"exported":"2026-12-19T14:00:00",
+ "services":[<raw services.json entries>],
+ "commands":[<raw commands.json entries>],
+ "schedules":[<raw schedules.json entries>]}
+```
+Raw file contents, so an import round-trips exactly (the app never
+models every field).
+
+`POST /v1/backup/import` (same shape) ->
+`{"ok":true,"written":{"services":4,"commands":2,"schedules":1},
+"message":"backup imported (4 services, 2 commands, 1 schedules)"}`.
+- A missing key is left alone; a key that is present must be a list.
+- `services.json`/`commands.json` are re-read per request; the scheduler
+  reloads `schedules.json` without a bridge restart.
+
+## 17. Chat job params (M21 phase 2)
+
+`POST /v1/chat/jobs` `params` additionally accepts
+`chat_template_kwargs` (e.g. `{"enable_thinking":true}` — the emergency
+chat's Thinking switch) and is forwarded to the model server as-is when a
+non-empty dict. `max_tokens` was already forwarded.

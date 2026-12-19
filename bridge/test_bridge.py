@@ -831,6 +831,88 @@ def m21_unit_tests() -> None:
           via_dict.status_command == "dc")
     shutil.rmtree(tmp, ignore_errors=True)
 
+    # --- M21 phase 2: streaming terminal jobs -----------------------------
+    from nexbridge.termjobs import TerminalJobs
+    tj = TerminalJobs()
+    job = tj.submit("echo unit-job-marker", 20)
+    done = False
+    for _ in range(40):
+        out = job.output(0)
+        if out["state"] == "done":
+            done = True
+            break
+        time.sleep(0.1)
+    check("termjob: short command finishes with its output",
+          done and "unit-job-marker" in out["output"]
+          and out["exit_code"] == 0, str(out)[:200])
+    check("termjob: offsets return nothing new when caught up",
+          job.output(out["total"])["output"] == "")
+    check("termjob: unknown id is None", tj.get("zzz") is None)
+    slow = tj.submit("ping -n 30 127.0.0.1 >nul", 60)
+    time.sleep(1.0)
+    check("termjob: cancel stops a running command", slow.cancel() is True)
+    for _ in range(40):
+        if slow.output(0)["state"] == "done":
+            break
+        time.sleep(0.1)
+    out = slow.output(0)
+    check("termjob: cancelled command reports done + cancelled",
+          out["state"] == "done" and out["cancelled"] is True, str(out)[:200])
+
+    # --- M21 phase 2: the 24 h coarse history ring ------------------------
+    from nexbridge.sysinfo import Sampler
+    sampler = Sampler()
+    sampler._collector.sample = lambda: {
+        "t": time.time(), "gpu": None, "cpu_pct": None,
+        "ram_used_mb": 1, "ram_total_mb": 2, "ram_available_mb": 3,
+        "battery": None}
+    for _ in range(30):
+        sampler._sample_now()
+    check("history: 30 fine samples keep 2 coarse ones",
+          len(sampler._coarse) == 2, str(len(sampler._coarse)))
+    check("history: a 6 h request answers from the coarse ring",
+          len(sampler.history(6 * 3600)) == 2)
+    check("history: a 60 s request answers from the fine ring",
+          len(sampler.history(60)) == 30)
+
+    # --- M21 phase 2: the log viewer tail ----------------------------------
+    tmp2 = tempfile.mkdtemp(prefix="nexai-m21-log-")
+    log_path = os.path.join(tmp2, "svc.log")
+    with open(log_path, "w", encoding="utf-8") as fh:
+        for i in range(50):
+            fh.write("line %02d\n" % i)
+    with open(os.path.join(tmp2, "services.json"), "w",
+              encoding="utf-8") as fh:
+        json.dump({"services": [{"id": "x", "name": "X", "log": log_path}]},
+                  fh)
+    mgr2 = ServiceManager(tmp2)
+    tail = mgr2.log_lines("x", 10)
+    check("log viewer: the last 10 lines with truncated=true",
+          tail["lines"] == ["line %02d" % i for i in range(40, 50)]
+          and tail["truncated"] is True, str(tail)[:200])
+    check("log viewer: asking for more than exists returns all",
+          len(mgr2.log_lines("x", 5000)["lines"]) == 50
+          and mgr2.log_lines("x", 5000)["truncated"] is False)
+    try:
+        mgr2.log_lines("nosuch", 10)
+        check("log viewer: unknown service raises KeyError", False)
+    except KeyError:
+        check("log viewer: unknown service raises KeyError", True)
+    shutil.rmtree(tmp2, ignore_errors=True)
+
+    # --- M21 phase 2: the scheduler reloads after a backup import ---------
+    from nexbridge.scheduler import Scheduler
+    tmp3 = tempfile.mkdtemp(prefix="nexai-m21-sched-")
+    sched = Scheduler(tmp3)
+    with open(os.path.join(tmp3, "schedules.json"), "w",
+              encoding="utf-8") as fh:
+        json.dump({"schedules": [{"id": "s1", "command_id": "c1"}]}, fh)
+    sched.reload()
+    check("scheduler: reload() picks up an imported schedules.json",
+          any(s.get("id") == "s1" for s in sched._schedules),
+          str(sched._schedules))
+    shutil.rmtree(tmp3, ignore_errors=True)
+
 
 def call(method: str, path: str, token: str | None = None, body=None, timeout=60):
     headers = {}
@@ -1150,6 +1232,15 @@ def main() -> int:
               and fake1_card.get("state") == "stopped"
               and fake1_card.get("status_only") is False,
               str(fake1_card))
+        # M21 phase 2: has_log tells the app which cards offer the
+        # full-screen log viewer.
+        basalt_card = next((s for s in svcs.get("services", [])
+                            if s["id"] == "basalt"), {})
+        check("has_log: true with a log file, false without (M21 p2)",
+              basalt_card.get("has_log") is True
+              and statusonly_card.get("has_log") is False,
+              "basalt=%s statusonly=%s" % (basalt_card.get("has_log"),
+                                           statusonly_card.get("has_log")))
 
         status_code, start1 = call("POST", "/v1/services/fake1/start", token, {})
         check("start fake1 (hidden detached fake service)",
@@ -1604,6 +1695,134 @@ def main() -> int:
 
         status_code, term_bad = call("POST", "/v1/terminal", token, {"command": ""})
         check("empty terminal command -> 400", status_code == 400)
+
+        # --- M21 phase 2: streaming terminal jobs --------------------------
+        status_code, tjob = call("POST", "/v1/terminal/run", token,
+                                 {"command": "echo nex-stream-job"})
+        check("POST /v1/terminal/run -> 201 with a job id",
+              status_code == 201 and bool(tjob.get("job_id")), str(tjob)[:160])
+        tjob_id = tjob.get("job_id", "")
+        tout = {}
+        for _ in range(60):
+            status_code, tout = call("GET", "/v1/terminal/run/" + tjob_id,
+                                     token)
+            if tout.get("state") == "done":
+                break
+            time.sleep(0.2)
+        check("terminal job streams its output and finishes",
+              status_code == 200 and tout.get("state") == "done"
+              and "nex-stream-job" in tout.get("output", "")
+              and tout.get("exit_code") == 0, str(tout)[:240])
+        total_chars = tout.get("total", 0)
+        status_code, tout2 = call(
+            "GET", "/v1/terminal/run/%s?after=%d" % (tjob_id, total_chars),
+            token)
+        check("terminal job offset past the end returns nothing",
+              status_code == 200 and tout2.get("output") == "",
+              str(tout2)[:160])
+        status_code, tslow = call(
+            "POST", "/v1/terminal/run", token,
+            {"command": "ping -n 30 127.0.0.1 >nul", "timeout_s": 60})
+        tslow_id = tslow.get("job_id", "")
+        time.sleep(1.0)
+        status_code, tcancel = call("POST",
+                                    "/v1/terminal/run/%s/cancel" % tslow_id,
+                                    token)
+        check("terminal Stop: cancel accepted",
+              status_code == 200 and tcancel.get("cancelled") is True,
+              str(tcancel)[:160])
+        tfin = {}
+        for _ in range(40):
+            status_code, tfin = call("GET", "/v1/terminal/run/" + tslow_id,
+                                     token)
+            if tfin.get("state") == "done":
+                break
+            time.sleep(0.2)
+        check("cancelled terminal job reaches done",
+              status_code == 200 and tfin.get("state") == "done"
+              and tfin.get("cancelled") is True, str(tfin)[:200])
+        status_code, tnfb = call("GET", "/v1/terminal/run/zzz", token)
+        check("unknown terminal job -> 404", status_code == 404)
+
+        # --- M21 phase 2: the log viewer endpoint ---------------------------
+        status_code, blog = call("GET", "/v1/services/basalt/log?lines=3",
+                                 token)
+        check("GET /v1/services/<id>/log returns the tail",
+              status_code == 200 and blog.get("id") == "basalt"
+              and isinstance(blog.get("lines"), list)
+              and len(blog["lines"]) >= 1, str(blog)[:200])
+        status_code, blog2 = call("GET", "/v1/services/statusonly/log",
+                                  token)
+        check("a service without a log answers empty, not 404",
+              status_code == 200 and blog2.get("log") is None
+              and blog2.get("lines") == [], str(blog2)[:160])
+        status_code, blog3 = call("GET", "/v1/services/nosuch/log", token)
+        check("log of an unknown service -> 404", status_code == 404)
+
+        # --- M21 phase 2: backup export + import round-trip -----------------
+        status_code, backup = call("GET", "/v1/backup/export", token)
+        check("GET /v1/backup/export carries services/commands/schedules",
+              status_code == 200 and backup.get("kind") == "nexai-backup"
+              and any(s.get("id") == "fake1"
+                      for s in backup.get("services", []))
+              and any(c.get("id") == "hello"
+                      for c in backup.get("commands", [])),
+              str(backup)[:240])
+        modified = json.loads(json.dumps(backup))
+        for cmd in modified.get("commands", []):
+            if cmd.get("id") == "hello":
+                cmd["name"] = "hello-backup-test"
+        modified["schedules"] = [{
+            "id": "bk-test", "command_id": "hello", "mode": "interval",
+            "every_minutes": 60, "enabled": False,
+            "next_run": time.time() + 3600}]
+        status_code, bimport = call("POST", "/v1/backup/import", token,
+                                    modified)
+        check("POST /v1/backup/import writes what it is given",
+              status_code == 200 and bimport.get("ok") is True
+              and bimport.get("written", {}).get("commands") == 2
+              and bimport.get("written", {}).get("schedules") == 1,
+              str(bimport)[:200])
+        status_code, cmds_after = call("GET", "/v1/commands", token)
+        check("imported commands are live",
+              status_code == 200
+              and any(c.get("name") == "hello-backup-test"
+                      for c in cmds_after.get("commands", [])),
+              str(cmds_after)[:200])
+        status_code, scheds_after = call("GET", "/v1/schedules", token)
+        check("imported schedules are live (scheduler reloaded)",
+              status_code == 200
+              and any(s.get("id") == "bk-test"
+                      for s in scheds_after.get("schedules", [])),
+              str(scheds_after)[:200])
+        status_code, restore = call("POST", "/v1/backup/import", token,
+                                    backup)
+        check("re-importing the original export restores everything",
+              status_code == 200 and restore.get("ok") is True,
+              str(restore)[:160])
+        status_code, cmds_restored = call("GET", "/v1/commands", token)
+        check("the restore brought 'hello' back",
+              status_code == 200
+              and any(c.get("id") == "hello"
+                      for c in cmds_restored.get("commands", []))
+              and not any(c.get("name") == "hello-backup-test"
+                          for c in cmds_restored.get("commands", [])),
+              str(cmds_restored)[:200])
+
+        # --- M21 phase 2: history zoom (30 min / 6 h / 24 h) ----------------
+        status_code, hist60 = call("GET", "/v1/system/history?seconds=60",
+                                   token)
+        check("history zoom: 60 s answers with fine samples",
+              status_code == 200 and len(hist60.get("samples", [])) >= 1,
+              str(hist60)[:160])
+        status_code, hist24 = call("GET", "/v1/system/history?seconds=86400",
+                                   token)
+        check("history zoom: 24 h is accepted (clamped)",
+              status_code == 200 and "samples" in hist24)
+        status_code, hist_big = call(
+            "GET", "/v1/system/history?seconds=999999", token)
+        check("history zoom: beyond 24 h is clamped, not rejected",
+              status_code == 200 and "samples" in hist_big)
 
         # --- the bridge restarts itself (M19 services card) -----------------
         status_code, selfrestart = call("POST", "/v1/services/bridge/restart",

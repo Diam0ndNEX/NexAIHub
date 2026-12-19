@@ -272,6 +272,46 @@ struct BridgeClient {
                        timeoutOverride: TimeInterval((timeoutS ?? 30) + 20))
     }
 
+    // MARK: - M21 phase 2 (streaming terminal, log viewer, backup)
+
+    /// Starts a terminal command as a streaming job; poll
+    /// terminalOutput for the growing output while it runs.
+    func terminalRun(command: String, timeoutS: Int? = nil) async throws -> TerminalRunResponse {
+        try await send(TerminalRunResponse.self, method: "POST",
+                       path: "/v1/terminal/run",
+                       requestBody: try body(TerminalRequest(command: command,
+                                                             timeoutS: timeoutS)))
+    }
+
+    func terminalOutput(jobID: String, after: Int) async throws -> TerminalOutput {
+        try await send(TerminalOutput.self, method: "GET",
+                       path: "/v1/terminal/run/\(jobID)?after=\(after)")
+    }
+
+    func terminalCancel(jobID: String) async throws -> TerminalCancelResponse {
+        try await send(TerminalCancelResponse.self, method: "POST",
+                       path: "/v1/terminal/run/\(jobID)/cancel")
+    }
+
+    /// The log viewer's tail source (M21 phase 2). `lines` is
+    /// clamped to 1..5000 on the laptop.
+    func serviceLog(id: String, lines: Int = 300) async throws -> ServiceLogResponse {
+        try await send(ServiceLogResponse.self, method: "GET",
+                       path: "/v1/services/\(id)/log?lines=\(lines)")
+    }
+
+    /// Services + commands + schedules as one backup file (M21 phase 2).
+    func backupExport() async throws -> BackupFile {
+        try await send(BackupFile.self, method: "GET",
+                       path: "/v1/backup/export", timeoutOverride: 30)
+    }
+
+    func backupImport(_ file: BackupFile) async throws -> BackupImportResult {
+        try await send(BackupImportResult.self, method: "POST",
+                       path: "/v1/backup/import",
+                       requestBody: try body(file), timeoutOverride: 30)
+    }
+
     // MARK: - Model speed (M19)
 
     func modelSpeed() async throws -> ModelSpeedResponse {

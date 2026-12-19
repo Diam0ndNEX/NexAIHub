@@ -168,6 +168,9 @@ struct ServiceInfo: Codable, Hashable, Identifiable {
     var statusOnly: Bool?
     /// Which buttons the app may show: any of "start"/"stop"/"restart".
     var actions: [String]?
+    /// M21: true when the service has a log file configured (the
+    /// full-screen log viewer is offered for it).
+    var hasLog: Bool?
     /// M21: health-answer details when the service has a health_url.
     var details: ServiceHealthDetails?
     /// M21: a plain-word note from the last action (e.g. "started but
@@ -583,4 +586,99 @@ enum BridgeEvent: Equatable {
     case serviceState(ServiceStateEvent)
     case battery(BatteryEvent)
     case scheduleRun(ScheduleRunEvent)
+}
+
+// MARK: - M21 phase 2 (streaming terminal, log viewer, backup)
+
+/// A loose JSON value: backup files carry the raw services/commands/
+/// schedules entries verbatim, so the app never has to model every
+/// field of every entry (and an import round-trips exactly).
+indirect enum JSONValue: Codable, Hashable {
+    case string(String)
+    case int(Int)
+    case number(Double)
+    case bool(Bool)
+    case array([JSONValue])
+    case object([String: JSONValue])
+    case null
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        if container.decodeNil() { self = .null; return }
+        if let b = try? container.decode(Bool.self) { self = .bool(b); return }
+        if let i = try? container.decode(Int.self) { self = .int(i); return }
+        if let n = try? container.decode(Double.self) { self = .number(n); return }
+        if let s = try? container.decode(String.self) { self = .string(s); return }
+        if let a = try? container.decode([JSONValue].self) { self = .array(a); return }
+        if let o = try? container.decode([String: JSONValue].self) {
+            self = .object(o)
+            return
+        }
+        self = .null
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        switch self {
+        case .string(let s): try container.encode(s)
+        case .int(let i): try container.encode(i)
+        case .number(let n): try container.encode(n)
+        case .bool(let b): try container.encode(b)
+        case .array(let a): try container.encode(a)
+        case .object(let o): try container.encode(o)
+        case .null: try container.encodeNil()
+        }
+    }
+}
+
+/// POST /v1/terminal/run: the job started; poll for its output.
+struct TerminalRunResponse: Codable, Hashable {
+    var jobID: String
+    var state: String
+}
+
+/// GET /v1/terminal/run/{id}: everything produced since `after`.
+struct TerminalOutput: Codable, Hashable {
+    var jobID: String
+    var command: String
+    /// "running" or "done".
+    var state: String
+    var output: String
+    var total: Int
+    var exitCode: Int?
+    var timedOut: Bool?
+    var cancelled: Bool?
+    var seconds: Double?
+}
+
+struct TerminalCancelResponse: Codable, Hashable {
+    var ok: Bool
+    var cancelled: Bool
+    var state: String
+}
+
+/// GET /v1/services/{id}/log: the log viewer's tail source.
+struct ServiceLogResponse: Codable, Hashable {
+    var id: String
+    var name: String
+    var log: String?
+    var lines: [String]
+    var truncated: Bool
+}
+
+/// GET /v1/backup/export / POST /v1/backup/import (M21 phase 2):
+/// services + commands + schedules as one backup file.
+struct BackupFile: Codable, Hashable {
+    var kind: String?
+    var version: Int?
+    var exported: String?
+    var services: [JSONValue]?
+    var commands: [JSONValue]?
+    var schedules: [JSONValue]?
+}
+
+struct BackupImportResult: Codable, Hashable {
+    var ok: Bool
+    var written: [String: Int]?
+    var message: String?
 }

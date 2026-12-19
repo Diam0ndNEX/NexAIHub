@@ -13,6 +13,7 @@ struct EmergencyChatView: View {
     @EnvironmentObject private var emergencyChat: EmergencyChatController
     @EnvironmentObject private var settings: SettingsStore
     @State private var showNewChatConfirm = false
+    @State private var showChatSettings = false
 
     var body: some View {
         NavigationStack {
@@ -24,13 +25,25 @@ struct EmergencyChatView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .primaryAction) {
-                    Button {
-                        Haptics.tap()
-                        showNewChatConfirm = true
+                    Menu {
+                        Button {
+                            Haptics.tap()
+                            showChatSettings = true
+                        } label: {
+                            Label("Chat settings",
+                                  systemImage: "slider.horizontal.3")
+                        }
+                        Button {
+                            Haptics.tap()
+                            showNewChatConfirm = true
+                        } label: {
+                            Label("New chat",
+                                  systemImage: "square.and.pencil")
+                        }
                     } label: {
-                        Image(systemName: "square.and.pencil")
+                        Image(systemName: "ellipsis.circle")
                     }
-                    .accessibilityLabel("New chat")
+                    .accessibilityLabel("Chat options")
                 }
             }
             .confirmationDialog("Start a new chat?",
@@ -42,6 +55,66 @@ struct EmergencyChatView: View {
                 Button("Cancel", role: .cancel) {}
             } message: {
                 Text("This conversation is not saved anywhere — starting a new one drops it.")
+            }
+            // M21 phase 2: system prompt, thinking toggle, max tokens.
+            .sheet(isPresented: $showChatSettings) { chatSettingsSheet }
+        }
+    }
+
+    // MARK: Chat settings (M21 phase 2)
+
+    private var chatSettingsSheet: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    TextField("System prompt",
+                              text: $emergencyChat.systemPrompt,
+                              axis: .vertical)
+                        .lineLimit(2...6)
+                } header: {
+                    Text("System prompt")
+                } footer: {
+                    Text("Sent with every message as the first system message. Applies from the next send — it does not rewrite existing replies.")
+                }
+                Section {
+                    Toggle("Thinking", isOn: $emergencyChat.thinkingEnabled)
+                    if emergencyChat.thinkingEnabled {
+                        Label("With thinking on, a small max-tokens limit can be spent entirely on thinking and the reply comes back empty. Keep the limit generous (or turn thinking off) when you need a quick answer.",
+                              systemImage: "brain.head.profile")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                } header: {
+                    Text("Thinking")
+                } footer: {
+                    Text("The model gets the thinking switch through chat_template_kwargs; a server that doesn't know the key ignores it.")
+                }
+                Section {
+                    Toggle("Limit max tokens", isOn: Binding(
+                        get: { emergencyChat.maxTokens != nil },
+                        set: { limited in
+                            emergencyChat.maxTokens = limited
+                                ? (emergencyChat.maxTokens ?? 2048) : nil
+                        }))
+                    if let maxTokens = emergencyChat.maxTokens {
+                        Stepper("Max tokens: \(maxTokens)",
+                                value: Binding(
+                                    get: { maxTokens },
+                                    set: { emergencyChat.maxTokens = $0 }),
+                                in: 256...8192, step: 256)
+                    }
+                } header: {
+                    Text("Max tokens")
+                } footer: {
+                    Text("Qwen can spend everything on thinking and return no answer when this limit is small — an empty reply shows a hint here instead of a blank bubble. Regenerate from the reply's menu after changing this.")
+                }
+            }
+            .navigationTitle("Chat settings")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { showChatSettings = false }
+                }
             }
         }
     }
@@ -57,8 +130,12 @@ struct EmergencyChatView: View {
                             .padding(.top, Spacing.xl)
                     }
                     ForEach(emergencyChat.messages) { message in
-                        EmergencyMessageRowView(message: message,
-                                                textFont: settings.chatTextSize.bodyFontSize)
+                        EmergencyMessageRowView(
+                            message: message,
+                            textFont: settings.chatTextSize.bodyFontSize,
+                            isLast: message.id
+                                == emergencyChat.messages.last?.id,
+                            onRegenerate: { emergencyChat.regenerate() })
                             .id(message.id)
                     }
                     if let error = emergencyChat.lastError {
@@ -178,6 +255,9 @@ struct EmergencyChatView: View {
 struct EmergencyMessageRowView: View {
     let message: ChatMessage
     let textFont: CGFloat
+    /// M21 phase 2: the newest message offers "Regenerate".
+    var isLast = false
+    var onRegenerate: (() -> Void)? = nil
 
     @State private var showStats = false
 
@@ -238,6 +318,13 @@ struct EmergencyMessageRowView: View {
                     StreamingCaretView()
                 }
             }
+            // M21 phase 2: an empty reply is explained, not shown blank.
+            if message.state == .done && message.content.isEmpty {
+                Label("The reply came back empty. With thinking on, a small max-tokens limit is spent entirely on thinking — raise the limit in Chat settings or turn thinking off, then regenerate.",
+                      systemImage: "lightbulb")
+                    .font(.caption)
+                    .foregroundStyle(Theme.warning)
+            }
             if let errorMessage = message.state.errorMessage {
                 Label(errorMessage, systemImage: "exclamationmark.triangle.fill")
                     .font(.caption)
@@ -253,6 +340,15 @@ struct EmergencyMessageRowView: View {
                     UIPasteboard.general.string = message.content
                 } label: {
                     Label("Copy", systemImage: "doc.on.doc")
+                }
+            }
+            // M21 phase 2: regenerate the newest reply.
+            if isLast, let onRegenerate {
+                Button {
+                    Haptics.tap()
+                    onRegenerate()
+                } label: {
+                    Label("Regenerate", systemImage: "arrow.clockwise")
                 }
             }
         }

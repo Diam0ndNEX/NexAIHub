@@ -17,6 +17,22 @@ final class EmergencyChatController: ObservableObject {
     /// Set by the app's scenePhase; drives the background-finish notice.
     var isForeground = true
 
+    // MARK: - M21 phase 2: chat settings (persisted on the phone)
+
+    /// Sent as the first system message with every request.
+    @Published var systemPrompt = "" {
+        didSet { persistSettings() }
+    }
+    /// "Thinking" on/off: passes chat_template_kwargs
+    /// {"enable_thinking": true} to the model.
+    @Published var thinkingEnabled = false {
+        didSet { persistSettings() }
+    }
+    /// Optional max-tokens limit (nil = the model's default).
+    @Published var maxTokens: Int? = nil {
+        didSet { persistSettings() }
+    }
+
     private let connectionManager: ConnectionManager
     private let statsStore: StatsStore
     private var streamTask: Task<Void, Never>?
@@ -27,6 +43,7 @@ final class EmergencyChatController: ObservableObject {
         self.connectionManager = connectionManager
         self.statsStore = statsStore
         load()
+        loadSettings()
     }
 
     // MARK: - Persistence (M20)
@@ -51,6 +68,28 @@ final class EmergencyChatController: ObservableObject {
     private func persist() {
         guard let data = try? JSONEncoder().encode(messages) else { return }
         UserDefaults.standard.set(data, forKey: Self.persistenceKey)
+    }
+
+    // MARK: - Settings persistence (M21 phase 2)
+
+    private static let settingsKey = "chat.emergency.settings"
+
+    private func loadSettings() {
+        guard let data = UserDefaults.standard.data(forKey: Self.settingsKey),
+              let dict = try? JSONDecoder().decode([String: JSONValue].self,
+                                                   from: data) else { return }
+        if case .string(let s) = dict["systemPrompt"] { systemPrompt = s }
+        if case .bool(let b) = dict["thinkingEnabled"] { thinkingEnabled = b }
+        if case .int(let i) = dict["maxTokens"] { maxTokens = i }
+    }
+
+    private func persistSettings() {
+        var dict: [String: JSONValue] = [:]
+        if !systemPrompt.isEmpty { dict["systemPrompt"] = .string(systemPrompt) }
+        if thinkingEnabled { dict["thinkingEnabled"] = .bool(true) }
+        if let maxTokens { dict["maxTokens"] = .int(maxTokens) }
+        guard let data = try? JSONEncoder().encode(dict) else { return }
+        UserDefaults.standard.set(data, forKey: Self.settingsKey)
     }
 
     var isConnected: Bool { connectionManager.linkState.isConnected }
@@ -86,6 +125,12 @@ final class EmergencyChatController: ObservableObject {
     private func startJob(client: BridgeClient) {
         // All finished messages so far = the multi-turn context.
         var wireMessages: [ChatRequestMessage] = []
+        // M21 phase 2: the system prompt goes first when set.
+        let system = systemPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !system.isEmpty {
+            wireMessages.append(ChatRequestMessage(role: "system",
+                                                   content: .text(system)))
+        }
         for message in messages where message.state != .streaming {
             let text = message.content
                 .trimmingCharacters(in: .whitespacesAndNewlines)
@@ -96,7 +141,7 @@ final class EmergencyChatController: ObservableObject {
         let request = ChatJobCreateRequest(model: nil,   // bridge resolves the
                                            // configured chat model (8080)
                                            messages: wireMessages,
-                                           params: nil,
+                                           params: chatParams,
                                            conversationId: nil,
                                            messageId: nil)
         generating = true
@@ -115,6 +160,39 @@ final class EmergencyChatController: ObservableObject {
             }
         }
         streamTask = task
+    }
+
+    /// M21 phase 2: thinking toggle + max-tokens limit. With thinking
+    /// on, a small limit can be spent entirely on thinking and the
+    /// reply comes back empty — the app shows a hint instead of a
+    /// blank bubble.
+    var chatParams: GenerationParams? {
+        var params = GenerationParams.empty
+        if thinkingEnabled {
+            params.chatTemplateKwargs = ["enable_thinking": .bool(true)]
+        }
+        if let maxTokens, maxTokens > 0 {
+            params.maxTokens = maxTokens
+        }
+        return params.isEmpty ? nil : params
+    }
+
+    /// M21 phase 2: regenerate the last reply — drops everything
+    /// after the last user message and re-runs with the same context.
+    func regenerate() {
+        guard !generating else { return }
+        guard connectionManager.linkState.isConnected,
+              let client = connectionManager.client else {
+            lastError = BridgeError.offline.errorDescription
+            return
+        }
+        guard let lastUser = messages.lastIndex(where: { $0.role == .user })
+        else { return }
+        messages.removeSubrange((lastUser + 1)...)
+        lastError = nil
+        lastDeltaIndex = 0
+        persist()
+        startJob(client: client)
     }
 
     // MARK: - Stream

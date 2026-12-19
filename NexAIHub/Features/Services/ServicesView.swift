@@ -10,8 +10,13 @@ import SwiftUI
 struct ServicesView: View {
     @EnvironmentObject private var connectionManager: ConnectionManager
     @EnvironmentObject private var serviceStore: ServiceStore
+    @EnvironmentObject private var eventsStore: EventsStore
+    @Environment(\.horizontalSizeClass) private var sizeClass
     @State private var confirming: ConfirmAction?
     @State private var showLogFor: String?
+    @State private var logService: ServiceInfo?
+    /// M21 phase 2: the iPad sidebar selection.
+    @State private var iPadSelection: String?
 
     /// Which service+action a confirmation dialog is open for.
     struct ConfirmAction: Identifiable {
@@ -23,31 +28,14 @@ struct ServicesView: View {
     }
 
     var body: some View {
-        NavigationStack {
-            Group {
-                if let error = serviceStore.error, serviceStore.services.isEmpty {
-                    EmptyStateView(systemImage: "wifi.exclamationmark",
-                                   title: "Can't reach the bridge",
-                                   message: error,
-                                   actionTitle: "Try again",
-                                   action: { Task { await serviceStore.refresh() } })
-                } else if serviceStore.services.isEmpty && serviceStore.isLoading {
-                    ShimmerRowsView(count: 5)
-                        .padding(.top, Spacing.md)
-                } else {
-                    content
-                }
-            }
-            .navigationTitle("Services")
-            .toolbar {
-                ToolbarItem(placement: .primaryAction) {
-                    Button {
-                        Task { await serviceStore.refresh() }
-                    } label: {
-                        Image(systemName: "arrow.clockwise")
-                    }
-                    .accessibilityLabel("Refresh")
-                }
+        // M21 phase 2: on iPad the Services tab uses the space — a
+        // sidebar with the service list and the selected service's
+        // card beside it. iPhone keeps the scrolling card list.
+        Group {
+            if sizeClass == .regular {
+                iPadLayout
+            } else {
+                phoneLayout
             }
         }
         .onAppear {
@@ -84,6 +72,126 @@ struct ServicesView: View {
                 secondaryButton: .cancel()
             )
         }
+        // M21 phase 2: live updates — a pushed service_state event
+        // refreshes the cards immediately instead of waiting for the
+        // polling cycle.
+        .onChange(of: eventsStore.serviceStateVersion) { _ in
+            Task { await serviceStore.refresh() }
+        }
+        // M21 phase 2: the full-screen log viewer per service.
+        .sheet(item: $logService) { service in
+            LogViewerView(serviceID: service.id, serviceName: service.name)
+        }
+    }
+
+    private var phoneLayout: some View {
+        NavigationStack {
+            Group {
+                if let error = serviceStore.error, serviceStore.services.isEmpty {
+                    EmptyStateView(systemImage: "wifi.exclamationmark",
+                                   title: "Can't reach the bridge",
+                                   message: error,
+                                   actionTitle: "Try again",
+                                   action: { Task { await serviceStore.refresh() } })
+                } else if serviceStore.services.isEmpty && serviceStore.isLoading {
+                    ShimmerRowsView(count: 5)
+                        .padding(.top, Spacing.md)
+                } else {
+                    content
+                }
+            }
+            .navigationTitle("Services")
+            .toolbar {
+                ToolbarItem(placement: .primaryAction) {
+                    Button {
+                        Task { await serviceStore.refresh() }
+                    } label: {
+                        Image(systemName: "arrow.clockwise")
+                    }
+                    .accessibilityLabel("Refresh")
+                }
+            }
+        }
+    }
+
+    // MARK: iPad layout (M21 phase 2)
+
+    @ViewBuilder
+    private var iPadLayout: some View {
+        NavigationSplitView {
+            List(selection: $iPadSelection) {
+                ForEach(serviceStore.services) { service in
+                    HStack(spacing: Spacing.sm) {
+                        Text(service.name)
+                        Spacer(minLength: 0)
+                        Circle()
+                            .fill(iPadStateColor(service))
+                            .frame(width: 8, height: 8)
+                    }
+                    .tag(service.id)
+                }
+            }
+            .overlay {
+                if serviceStore.services.isEmpty && serviceStore.isLoading {
+                    ProgressView()
+                }
+            }
+            .navigationTitle("Services")
+        } detail: {
+            if let selectedID = iPadSelection,
+               let selected = serviceStore.services.first(where: { $0.id == selectedID }) {
+                ScrollView {
+                    ServiceCardView(
+                        service: selected,
+                        busy: serviceStore.busyID == selected.id,
+                        showLog: Binding(
+                            get: { showLogFor == selected.id },
+                            set: { showLogFor = $0 ? selected.id : nil }),
+                        onAction: { action in handleAction(selected, action) },
+                        onOpenLog: { logService = selected })
+                        .padding()
+                }
+                .navigationTitle(selected.name)
+            } else {
+                EmptyStateView(systemImage: "slider.horizontal.3",
+                               title: "Pick a service",
+                               message: "Select a service on the left to see its card here.",
+                               actionTitle: nil, action: nil)
+            }
+        }
+    }
+
+    private func iPadStateColor(_ service: ServiceInfo) -> Color {
+        switch service.state ?? (service.running ? "ready" : "stopped") {
+        case "loading", "starting":
+            return Theme.info
+        case "crashed":
+            return Theme.danger
+        case "ready":
+            return Theme.success
+        default:
+            return Color.secondary
+        }
+    }
+
+    /// Shared by both layouts: "start" runs at once, stop/restart
+    /// confirm first with the service's own warning.
+    private func handleAction(_ service: ServiceInfo, _ action: String) {
+        if action == "start" {
+            Task { await serviceStore.perform(id: service.id, action: action) }
+        } else {
+            let warning = action == "stop"
+                ? service.stopWarning
+                : service.restartWarning
+            confirming = ConfirmAction(
+                serviceID: service.id,
+                serviceName: service.name,
+                action: action,
+                // Empty warnings fall back to the default wording
+                // (M21: the bridge card has no restart warning of its
+                // own).
+                warning: (warning?.isEmpty == false) ? warning : nil)
+        }
     }
 
     private var content: some View {
@@ -103,31 +211,15 @@ struct ServicesView: View {
                         showLog: Binding(
                             get: { showLogFor == service.id },
                             set: { showLogFor = $0 ? service.id : nil }),
-                        onAction: { action in
-                            if action == "start" {
-                                Task { await serviceStore.perform(id: service.id,
-                                                                  action: action) }
-                            } else {
-                                let warning = action == "stop"
-                                    ? service.stopWarning
-                                    : service.restartWarning
-                                confirming = ConfirmAction(
-                                    serviceID: service.id,
-                                    serviceName: service.name,
-                                    action: action,
-                                    // Empty warnings fall back to the
-                                    // default wording (M21: the bridge
-                                    // card has no restart warning of
-                                    // its own).
-                                    warning: (warning?.isEmpty == false)
-                                        ? warning : nil)
-                            }
-                        })
+                        onAction: { action in handleAction(service, action) },
+                        onOpenLog: { logService = service })
                 }
             }
             .padding(.horizontal)
             .padding(.bottom, Spacing.lg)
         }
+        // M21 phase 2: pull to refresh.
+        .refreshable { await serviceStore.refresh() }
     }
 
     private func conflictMessage(_ conflict: ServiceStore.ServiceConflict) -> String {
@@ -170,6 +262,7 @@ private struct ServiceCardView: View {
     let busy: Bool
     @Binding var showLog: Bool
     let onAction: (String) -> Void
+    var onOpenLog: (() -> Void)? = nil
 
     private var stateKey: String {
         service.state ?? (service.running ? "ready" : "stopped")
@@ -304,19 +397,34 @@ private struct ServiceCardView: View {
                 }
 
                 if let tail = service.logTail, !tail.isEmpty {
-                    Button {
-                        withAnimation(Motion.standardSpring) { showLog.toggle() }
-                    } label: {
-                        HStack(spacing: 4) {
-                            Image(systemName: showLog
-                                  ? "chevron.down" : "chevron.right")
-                                .font(.system(size: 10, weight: .bold))
-                            Text("Log (\(tail.count) lines)")
-                                .font(.caption)
+                    HStack {
+                        Button {
+                            withAnimation(Motion.standardSpring) { showLog.toggle() }
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: showLog
+                                      ? "chevron.down" : "chevron.right")
+                                    .font(.system(size: 10, weight: .bold))
+                                Text("Log (\(tail.count) lines)")
+                                    .font(.caption)
+                            }
+                            .foregroundStyle(.secondary)
                         }
-                        .foregroundStyle(.secondary)
+                        .buttonStyle(.plain)
+                        // M21 phase 2: the full-screen viewer.
+                        if service.hasLog == true, let onOpenLog {
+                            Button(action: {
+                                Haptics.tap()
+                                onOpenLog()
+                            }) {
+                                Label("Full log…",
+                                      systemImage: "arrow.up.left.and.arrow.down.right")
+                                    .font(.caption)
+                            }
+                            .buttonStyle(.plain)
+                            .foregroundStyle(.secondary)
+                        }
                     }
-                    .buttonStyle(.plain)
                     if showLog {
                         ScrollView {
                             VStack(alignment: .leading, spacing: 2) {

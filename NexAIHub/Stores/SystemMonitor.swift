@@ -11,11 +11,14 @@ final class SystemMonitor: ObservableObject {
     @Published private(set) var history: [SystemSample] = []
     @Published private(set) var isLoading = false
     @Published private(set) var error: String?
+    /// M21 phase 2: how much history the chart currently shows, and
+    /// the label the UI uses for it (30 min / 6 h / 24 h zoom).
+    @Published private(set) var historyWindowS = 300
+    @Published private(set) var historyWindowLabel = "last 30 min"
     
     private let connectionManager: ConnectionManager
     private var pollTask: Task<Void, Never>?
     private var consumerCount = 0
-    private let historyWindowS = 300 // keep last 5 min for charts
     
     init(connectionManager: ConnectionManager) {
         self.connectionManager = connectionManager
@@ -82,7 +85,8 @@ final class SystemMonitor: ObservableObject {
         guard let sample else { return }
         history.append(sample)
         
-        // Prune old samples outside the window
+        // Prune old samples outside the window (M21 phase 2: the
+        // window follows the chart zoom — 30 min / 6 h / 24 h).
         let cutoff = Date().addingTimeInterval(-Double(historyWindowS))
         history = history.filter { sample in
             guard let t = sample.t else { return true }
@@ -91,14 +95,29 @@ final class SystemMonitor: ObservableObject {
         }
     }
     
-    func loadHistory() async {
+    /// Loads the laptop-side history for the chart. M21 phase 2: the
+    /// bridge keeps 24 h (fine samples for the first 30 min, coarse
+    /// beyond), so the app can zoom 30 min / 6 h / 24 h.
+    func loadHistory(seconds: Int = 1800) async {
         guard let client = connectionManager.client else { return }
         
         do {
-            let response = try await client.systemHistory(seconds: 600)
+            let response = try await client.systemHistory(seconds: seconds)
             history = response.samples
+            historyWindowS = max(300, seconds)
+            historyWindowLabel = Self.windowLabel(seconds: seconds)
         } catch {
             // History is optional; don't set error
         }
+    }
+    
+    static func windowLabel(seconds: Int) -> String {
+        if seconds <= 3600 {
+            return "last \(seconds / 60) min"
+        }
+        if seconds < 86400 {
+            return "last \(seconds / 3600) h"
+        }
+        return "last \(seconds / 86400 * 24) h"
     }
 }

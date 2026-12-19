@@ -10,8 +10,14 @@ import time
 from collections import deque
 
 _SAMPLE_INTERVAL = 2.0          # seconds between samples
-_HISTORY_SECONDS = 30 * 60      # ring buffer: 30 minutes
+_HISTORY_SECONDS = 30 * 60      # fine ring buffer: 30 minutes
 _MAX_SAMPLES = int(_HISTORY_SECONDS / _SAMPLE_INTERVAL)  # 900
+# M21 phase 2: 24 hours of history for the Stats zoom. Keeping every
+# 2 s sample for a day would be 43k entries, so a COARSE sample is
+# kept every _COARSE_EVERY fine ones (30 s) for a full day (2880).
+_COARSE_EVERY = 15
+_COARSE_SECONDS = 24 * 3600
+_COARSE_MAX = _COARSE_SECONDS // int(_SAMPLE_INTERVAL * _COARSE_EVERY)
 _CREATE_NO_WINDOW = 0x08000000
 
 _SMI_QUERY = ("nvidia-smi --query-gpu=name,utilization.gpu,memory.used,memory.total,"
@@ -144,12 +150,15 @@ class _SystemSample:
 
 
 class Sampler:
-    """Background thread sampling every 2 s into a 30-minute ring buffer."""
+    """Background thread sampling every 2 s into a 30-minute fine ring
+    buffer plus a 24-hour coarse ring (M21 phase 2)."""
 
     def __init__(self) -> None:
         self._collector = _SystemSample()
         self._lock = threading.Lock()
         self._history: deque = deque(maxlen=_MAX_SAMPLES)
+        self._coarse: deque = deque(maxlen=_COARSE_MAX)
+        self._fine_count = 0
         self._stop = threading.Event()
         self._thread = threading.Thread(target=self._loop, name="nex-sampler", daemon=True)
 
@@ -169,16 +178,29 @@ class Sampler:
             sample = self._collector.sample()
         except Exception:
             sample = {"t": time.time(), "gpu": None, "cpu_pct": None,
-                      "ram_used_mb": None, "ram_total_mb": None, "battery": None}
+                      "ram_used_mb": None, "ram_total_mb": None,
+                      "ram_available_mb": None, "battery": None}
         with self._lock:
             self._history.append(sample)
+            # M21 phase 2: keep a coarse sample for the 24 h ring.
+            self._fine_count += 1
+            if self._fine_count % _COARSE_EVERY == 0:
+                self._coarse.append(sample)
 
     def latest(self) -> dict | None:
         with self._lock:
             return dict(self._history[-1]) if self._history else None
 
     def history(self, seconds: int = 600) -> list:
-        cutoff = time.time() - max(1, seconds)
+        """Samples for the last ``seconds``. Up to 30 minutes these are
+        the fine (2 s) samples; beyond that the coarse (30 s) samples
+        answer, clamped to 24 hours (M21 phase 2: the Stats zoom)."""
+        seconds = max(1, int(seconds))
+        if seconds > _HISTORY_SECONDS:
+            cutoff = time.time() - min(seconds, _COARSE_SECONDS)
+            with self._lock:
+                return [dict(s) for s in self._coarse if s["t"] >= cutoff]
+        cutoff = time.time() - seconds
         with self._lock:
             items = [dict(s) for s in self._history if s["t"] >= cutoff]
         return items[-_MAX_SAMPLES:]

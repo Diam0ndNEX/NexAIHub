@@ -135,6 +135,12 @@ class LlamaCppEngine:
                     "repeat_penalty", "max_tokens"):
             if key in params and params[key] is not None:
                 body[key] = params[key]
+        # M21 phase 2: the app's "thinking" toggle - llama-server-style
+        # chat template kwargs ({"enable_thinking": false} for Qwen3).
+        # A server that does not know the key ignores it.
+        ctk = params.get("chat_template_kwargs")
+        if isinstance(ctk, dict) and ctk:
+            body["chat_template_kwargs"] = ctk
         req = urllib.request.Request(
             self.url + "/chat/completions",
             data=json.dumps(body).encode("utf-8"),

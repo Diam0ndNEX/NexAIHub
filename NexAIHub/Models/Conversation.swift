@@ -38,12 +38,17 @@ struct GenerationParams: Codable, Hashable {
     var minP: Double?
     var repeatPenalty: Double?
     var maxTokens: Int?
+    /// M21 phase 2: forwarded as "chat_template_kwargs" (llama-server
+    /// style) — e.g. {"enable_thinking": true} for the thinking
+    /// toggle. Servers that don't know the key ignore it.
+    var chatTemplateKwargs: [String: JSONValue]?
 
     static let empty = GenerationParams()
 
     var isEmpty: Bool {
         temperature == nil && topP == nil && topK == nil
             && minP == nil && repeatPenalty == nil && maxTokens == nil
+            && chatTemplateKwargs == nil
     }
 }
 

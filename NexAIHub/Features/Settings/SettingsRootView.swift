@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// Settings for M19: connection, appearance, chat text, health, the
 /// activity log, the changelog ("What's new") and the version block
@@ -22,6 +23,11 @@ struct SettingsRootView: View {
     @State private var powerMessage: String?
     /// Drives the restart/shutdown confirmation alert.
     @State private var powerAction: String?
+    /// M21 phase 2: backup export/import (services + commands +
+    /// schedules as one file).
+    @State private var backupURL: URL?
+    @State private var backupMessage: String?
+    @State private var showImportPicker = false
 
     var body: some View {
         NavigationStack {
@@ -220,6 +226,25 @@ struct SettingsRootView: View {
                     }
                 }
                 Section("Data") {
+                    // M21 phase 2: one backup file for everything.
+                    Button("Export backup (services, commands, schedules)…") {
+                        Task { await exportBackup() }
+                    }
+                    if let backupURL {
+                        ShareLink(item: backupURL) {
+                            Label("Share the exported backup",
+                                  systemImage: "square.and.arrow.up")
+                        }
+                    }
+                    Button("Import backup…") { showImportPicker = true }
+                    if let backupMessage {
+                        Label(backupMessage, systemImage: "info.circle")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
+                    Text("The backup file holds your services.json, commands.json and schedules.json. Importing replaces all three on the laptop; the bridge picks the change up without a restart.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
                     Button(role: .destructive) {
                         MarkdownCache.clearAll()
                         URLCache.shared.removeAllCachedResponses()
@@ -247,6 +272,13 @@ struct SettingsRootView: View {
             }
             .sheet(isPresented: $showPairQR) {
                 PairQRSheet()
+            }
+            // M21 phase 2: pick a backup file to import.
+            .fileImporter(isPresented: $showImportPicker,
+                          allowedContentTypes: [.json],
+                          allowsMultipleSelection: false) { result in
+                guard let url = try? result.get().first else { return }
+                Task { await importBackup(from: url) }
             }
             // M20: restart/shutdown ask first — the laptop really goes
             // down; "Cancel pending" undoes it before the timer expires.
@@ -344,6 +376,45 @@ struct SettingsRootView: View {
             Haptics.success()
         } catch {
             powerError = (error as? BridgeError)?.errorDescription
+                ?? error.localizedDescription
+        }
+    }
+
+    // MARK: M21 phase 2 backup
+
+    /// Writes the bridge's backup file (services + commands +
+    /// schedules) to a temporary JSON file and offers it for sharing.
+    private func exportBackup() async {
+        guard let client = connectionManager.client else { return }
+        do {
+            let file = try await client.backupExport()
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.prettyPrinted, .withoutEscapingSlashes]
+            let data = try encoder.encode(file)
+            let formatter = DateFormatter()
+            formatter.dateFormat = "yyyy-MM-dd"
+            let url = FileManager.default.temporaryDirectory
+                .appendingPathComponent("nexai-backup-\(formatter.string(from: Date())).json")
+            try data.write(to: url)
+            backupURL = url
+            backupMessage = "Backup ready — share or save it (services: \(file.services?.count ?? 0), commands: \(file.commands?.count ?? 0), schedules: \(file.schedules?.count ?? 0))."
+            Haptics.success()
+        } catch {
+            backupMessage = (error as? BridgeError)?.errorDescription
+                ?? error.localizedDescription
+        }
+    }
+
+    private func importBackup(from url: URL) async {
+        guard let client = connectionManager.client else { return }
+        do {
+            let data = try Data(contentsOf: url)
+            let file = try JSONDecoder().decode(BackupFile.self, from: data)
+            let result = try await client.backupImport(file)
+            backupMessage = result.message ?? "Backup imported."
+            if result.ok { Haptics.success() }
+        } catch {
+            backupMessage = (error as? BridgeError)?.errorDescription
                 ?? error.localizedDescription
         }
     }

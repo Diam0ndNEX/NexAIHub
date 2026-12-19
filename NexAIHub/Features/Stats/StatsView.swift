@@ -41,6 +41,9 @@ enum StatsChartSeries: String, CaseIterable, Identifiable {
 /// (warn under 1.5 GB, red under 1 GB), GPU temperature and VRAM, CPU
 /// and battery/charging — plus model speed read from Basalt's log
 /// (pp=/tg=/acc=) and the generation history.
+///
+/// M21 phase 2: the history chart zooms 30 min / 6 h / 24 h (the
+/// bridge keeps 24 h of samples), plus pull-to-refresh.
 struct StatsView: View {
     @EnvironmentObject private var connectionManager: ConnectionManager
     @EnvironmentObject private var systemMonitor: SystemMonitor
@@ -53,6 +56,8 @@ struct StatsView: View {
 
     /// M20: which series the history chart plots.
     @State private var chartSeries: StatsChartSeries = .ram
+    /// M21 phase 2: the chart window (seconds).
+    @State private var historyWindow = 1800
 
     var body: some View {
         NavigationStack {
@@ -71,11 +76,19 @@ struct StatsView: View {
             .onAppear {
                 systemMonitor.addConsumer()
                 modelSpeedStore.addConsumer()
-                Task { await systemMonitor.loadHistory() }
+                Task { await systemMonitor.loadHistory(seconds: historyWindow) }
             }
             .onDisappear {
                 systemMonitor.removeConsumer()
                 modelSpeedStore.removeConsumer()
+            }
+            // M21 phase 2: pull to refresh everything on this screen.
+            .refreshable {
+                async let system: Void = systemMonitor.refresh()
+                async let speed: Void = modelSpeedStore.refresh()
+                async let history: Void = systemMonitor.loadHistory(
+                    seconds: historyWindow)
+                _ = await (system, speed, history)
             }
         }
     }
@@ -263,12 +276,14 @@ struct StatsView: View {
     // MARK: Charts
 
     /// M20: one chart, five series (RAM/CPU/GPU temp/VRAM/battery),
-    /// selected with a picker. The data is the same 5-minute window.
+    /// selected with a picker. M21 phase 2: the window zooms too —
+    /// 30 min (fine samples), 6 h and 24 h (coarse samples).
     private var historyChart: some View {
         GlassCard {
             VStack(alignment: .leading, spacing: Spacing.sm) {
                 HStack(spacing: Spacing.sm) {
-                    Label("History (last 5 min)", systemImage: "chart.xyaxis.line")
+                    Label("History (\(systemMonitor.historyWindowLabel))",
+                          systemImage: "chart.xyaxis.line")
                         .font(.headline)
                     Spacer(minLength: 0)
                     Picker("Series", selection: $chartSeries) {
@@ -278,6 +293,18 @@ struct StatsView: View {
                     }
                     .pickerStyle(.menu)
                     .labelsHidden()
+                }
+                Picker("Window", selection: $historyWindow) {
+                    Text("30 min").tag(1800)
+                    Text("6 h").tag(21600)
+                    Text("24 h").tag(86400)
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .onChange(of: historyWindow) { seconds in
+                    Task {
+                        await systemMonitor.loadHistory(seconds: seconds)
+                    }
                 }
                 let points = chartPoints
                 if points.count >= 2 {

@@ -38,9 +38,11 @@ from .pin import PinManager
 from .power import cancel_power, run_power, sleep_note, system_uptime_s
 from .ratelimit import RateLimiter
 from .scheduler import Scheduler
-from .services import ServiceConflict, ServiceManager
+from .services import (ServiceConflict, ServiceManager,
+                       load_definitions)
 from .store import Store
 from .sysinfo import Sampler
+from .termjobs import TerminalJobs
 
 
 class ApiError(Exception):
@@ -86,6 +88,9 @@ class Bridge:
         self.jobs.keepawake = self.keepawake
         # M19: services, model speed from the Basalt log.
         self.services = ServiceManager(cfg_dir, printer=self._print)
+        # M21 phase 2: streaming terminal jobs (the synchronous
+        # /v1/terminal stays for one-shot callers).
+        self.term_jobs = TerminalJobs()
         # M21 bug 8: Basalt's own /metrics JSON is the primary speed
         # source - it works whether the bridge or the owner's
         # "Start Basalt.bat" started Basalt. The log tail stays as the
@@ -616,6 +621,121 @@ class Bridge:
                        " TIMED OUT" if result["timed_out"] else ""))
         return result
 
+    # ------------------------------------- streaming terminal (M21 p2)
+
+    def terminal_run(self, body: dict) -> dict:
+        """POST /v1/terminal/run: start a command, return its job id.
+        Same terminal_enabled gate as the synchronous route; the app
+        then polls /v1/terminal/run/<id> for growing output (M21
+        phase 2: streaming output + a Stop button)."""
+        if not self.cfg.get("terminal_enabled"):
+            raise ApiError(403, "forbidden",
+                           "The terminal is off. Set \"terminal_enabled\": "
+                           "true in bridge/config.json and restart the "
+                           "bridge (ops/start-bridge.ps1).")
+        command = str(body.get("command") or "").strip()
+        if not command:
+            raise ApiError(400, "bad_request", "command is required")
+        timeout = 30
+        if body.get("timeout_s") is not None:
+            try:
+                timeout = max(1, min(3600, int(body["timeout_s"])))
+            except (TypeError, ValueError):
+                pass
+        shown = command if len(command) <= 200 else command[:200] + "..."
+        self._print("[terminal-run] %s" % shown)
+        job = self.term_jobs.submit(command, timeout)
+        return {"job_id": job.id, "state": "running"}
+
+    def terminal_output(self, job_id: str, after: int) -> dict:
+        job = self.term_jobs.get(job_id)
+        if job is None:
+            raise ApiError(404, "not_found", "no such terminal job")
+        return job.output(after)
+
+    def terminal_cancel(self, job_id: str) -> dict:
+        job = self.term_jobs.get(job_id)
+        if job is None:
+            raise ApiError(404, "not_found", "no such terminal job")
+        cancelled = job.cancel()
+        self._print("[terminal-run] %s cancel -> %s"
+                    % (job.command[:120], "ok" if cancelled else "already done"))
+        return {"ok": True, "cancelled": cancelled,
+                "state": job.output(0)["state"]}
+
+    # ------------------------------------------------ M21 phase 2: logs
+
+    def services_log(self, service_id: str, lines: int) -> dict:
+        """GET /v1/services/<id>/log: the log viewer's tail source."""
+        try:
+            return self.services.log_lines(service_id, lines)
+        except KeyError:
+            raise ApiError(404, "not_found",
+                           "no such service: %s" % service_id)
+
+    # -------------------------------------------- M21 phase 2: backup
+
+    def backup_export(self) -> dict:
+        """GET /v1/backup/export: services + commands + schedules as
+        one JSON backup. Raw file contents, so an import round-trips
+        exactly; the app shares the whole file."""
+        services, _services_error = load_definitions(self.cfg_dir,
+                                                     "services")
+        commands, _commands_error = load_definitions(self.cfg_dir,
+                                                     "commands")
+        schedules: list = []
+        sched_path = os.path.join(self.cfg_dir, "schedules.json")
+        try:
+            with open(sched_path, "r", encoding="utf-8") as handle:
+                data = json.load(handle)
+            items = data.get("schedules") if isinstance(data, dict) else data
+            if isinstance(items, list):
+                schedules = items
+        except (OSError, ValueError):
+            schedules = []
+        return {"kind": "nexai-backup", "version": 1,
+                "exported": time.strftime("%Y-%m-%dT%H:%M:%S"),
+                "services": services,
+                "commands": commands,
+                "schedules": schedules}
+
+    def backup_import(self, body: dict) -> dict:
+        """POST /v1/backup/import: replace services/commands/schedules
+        from a backup file. A missing key is left alone; a key that is
+        present must be a list. services.json and commands.json are
+        re-read per request; the scheduler reloads without a restart.
+        """
+        written: dict[str, int] = {}
+        for key in ("services", "commands"):
+            items = body.get(key)
+            if not isinstance(items, list):
+                continue
+            path = os.path.join(self.cfg_dir, "%s.json" % key)
+            tmp = path + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as handle:
+                json.dump({key: items}, handle, indent=2,
+                          ensure_ascii=False)
+            os.replace(tmp, path)
+            written[key] = len(items)
+        schedules = body.get("schedules")
+        if isinstance(schedules, list):
+            path = os.path.join(self.cfg_dir, "schedules.json")
+            tmp = path + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as handle:
+                json.dump({"schedules": schedules}, handle, indent=2,
+                          ensure_ascii=False)
+            os.replace(tmp, path)
+            written["schedules"] = len(schedules)
+            self.scheduler.reload()
+        self._print("[backup] imported %s" % (written or "nothing"))
+        return {"ok": True, "written": written,
+                "message": ("backup imported (%s)"
+                            % ", ".join("%d %s" % (n, k)
+                                        for k, n in written.items())
+                            if written else
+                            "nothing in the file matched services, "
+                            "commands or schedules")}
+
     # ----------------------------------------------------------- chat jobs
 
     def _default_model(self) -> str:
@@ -834,7 +954,11 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json(200, bridge.system())
         elif method == "GET" and path == "/v1/system/history":
             try:
-                seconds = max(1, int(query.get("seconds", "600")))
+                # M21 phase 2: the app zooms 30 min / 6 h / 24 h; the
+                # bridge keeps 24 h (fine samples for 30 min, coarse
+                # beyond) and clamps anything else.
+                seconds = max(1, min(int(query.get("seconds", "600")),
+                                     86400))
             except ValueError:
                 seconds = 600
             self.send_json(200, bridge.system_history(seconds))
@@ -907,6 +1031,42 @@ class Handler(BaseHTTPRequestHandler):
         # -------------------------------------------- terminal (M19)
         elif method == "POST" and path == "/v1/terminal":
             self.send_json(200, bridge.terminal(self.read_body()))
+        # --------------------------- streaming terminal (M21 phase 2)
+        elif method == "POST" and path == "/v1/terminal/run":
+            self.send_json(201, bridge.terminal_run(self.read_body()))
+        elif (method == "GET" and path.startswith("/v1/terminal/run/")
+              and _JOB_ID_RE.match(path[len("/v1/terminal/run/"):])):
+            try:
+                after = max(0, int(query.get("after", "0")))
+            except ValueError:
+                after = 0
+            self.send_json(200, bridge.terminal_output(
+                path[len("/v1/terminal/run/"):], after))
+        elif method == "POST" and path.startswith("/v1/terminal/run/") \
+                and path.endswith("/cancel"):
+            job_id = path[len("/v1/terminal/run/"):-len("/cancel")]
+            if not _JOB_ID_RE.match(job_id):
+                self.reply_error(404, "not_found", "no such terminal job")
+            else:
+                self.send_json(200, bridge.terminal_cancel(job_id))
+        # -------------------------------------- service log viewer (M21)
+        elif method == "GET" and path.startswith("/v1/services/") \
+                and path.endswith("/log") \
+                and len(path) > len("/v1/services//log"):
+            service_id = path[len("/v1/services/"):-len("/log")]
+            try:
+                lines = max(1, min(5000, int(query.get("lines", "200"))))
+            except ValueError:
+                lines = 200
+            self.send_json(200, bridge.services_log(service_id, lines))
+        # ------------------------------------- backup (M21 phase 2)
+        elif method == "GET" and path == "/v1/backup/export":
+            self.send_json(200, bridge.backup_export())
+        elif method == "POST" and path == "/v1/backup/import":
+            body = self.read_body()
+            if not isinstance(body, dict):
+                raise ApiError(400, "bad_request", "body must be an object")
+            self.send_json(200, bridge.backup_import(body))
         # --------------------------------------- model speed (M19)
         elif method == "GET" and path == "/v1/model/speed":
             self.send_json(200, {
