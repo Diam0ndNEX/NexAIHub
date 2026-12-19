@@ -46,10 +46,58 @@ struct AskNexIntent: AppIntent {
 }
 
 struct NexShortcuts: AppShortcutsProvider {
+    // M21 phase 3 item 7: only ONE AppShortcutsProvider is allowed
+    // per app, so the M21 control shortcuts live here next to the
+    // M9 "Ask Nex AI" shortcut (their intents are in
+    // NexControlIntents.swift).
     static var appShortcuts: [AppShortcut] = [
         AppShortcut(intent: AskNexIntent(),
                     phrases: ["Ask \(.applicationName)"],
                     shortTitle: "Ask Nex AI",
-                    systemImageName: "sparkles")
+                    systemImageName: "sparkles"),
+        AppShortcut(
+            intent: LaptopStatusIntent(),
+            phrases: [
+                "What is the \(.applicationName) laptop status",
+                "\(.applicationName) laptop status",
+                "Laptop status"
+            ],
+            shortTitle: "Laptop status",
+            systemImageName: "laptopcomputer"),
+        AppShortcut(
+            intent: RestartBasaltIntent(),
+            phrases: [
+                "Restart Basalt with \(.applicationName)",
+                "\(.applicationName) restart Basalt",
+                "Restart Basalt"
+            ],
+            shortTitle: "Restart Basalt",
+            systemImageName: "arrow.clockwise"),
+        AppShortcut(
+            intent: RestartGatewayIntent(),
+            phrases: [
+                "Restart the Hermes gateway with \(.applicationName)",
+                "\(.applicationName) restart gateway",
+                "Restart Hermes gateway"
+            ],
+            shortTitle: "Restart gateway",
+            systemImageName: "arrow.clockwise.circle"),
+        AppShortcut(
+            intent: RunSpeedTestIntent(),
+            phrases: [
+                "Run a speed test with \(.applicationName)",
+                "\(.applicationName) speed test",
+                "Run speed test"
+            ],
+            shortTitle: "Speed test",
+            systemImageName: "speedometer"),
+        AppShortcut(
+            intent: RunSavedCommandIntent(),
+            phrases: [
+                "Run a command with \(.applicationName)",
+                "\(.applicationName) run command"
+            ],
+            shortTitle: "Run command",
+            systemImageName: "terminal")
     ]
 }

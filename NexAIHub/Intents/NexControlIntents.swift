@@ -224,53 +224,5 @@ struct RunSavedCommandIntent: AppIntent {
     }
 }
 
-// MARK: - Shortcuts
-
-struct NexAIAppShortcuts: AppShortcutsProvider {
-    static var appShortcuts: [AppShortcut] {
-        AppShortcut(
-            intent: LaptopStatusIntent(),
-            phrases: [
-                "What is the \(.applicationName) laptop status",
-                "\(.applicationName) laptop status",
-                "Laptop status"
-            ],
-            shortTitle: "Laptop status",
-            systemImageName: "laptopcomputer")
-        AppShortcut(
-            intent: RestartBasaltIntent(),
-            phrases: [
-                "Restart Basalt with \(.applicationName)",
-                "\(.applicationName) restart Basalt",
-                "Restart Basalt"
-            ],
-            shortTitle: "Restart Basalt",
-            systemImageName: "arrow.clockwise")
-        AppShortcut(
-            intent: RestartGatewayIntent(),
-            phrases: [
-                "Restart the Hermes gateway with \(.applicationName)",
-                "\(.applicationName) restart gateway",
-                "Restart Hermes gateway"
-            ],
-            shortTitle: "Restart gateway",
-            systemImageName: "arrow.clockwise.circle")
-        AppShortcut(
-            intent: RunSpeedTestIntent(),
-            phrases: [
-                "Run a speed test with \(.applicationName)",
-                "\(.applicationName) speed test",
-                "Run speed test"
-            ],
-            shortTitle: "Speed test",
-            systemImageName: "speedometer")
-        AppShortcut(
-            intent: RunSavedCommandIntent(),
-            phrases: [
-                "Run a command with \(.applicationName)",
-                "\(.applicationName) run command"
-            ],
-            shortTitle: "Run command",
-            systemImageName: "terminal")
-    }
-}
+// The App Shortcuts themselves live in NexShortcuts (AskNexIntent.swift):
+// only one AppShortcutsProvider conformance is allowed per app.
