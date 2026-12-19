@@ -549,3 +549,92 @@ models every field).
 `chat_template_kwargs` (e.g. `{"enable_thinking":true}` — the emergency
 chat's Thinking switch) and is forwarded to the model server as-is when a
 non-empty dict. `max_tokens` was already forwarded.
+
+## 18. Speed test + slowdown watch (M21 phase 3)
+
+`GET /v1/speedtest` ->
+```json
+{"running":false,"latest":<entry|null>,"error":null,
+ "history":[<entry>],"baseline_tps":41.2,"baseline_runs":10,
+ "slowdown":null,"prompt":"<the standard prompt>","max_tokens":96,
+ "daily":{"enabled":false,"at":""}}
+```
+Entry: `{"t":<epoch>,"ok":true,"model":<name>,"ttft_ms":<num>,
+"prompt_tps":<num|null>,"gen_tps":<num|null>,"prompt_tokens":<int>,
+"completion_tokens":<int>,"source":"wall"|"metrics","prompt":<text>}`.
+Measurement trusts Basalt's own `/metrics` when the test's request
+shows up there (`source:"metrics"`), wall-clock otherwise. History
+(≤100 entries) persists in `speedtests.json` in the data dir. The
+slowdown warning fires when the latest generation speed drops below
+70% of the median of the last ≤10 successful runs (≥3 required).
+
+`POST /v1/speedtest/run` (optional `{"prompt":...,"max_tokens":16..2048}`)
+-> `{"ok":true,"running":true,"message":...}`; 409-free: running twice
+answers `{"ok":false,"running":true,...}`. Poll `GET /v1/speedtest`.
+
+`POST /v1/speedtest/daily` `{"enabled":bool,"at":"HH:MM"}` ->
+`{"ok":true,"daily":{"enabled":...,"at":...}}`; a bad `at` is 400.
+Config keys: `speedtest_daily` (default false), `speedtest_daily_at`
+(default "09:30"). The bridge runs the test once per day at that
+local time when enabled.
+
+## 19. Watchdog (M21 phase 3)
+
+`GET /v1/watchdog` ->
+`{"enabled":false,"services":{"basalt":{"enabled":true,"max_restarts_per_hour":3},
+"hermes-gateway":{...}},"ram_alert_mb":1024}`.
+
+`POST /v1/watchdog` merges `{"enabled":bool,"services":{<id>:
+{"enabled":bool,"max_restarts_per_hour":1..20}},"ram_alert_mb":128..8192}`
+and persists to config.json. Behaviour: a watched service that stops
+without a phone action in the last 10 s is restarted (events hub +
+ntfy alert); the hourly cap stops a crash loop; a RAM alert fires
+once per crossing of `ram_alert_mb` (re-arms above 1.5×). Config
+keys: `watchdog_enabled` (default false), `watchdog_services`,
+`watchdog_ram_alert_mb` (default 1024). The bridge's own card is
+never watched. New event types on the stream: `watchdog`, `ram_low`.
+
+## 20. ntfy push (M21 phase 3)
+
+`GET /v1/ntfy` -> `{"enabled":false,"topic":"","configured":false,
+"honesty":"ntfy.sh is an outside server: it sees the alert text..."}`.
+`POST /v1/ntfy` `{"enabled":bool}` — enabling generates the topic
+once (`secrets.token_urlsafe(24)`), config.json only, never logged;
+disabling keeps the topic. `POST /v1/ntfy/test` ->
+`{"ok":bool,"message":...}` sends one test alert.
+
+Every alert-worthy event on the hub is forwarded when enabled:
+`service_state` ("X started/stopped"), `battery` (low / plugged in),
+`schedule_run` (result), `watchdog`, `ram_low`. The speed test's
+slowdown warning is sent directly. Config keys: `ntfy_enabled`
+(default false), `ntfy_topic`.
+
+## 21. Processes (M21 phase 3)
+
+`GET /v1/processes?limit=1..50` ->
+`{"processes":[{"pid":int,"name":str,"ram_mb":float,"cpu_pct":float}],
+"gpu":[{"pid":int,"name":str,"vram_mb":float}],"supported":bool}`.
+Top 30 by RAM (CPU% is a 1 s delta over the wall clock, per core),
+cached 5 s; the GPU list comes from `nvidia-smi --query-compute-apps`
+(empty when the tool is missing — not an error). Non-Windows:
+`supported:false`, empty lists.
+
+`POST /v1/processes/end` `{"pid":int}` -> `{"ok":bool,"pid":int,
+"message":...}` — `taskkill /PID n /T /F` (the app confirms first).
+
+## 22. Security (M21 phase 3)
+
+`GET /v1/security/devices` -> `{"devices":[{"id":<12-char hash
+prefix>,"name":str,"ip":str,"created":<epoch>,"last_used":<epoch|null>,
+"expires":<epoch>,"current":bool}]}` sorted by last-seen. The full
+token hash never leaves the laptop; `current` marks the device the
+request came from.
+
+`DELETE /v1/security/devices/<id>` -> `{"ok":true,"removed":<id>,
+"message":...}` (404 when nothing matches).
+
+`POST /v1/security/rotate` -> `{"ok":true,"token":***"removed":int,
+"message":...}`: the calling device gets a fresh token (the response
+is the only place it exists) and every other pairing is dropped —
+those devices pair again with a new PIN. The caller's OLD token dies
+with the rotation.

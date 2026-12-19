@@ -8,8 +8,8 @@ update the newest entry is shown once on first launch.
 
 M21 — the giant 3.0.0 update lands in phases; this entry grows with
 each phase and becomes the 3.0.0 entry at the release. Phase 0+1
-(full review + your bug list), then Phase 2 (making what exists
-better):
+(full review + your bug list), Phase 2 (making what exists better),
+then Phase 3 (new features):
 
 - Full review of the app and bridge: the code matched its docs; the
   real findings are the fixes below, plus a settle delay after
@@ -95,6 +95,38 @@ Phase 2 (making what exists better):
 - Under the hood: the engine forwards chat_template_kwargs (the
   thinking switch), the scheduler reloads schedules without a
   restart, and the bridge test suite grew to 253 checks.
+
+Phase 3 (new features), part 1 — the laptop side:
+
+- New: speed test + slowdown watch. The bridge can send one standard
+  prompt to the model and record how fast it reads prompts and
+  generates tokens (it trusts Basalt's own /metrics numbers when
+  Basalt was started by you, and measures wall-clock otherwise).
+  History is kept on the laptop; when generation speed drops below
+  70% of your usual value the bridge warns and suggests a Basalt
+  restart. An optional daily speed test at a set time.
+- New: watchdog. If Basalt or the Hermes gateway stops unexpectedly,
+  the bridge restarts it automatically — on/off per service, with a
+  max restarts per hour so a crash loop can't spin forever, and a
+  10-second grace so a stop you made from the phone is never "fixed"
+  by the watchdog. Alerts when available RAM stays under 1 GB.
+  All off by default; new config keys: "watchdog_enabled",
+  "watchdog_services", "watchdog_ram_alert_mb".
+- New: real push via ntfy (off by default). The bridge can publish
+  alerts to an ntfy.sh topic so they arrive even when the app is
+  closed. The topic is generated once — long and random — and lives
+  only in bridge/config.json; it acts like a password and is never
+  logged. ntfy.sh is an outside server and sees the alert text, so
+  keep alert texts short and free of secrets. New config keys:
+  "ntfy_enabled", "ntfy_topic".
+- New: processes. Top processes by RAM and CPU plus what is using
+  the GPU (nvidia-smi), and an "End process" action — for when RAM
+  runs low.
+- New: security endpoints. List paired devices (with last-seen
+  time), remove one, and "rotate token": every device is signed out
+  and pairs again with a new PIN; the phone that rotated keeps
+  working with a fresh token.
+- The bridge test suite grew to 303 checks.
 - Version: app and bridge move to 2.2.0 — an intermediate M21
   version; the milestone ends at 3.0.0.
 

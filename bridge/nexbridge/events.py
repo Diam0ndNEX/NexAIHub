@@ -33,7 +33,16 @@ class EventHub:
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self._subscribers: list[tuple[int, "queue.Queue[dict]"]] = []
+        self._observers: list = []
         self._next_id = 1
+
+    def add_observer(self, fn) -> None:
+        """M21: an observer is called with (event_type, payload) on
+        every published event — the bridge uses it to forward
+        alert-worthy events to ntfy. An observer exception never
+        breaks the fan-out."""
+        with self._lock:
+            self._observers.append(fn)
 
     def subscribe(self) -> tuple[int, "queue.Queue[dict]"]:
         q: "queue.Queue[dict]" = queue.Queue(maxsize=_MAX_QUEUE)
@@ -51,6 +60,7 @@ class EventHub:
     def publish(self, event_type: str, payload: dict) -> None:
         with self._lock:
             subscribers = list(self._subscribers)
+            observers = list(self._observers)
         event = {"event": event_type, "data": payload}
         for _, q in subscribers:
             try:
@@ -66,6 +76,11 @@ class EventHub:
                     q.put_nowait(event)
                 except queue.Full:
                     pass
+        for fn in observers:
+            try:
+                fn(event_type, payload)
+            except Exception:
+                pass  # an observer must never break the fan-out
 
     def subscriber_count(self) -> int:
         with self._lock:

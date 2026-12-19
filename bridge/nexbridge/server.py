@@ -36,13 +36,17 @@ from .modelspeed import SpeedMonitor
 from .netinfo import NetInfo
 from .pin import PinManager
 from .power import cancel_power, run_power, sleep_note, system_uptime_s
+from .processes import ProcessMonitor
+from .ntfy import NtfyClient
 from .ratelimit import RateLimiter
 from .scheduler import Scheduler
 from .services import (ServiceConflict, ServiceManager,
                        load_definitions)
+from .speedtest import SpeedTester, parse_hhmm
 from .store import Store
 from .sysinfo import Sampler
 from .termjobs import TerminalJobs
+from .watchdog import Watchdog
 
 
 class ApiError(Exception):
@@ -111,9 +115,46 @@ class Bridge:
             hub=self.events)
         self.scheduler = Scheduler(self.cfg_dir, hub=self.events,
                                    printer=self._print)
+        # M21 phase 3: ntfy push alerts (off by default; the topic is
+        # generated on first enable, config-only, never logged), the
+        # watchdog (auto-restart + RAM alert), the speed test +
+        # slowdown watch, and the process list.
+        self.ntfy = NtfyClient(cfg, save_cfg=self._save_cfg,
+                               printer=self._print)
+        self.processes = ProcessMonitor(printer=self._print)
+        self.speedtest = SpeedTester(
+            self.engine, cfg,
+            os.path.join(data_dir, "speedtests.json"),
+            metrics_url_provider=self._speed_metrics_url,
+            hub=self.events, ntfy=self.ntfy, printer=self._print)
+        self.watchdog = Watchdog(
+            cfg,
+            services_provider=lambda: self.services_list()["services"],
+            restart=self._watchdog_restart,
+            ram_provider=self.sampler.latest,
+            hub=self.events, ntfy=self.ntfy, printer=self._print)
+        self.watchdog._save = self._save_cfg
+        # Every alert-worthy event goes through the hub; this observer
+        # forwards them to ntfy when it is enabled (off by default).
+        self.events.add_observer(self._ntfy_alert)
         self._command_history: deque = deque(maxlen=50)
         self._pin_timer = None
         self._exiting = False
+
+    def _save_cfg(self) -> None:
+        """Persist config.json (ntfy topic, watchdog settings, ...)."""
+        path = self.cfg.get("_path")
+        if not path:
+            return
+        try:
+            save_config(path, self.cfg)
+        except OSError:
+            pass
+
+    def _watchdog_restart(self, service_id: str) -> None:
+        """The watchdog's restart callback: start the stopped service."""
+        self.services.action(service_id, "start")
+        self._print("[watchdog] started %s" % service_id)
 
     def _keepawake_enabled(self, value=None) -> bool:
         if value is not None:
@@ -241,6 +282,9 @@ class Bridge:
         self.speed.start()
         self.watcher.start()
         self.scheduler.start()
+        # M21 phase 3: watchdog loop + the daily speed-test timer.
+        self.watchdog.start()
+        self.speedtest.start_timer()
         self._pin_timer = threading.Thread(target=self._pin_loop,
                                            name="nex-pin", daemon=True)
         self._pin_timer.start()
@@ -369,11 +413,15 @@ class Bridge:
         if service_id == _BRIDGE_SERVICE_ID:
             return self._bridge_self_action(action)
         try:
-            return self.services.action(service_id, action,
-                                        stop_conflicts=stop_conflicts)
+            result = self.services.action(service_id, action,
+                                          stop_conflicts=stop_conflicts)
         except KeyError:
             raise ApiError(404, "not_found",
                            "no such service: %s" % service_id)
+        # M21 phase 3: the owner just acted — the watchdog must not
+        # read the resulting state change as a crash.
+        self.watchdog.note_user_action(service_id)
+        return result
 
     def _bridge_self_action(self, action: str) -> dict:
         """Stop/restart the bridge itself: answer first, then exit."""
@@ -736,6 +784,166 @@ class Bridge:
                             "nothing in the file matched services, "
                             "commands or schedules")}
 
+    # ------------------------------------- M21 phase 3: speed test
+
+    def speedtest_state(self) -> dict:
+        return self.speedtest.state()
+
+    def speedtest_run(self, body: dict) -> dict:
+        """POST /v1/speedtest/run: one standard prompt in the
+        background; the app polls GET /v1/speedtest while it runs."""
+        body = body if isinstance(body, dict) else {}
+        prompt = str(body.get("prompt") or "").strip() or None
+        max_tokens = 96
+        if body.get("max_tokens") is not None:
+            try:
+                max_tokens = max(16, min(2048, int(body["max_tokens"])))
+            except (TypeError, ValueError):
+                pass
+        if not self.speedtest.start(prompt=prompt, max_tokens=max_tokens):
+            return {"ok": False, "running": True,
+                    "message": "a speed test is already running"}
+        return {"ok": True, "running": True,
+                "message": "speed test started — poll /v1/speedtest"}
+
+    def speedtest_daily(self, body: dict) -> dict:
+        """POST /v1/speedtest/daily: the optional daily run."""
+        body = body if isinstance(body, dict) else {}
+        enabled = bool(body.get("enabled"))
+        at = str(body.get("at") or "").strip()
+        if at:
+            if parse_hhmm(at) is None:
+                raise ApiError(400, "bad_request",
+                               "at must be HH:MM (24 h)")
+            self.cfg["speedtest_daily_at"] = at
+        self.cfg["speedtest_daily"] = enabled
+        self._save_cfg()
+        return {"ok": True,
+                "daily": {"enabled": enabled,
+                          "at": str(self.cfg.get("speedtest_daily_at")
+                                    or "")}}
+
+    # -------------------------------------- M21 phase 3: watchdog
+
+    def watchdog_settings(self) -> dict:
+        return self.watchdog.settings()
+
+    def watchdog_update(self, body: dict) -> dict:
+        if not isinstance(body, dict):
+            raise ApiError(400, "bad_request", "body must be an object")
+        return self.watchdog.update(body)
+
+    # ------------------------------------------ M21 phase 3: ntfy
+
+    def _ntfy_alert(self, event_type: str, payload: dict) -> None:
+        """Event-hub observer: forward alert-worthy events to ntfy
+        (off by default — send() is a no-op while disabled). ntfy.sh
+        is an outside server that sees the text: keep it short and
+        free of secrets."""
+        if not isinstance(payload, dict):
+            return
+        if event_type == "service_state":
+            name = payload.get("name") or payload.get("id") or "service"
+            self.ntfy.send(
+                "Nex AI: service",
+                "%s %s." % (name,
+                            "started" if payload.get("running")
+                            else "stopped"))
+        elif event_type == "battery":
+            percent = payload.get("percent")
+            if payload.get("why") == "low_battery":
+                self.ntfy.send("Nex AI: battery low",
+                               "Battery is at %s%%." % percent,
+                               priority="high", tags="battery")
+            elif payload.get("why") in ("plugged_in", "on_battery"):
+                self.ntfy.send(
+                    "Nex AI: power",
+                    "Laptop %s." % ("plugged in" if payload.get("on_ac")
+                                    else "on battery"))
+        elif event_type == "schedule_run":
+            name = (payload.get("command_name")
+                    or payload.get("command_id") or "scheduled command")
+            self.ntfy.send(
+                "Nex AI: schedule",
+                "%s finished (%s)." % (
+                    name,
+                    "ok" if payload.get("ok")
+                    else "exit %s" % payload.get("exit_code")),
+                priority="default" if payload.get("ok") else "high")
+        elif event_type == "watchdog":
+            self.ntfy.send("Nex AI watchdog",
+                           str(payload.get("message") or "")[:300],
+                           priority="high", tags="dog,warning")
+        elif event_type == "ram_low":
+            available = payload.get("ram_available_mb")
+            if isinstance(available, (int, float)):
+                self.ntfy.send(
+                    "Nex AI: RAM is low",
+                    "Available RAM is %.1f GB, under the %s MB limit."
+                    % (available / 1024.0, payload.get("threshold_mb")),
+                    priority="high", tags="hourglass")
+
+    def ntfy_state(self) -> dict:
+        return self.ntfy.state()
+
+    def ntfy_set_enabled(self, body: dict) -> dict:
+        return self.ntfy.set_enabled(
+            bool((body if isinstance(body, dict) else {}).get("enabled")))
+
+    def ntfy_test(self) -> dict:
+        return self.ntfy.test()
+
+    # --------------------------------------- M21 phase 3: processes
+
+    def processes_top(self, limit: int) -> dict:
+        return self.processes.top(limit)
+
+    def process_end(self, body: dict) -> dict:
+        if not isinstance(body, dict):
+            raise ApiError(400, "bad_request", "body must be an object")
+        return self.processes.end(body.get("pid"))
+
+    # ---------------------------------------- M21 phase 3: security
+
+    def security_devices(self, current_token: str) -> dict:
+        """GET /v1/security/devices: paired devices with last-seen
+        time. Only hash prefixes leave the laptop — never a token."""
+        from .store import _token_hash
+        current_hash = _token_hash(str(current_token or ""))
+        devices = []
+        for entry in self.store.list_devices():
+            digest = str(entry.get("token") or "")
+            devices.append({
+                "id": digest[:12],
+                "name": entry.get("name") or "iPhone",
+                "ip": entry.get("ip") or "",
+                "created": entry.get("created"),
+                "last_used": entry.get("last_used"),
+                "expires": entry.get("expires"),
+                "current": hmac.compare_digest(digest, current_hash),
+            })
+        devices.sort(key=lambda d: d.get("last_used") or 0, reverse=True)
+        return {"devices": devices}
+
+    def security_remove(self, device_id: str) -> dict:
+        name = self.store.delete_by_hash_prefix(str(device_id or ""))
+        if name is None:
+            raise ApiError(404, "not_found", "no such paired device")
+        self.store.flush_pairings()
+        return {"ok": True, "removed": str(device_id),
+                "message": "removed %s" % (name or "the device")}
+
+    def security_rotate(self, current_token: str) -> dict:
+        """POST /v1/security/rotate: every other device is signed
+        out; this phone gets a fresh token and keeps working."""
+        new_token, removed = self.store.rotate_tokens(
+            str(current_token or ""))
+        self.store.flush_pairings()
+        return {"ok": True, "token": new_token, "removed": removed,
+                "message": ("token rotated — %d other device(s) were "
+                            "signed out; they pair again with a new "
+                            "PIN, this phone keeps working" % removed)}
+
     # ----------------------------------------------------------- chat jobs
 
     def _default_model(self) -> str:
@@ -789,6 +997,8 @@ _MAX_BODY_BYTES = 25 * 1024 * 1024
 class Handler(BaseHTTPRequestHandler):
     server_version = "NexBridge/" + VERSION
     protocol_version = "HTTP/1.1"
+    # The token the current request presented (set by authorized()).
+    _presented_token: str = ""
 
     def setup(self) -> None:
         super().setup()
@@ -820,6 +1030,9 @@ class Handler(BaseHTTPRequestHandler):
         if not header.startswith("Bearer "):
             return False
         token = header[7:].strip()
+        # Remember which token the caller used: the security routes
+        # need it to mark "this device" and to rotate around it.
+        self._presented_token = token
         if hmac.compare_digest(token, str(self.bridge.cfg.get("token", ""))):
             return True
         # Tokens issued by /v1/pair live in the pairing store.
@@ -1067,6 +1280,44 @@ class Handler(BaseHTTPRequestHandler):
             if not isinstance(body, dict):
                 raise ApiError(400, "bad_request", "body must be an object")
             self.send_json(200, bridge.backup_import(body))
+        # --------------------------------- speed test (M21 phase 3)
+        elif method == "GET" and path == "/v1/speedtest":
+            self.send_json(200, bridge.speedtest_state())
+        elif method == "POST" and path == "/v1/speedtest/run":
+            self.send_json(200, bridge.speedtest_run(self.read_body()))
+        elif method == "POST" and path == "/v1/speedtest/daily":
+            self.send_json(200, bridge.speedtest_daily(self.read_body()))
+        # ------------------------------------ watchdog (M21 phase 3)
+        elif method == "GET" and path == "/v1/watchdog":
+            self.send_json(200, bridge.watchdog_settings())
+        elif method == "POST" and path == "/v1/watchdog":
+            self.send_json(200, bridge.watchdog_update(self.read_body()))
+        # --------------------------------------- ntfy (M21 phase 3)
+        elif method == "GET" and path == "/v1/ntfy":
+            self.send_json(200, bridge.ntfy_state())
+        elif method == "POST" and path == "/v1/ntfy":
+            self.send_json(200, bridge.ntfy_set_enabled(self.read_body()))
+        elif method == "POST" and path == "/v1/ntfy/test":
+            self.send_json(200, bridge.ntfy_test())
+        # ------------------------------------ processes (M21 phase 3)
+        elif method == "GET" and path == "/v1/processes":
+            try:
+                limit = max(1, min(50, int(query.get("limit", "15"))))
+            except ValueError:
+                limit = 15
+            self.send_json(200, bridge.processes_top(limit))
+        elif method == "POST" and path == "/v1/processes/end":
+            self.send_json(200, bridge.process_end(self.read_body()))
+        # ------------------------------------- security (M21 phase 3)
+        elif method == "GET" and path == "/v1/security/devices":
+            self.send_json(200, bridge.security_devices(
+                self._presented_token or ""))
+        elif method == "DELETE" and path.startswith("/v1/security/devices/"):
+            self.send_json(200, bridge.security_remove(
+                path[len("/v1/security/devices/"):]))
+        elif method == "POST" and path == "/v1/security/rotate":
+            self.send_json(200, bridge.security_rotate(
+                self._presented_token or ""))
         # --------------------------------------- model speed (M19)
         elif method == "GET" and path == "/v1/model/speed":
             self.send_json(200, {

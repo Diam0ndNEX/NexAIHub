@@ -72,6 +72,23 @@ def default_config() -> dict:
         # the owner's "Start Basalt.bat" started Basalt. Empty = derive
         # it from llamacpp_url (http://127.0.0.1:8080/v1 -> /metrics).
         "basalt_metrics_url": "",
+        # M21 phase 3: push alerts via ntfy.sh (off by default). The
+        # topic acts like a password: it is generated once, long and
+        # random, stored here only, and never written to the log.
+        "ntfy_enabled": False,
+        "ntfy_topic": "",
+        # M21 phase 3: watchdog — auto-restart services that stop
+        # unexpectedly (per-service on/off, capped restarts per hour)
+        # and alert when available RAM stays under the threshold.
+        "watchdog_enabled": False,
+        "watchdog_services": {
+            "basalt": {"enabled": True, "max_restarts_per_hour": 3},
+            "hermes-gateway": {"enabled": True, "max_restarts_per_hour": 3},
+        },
+        "watchdog_ram_alert_mb": 1024,
+        # M21 phase 3: the speed test's history + optional daily run.
+        "speedtest_daily": False,
+        "speedtest_daily_at": "09:30",
     }
 
 

@@ -156,6 +156,52 @@ class Store:
         with self._lock:
             return [{"token": k, **v} for k, v in self.pairings.items()]
 
+    def delete_by_hash_prefix(self, prefix: str) -> str | None:
+        """M21 phase 3 (security page): remove the pairing whose token
+        hash starts with ``prefix`` (the app addresses devices by a
+        12-char hash prefix — the full hash never leaves the laptop).
+        Returns the device name, None when nothing matched."""
+        prefix = str(prefix or "").strip()
+        if not prefix:
+            return None
+        with self._lock:
+            matches = [k for k in self.pairings if k.startswith(prefix)]
+            if len(matches) != 1:
+                return None
+            name = str(self.pairings[matches[0]].get("name") or "")
+            del self.pairings[matches[0]]
+            self._save("pairings")
+            return name
+
+    def rotate_tokens(self, current_token: str) -> tuple[str, int]:
+        """M21 phase 3 (security page): issue a fresh token for the
+        calling device and drop every other pairing. Returns
+        (new_token, removed_count). When the caller used the config
+        token (not a pairing), nothing is kept and a fresh pairing is
+        issued."""
+        want = _token_hash(str(current_token or ""))
+        with self._lock:
+            kept = None
+            for key in list(self.pairings):
+                if hmac.compare_digest(key, want):
+                    kept = key
+                    break
+            kept_name = (str(self.pairings[kept].get("name") or "iPhone")
+                         if kept else "iPhone")
+            removed = 0
+            for key in list(self.pairings):
+                if key != kept:
+                    del self.pairings[key]
+                    removed += 1
+            if kept is not None:
+                # The caller's OLD entry is replaced by the fresh token
+                # issued below — rotation means the old token dies.
+                del self.pairings[kept]
+            self._save("pairings")
+        if kept is None:
+            return self.issue_token("iPhone", "", 365), removed
+        return self.issue_token(kept_name, "", 365), removed
+
     # --------------------------------------------------------- conversations
 
     def create_conversation(self, title: str = "New chat") -> dict:

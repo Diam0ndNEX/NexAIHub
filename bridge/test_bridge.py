@@ -914,6 +914,262 @@ def m21_unit_tests() -> None:
     shutil.rmtree(tmp3, ignore_errors=True)
 
 
+def m21_p3_unit_tests() -> None:
+    """M21 phase 3 pure-logic checks: speed test math, watchdog,
+    ntfy, process parsing, store rotation. No server needed."""
+    from nexbridge.ntfy import NtfyClient
+    from nexbridge.processes import parse_gpu_csv, parse_process_csv
+    from nexbridge.speedtest import (SpeedTester, median_tps, parse_hhmm,
+                                     slowdown)
+    from nexbridge.store import Store, _token_hash
+    from nexbridge.watchdog import Watchdog
+
+    # --- speed test math -------------------------------------------------
+    check("speedtest: parse_hhmm",
+          parse_hhmm("09:30") == (9, 30) and parse_hhmm("25:00") is None
+          and parse_hhmm("noon") is None and parse_hhmm("") is None)
+    entries = [{"gen_tps": 40.0}, {"gen_tps": 42.0}, {"gen_tps": 41.0}]
+    check("speedtest: median of the last runs",
+          median_tps(entries) == 41.0)
+    check("speedtest: baseline needs 3 runs",
+          median_tps(entries[:2]) is None)
+    warn = slowdown(20.0, 40.0)
+    check("speedtest: 50% of usual -> slowdown warning",
+          warn is not None and warn["ratio"] == 0.5
+          and warn["suggest_restart"] is True
+          and "restart" in warn["message"], str(warn))
+    check("speedtest: 80% of usual -> no warning",
+          slowdown(32.0, 40.0) is None)
+    check("speedtest: unknown baseline -> no warning",
+          slowdown(20.0, None) is None)
+
+    # --- SpeedTester end to end with a stub engine ------------------------
+    class StubEngine:
+        def default_model(self):
+            return "stub-model"
+
+        def chat_stream(self, model, messages, params, should_stop=None):
+            yield {"c": "one ", "r": None}
+            time.sleep(0.05)
+            yield {"c": "two", "r": None,
+                   "usage": {"prompt_tokens": 12, "completion_tokens": 2},
+                   "timings": {"predicted_per_second": 55.0}}
+
+    td = tempfile.mkdtemp(prefix="nexai-m21-p3-")
+    tester = SpeedTester(StubEngine(), {}, os.path.join(td, "st.json"),
+                         metrics_url_provider=lambda: None)
+    entry = tester.run()
+    check("speedtest: stub run records timings-driven speed",
+          entry.get("ok") is True and entry.get("gen_tps") == 55.0
+          and entry.get("prompt_tokens") == 12
+          and entry.get("source") == "wall", str(entry)[:200])
+    state = tester.state()
+    check("speedtest: state exposes history + daily settings",
+          state["running"] is False and len(state["history"]) == 1
+          and state["baseline_tps"] is None   # needs 3 runs
+          and state["daily"]["enabled"] is False, str(state)[:240])
+    shutil.rmtree(td, ignore_errors=True)
+
+    # --- ntfy --------------------------------------------------------------
+    sent = []
+
+    class FakeOpener:
+        def __call__(self, req, timeout=None):
+            sent.append(req)
+
+            class _Resp:
+                status = 200
+
+                def __enter__(self):
+                    return self
+
+                def __exit__(self, *args):
+                    return False
+            return _Resp()
+
+    cfg = {"ntfy_enabled": False, "ntfy_topic": ""}
+    ntfy = NtfyClient(cfg, opener=FakeOpener())
+    check("ntfy: off by default, no topic",
+          ntfy.state()["enabled"] is False and ntfy.state()["topic"] == "")
+    ntfy.set_enabled(True)
+    topic = cfg["ntfy_topic"]
+    check("ntfy: enabling generates a long random topic",
+          len(topic) >= 32)
+    ok = ntfy.send("Title here", "Body text", priority="high", tags="x")
+    check("ntfy: send posts to the topic URL with headers",
+          ok is True and len(sent) == 1
+          and ("ntfy.sh/" + topic) in sent[0].full_url
+          and sent[0].get_header("Title") == "Title here"
+          and sent[0].get_header("Priority") == "high",
+          sent[0].full_url if sent else "nothing sent")
+    res = ntfy.test()
+    check("ntfy: test alert goes through", res["ok"] is True)
+    ntfy.set_enabled(False)
+    check("ntfy: disabled -> send is a no-op",
+          ntfy.send("x", "y") is False)
+
+    # --- watchdog ------------------------------------------------------------
+    cards = [{"id": "basalt", "name": "B", "running": True},
+             {"id": "bridge", "name": "bridge", "running": True}]
+    wcfg = {"watchdog_enabled": True,
+            "watchdog_services": {"basalt": {"enabled": True,
+                                             "max_restarts_per_hour": 1}},
+            "watchdog_ram_alert_mb": 1024}
+    restarted = []
+    wd = Watchdog(wcfg, lambda: cards,
+                  lambda sid: restarted.append(sid),
+                  ram_provider=lambda: {"ram_available_mb": 5000})
+    wd.tick()                       # first sight: nothing happens
+    cards[0]["running"] = False     # unexpected stop
+    actions = wd.tick()
+    check("watchdog: unexpected stop -> auto-restart",
+          restarted == ["basalt"]
+          and any(a["action"] == "auto-restart" for a in actions),
+          str((restarted, actions)))
+    cards[0]["running"] = True      # the restart "worked"
+    wd.tick()                       # records it running again
+    cards[0]["running"] = False     # dies again: the cap stops the loop
+    restarted.clear()
+    actions = wd.tick()
+    check("watchdog: the hourly cap stops the loop",
+          restarted == []
+          and not any(a["action"] == "auto-restart" for a in actions),
+          str((restarted, actions)))
+    cards[0]["running"] = True
+    wd.tick()
+    cards[0]["running"] = False
+    wd.note_user_action("basalt")   # the owner stopped it by hand
+    restarted.clear()
+    wd.tick()
+    check("watchdog: a recent owner action is not a crash",
+          restarted == [], str(restarted))
+    # The bridge card is never watched (restarting it would restart
+    # the watchdog itself).
+    cards_b = [{"id": "bridge", "name": "bridge", "running": True},
+               {"id": "gw", "name": "GW", "running": True}]
+    wcfg_b = {"watchdog_enabled": True,
+              "watchdog_services": {"bridge": {"enabled": True,
+                                               "max_restarts_per_hour": 5}},
+              "watchdog_ram_alert_mb": 1024}
+    wd_b = Watchdog(wcfg_b, lambda: cards_b,
+                    lambda sid: restarted.append(sid),
+                    ram_provider=lambda: None)
+    wd_b.tick()
+    cards_b[0]["running"] = False
+    restarted.clear()
+    wd_b.tick()
+    check("watchdog: the bridge card is never restarted by the watchdog",
+          restarted == [], str(restarted))
+    # RAM alert once per crossing
+    wd2 = Watchdog(wcfg, lambda: [], lambda sid: None,
+                   ram_provider=lambda: {"ram_available_mb": 500})
+    acts = wd2.tick()
+    check("watchdog: low RAM alerts once",
+          any(a["action"] == "ram-low" for a in acts)
+          and not any(a["action"] == "ram-low" for a in wd2.tick()))
+    wd3 = Watchdog({"watchdog_enabled": False, "watchdog_services": {}},
+                   lambda: [], lambda sid: None)
+    check("watchdog: disabled -> tick does nothing", wd3.tick() == [])
+
+    # --- process parsing ------------------------------------------------------
+    csv_text = ('"id","name","ram_mb","cpu_pct"\r\n'
+                '"4242","basalt.exe","8123.4","12.5"\r\n'
+                '"1","System","100.0","0.1"\r\n')
+    parsed = parse_process_csv(csv_text)
+    check("processes: CSV parsed into public entries",
+          len(parsed) == 2 and parsed[0]["pid"] == 4242
+          and parsed[0]["ram_mb"] == 8123.4 and parsed[0]["cpu_pct"] == 12.5,
+          str(parsed))
+    check("processes: broken rows are skipped",
+          parse_process_csv('"id","name","ram_mb","cpu_pct"\r\n'
+                            '"x","bad","y","z"\r\n') == [])
+    gpu = parse_gpu_csv("25508, basalt.exe, 7480\n1, other-app, 12\n")
+    check("processes: nvidia-smi CSV parsed",
+          len(gpu) == 2 and gpu[0]["pid"] == 25508
+          and gpu[0]["vram_mb"] == 7480.0, str(gpu))
+
+    # --- store: device removal + token rotation (security page) -------------
+    td2 = tempfile.mkdtemp(prefix="nexai-m21-store-")
+    store = Store(td2)
+    tok_a = store.issue_token("Phone A", "10.0.0.1", 365)
+    tok_b = store.issue_token("Phone B", "10.0.0.2", 365)
+    hash_a = _token_hash(tok_a)
+    removed = store.delete_by_hash_prefix(hash_a[:12])
+    check("store: delete by hash prefix",
+          removed == "Phone A" and not store.check_token(tok_a)
+          and store.check_token(tok_b))
+    new_tok, n_removed = store.rotate_tokens(tok_b)
+    check("store: rotate keeps the caller, drops the rest",
+          n_removed == 0 and store.check_token(new_tok)
+          and new_tok != tok_b)
+    tok_c = store.issue_token("Phone C", "", 365)
+    new_tok2, n2 = store.rotate_tokens(tok_c)
+    check("store: rotate signs out the other devices",
+          n2 == 1 and not store.check_token(new_tok)
+          and store.check_token(new_tok2))
+    shutil.rmtree(td2, ignore_errors=True)
+
+    # --- event hub observer -> ntfy forwarder -------------------------------
+    from nexbridge.events import EventHub
+    from nexbridge.server import Bridge
+
+    hub = EventHub()
+    seen = []
+    hub.add_observer(lambda t, p: seen.append((t, p)))
+
+    def bad_observer(t, p):
+        raise ValueError("boom")
+    hub.add_observer(bad_observer)
+    hub.publish("x", {"a": 1})
+    check("events: observers run; one that raises never breaks fan-out",
+          seen == [("x", {"a": 1})])
+
+    class FakeNtfySink:
+        def __init__(self):
+            self.sent = []
+
+        def send(self, title, message, priority="default", tags=None):
+            self.sent.append((title, message, priority))
+            return True
+
+    class _Holder:
+        pass
+    holder = _Holder()
+    holder.ntfy = FakeNtfySink()
+    Bridge._ntfy_alert(holder, "service_state",
+                       {"name": "Basalt", "running": False})
+    check("ntfy forwarder: service stopped -> short alert",
+          holder.ntfy.sent
+          and holder.ntfy.sent[0][0] == "Nex AI: service"
+          and holder.ntfy.sent[0][1] == "Basalt stopped.",
+          str(holder.ntfy.sent))
+    Bridge._ntfy_alert(holder, "battery",
+                       {"why": "low_battery", "percent": 12})
+    check("ntfy forwarder: low battery -> high priority",
+          holder.ntfy.sent[-1] == ("Nex AI: battery low",
+                                   "Battery is at 12%.", "high"),
+          str(holder.ntfy.sent[-1]))
+    Bridge._ntfy_alert(holder, "schedule_run",
+                       {"command_name": "Backup", "ok": True,
+                        "exit_code": 0})
+    check("ntfy forwarder: schedule result -> alert",
+          holder.ntfy.sent[-1][0] == "Nex AI: schedule"
+          and "Backup finished (ok)" in holder.ntfy.sent[-1][1],
+          str(holder.ntfy.sent[-1]))
+    Bridge._ntfy_alert(holder, "watchdog", {"message": "basalt restarted"})
+    check("ntfy forwarder: watchdog event -> alert",
+          holder.ntfy.sent[-1][0] == "Nex AI watchdog")
+    Bridge._ntfy_alert(holder, "ram_low",
+                       {"ram_available_mb": 512.0, "threshold_mb": 1024})
+    check("ntfy forwarder: RAM low -> alert",
+          holder.ntfy.sent[-1][0] == "Nex AI: RAM is low"
+          and "0.5 GB" in holder.ntfy.sent[-1][1],
+          str(holder.ntfy.sent[-1]))
+    Bridge._ntfy_alert(holder, "unrelated_event", {"x": 1})
+    check("ntfy forwarder: unknown events are ignored",
+          holder.ntfy.sent[-1][0] == "Nex AI: RAM is low")
+
+
 def call(method: str, path: str, token: str | None = None, body=None, timeout=60):
     headers = {}
     if token:
@@ -1036,6 +1292,7 @@ def main() -> int:
     m17_unit_tests()
     m20_unit_tests()
     m21_unit_tests()
+    m21_p3_unit_tests()
 
     # Fresh, ISOLATED data dir. It must NOT be bridge/data: that is the
     # real bridge's store dir, and its pairings.json holds the phone's
@@ -1830,7 +2087,16 @@ def main() -> int:
         check("bridge self-restart accepted",
               status_code == 200 and selfrestart.get("ok") is True,
               str(selfrestart)[:200])
-        back = wait_ping(proc, None, timeout=20) is not None
+        # The old copy exits on its own (~0.8 s after answering). The
+        # new hidden copy needs the script's 2 s sleep plus Python
+        # startup. Wait for the OLD process to be gone first, otherwise
+        # the ping below hits the dying old bridge and the next request
+        # lands in the gap before the new copy binds the port.
+        try:
+            proc.wait(timeout=15)
+        except subprocess.TimeoutExpired:
+            pass
+        back = wait_ping(proc, None, timeout=25) is not None
         check("bridge is back after its self-restart", back)
         status_code, st = call("GET", "/v1/status", token)
         check("token survives the self-restart too",
@@ -1844,6 +2110,128 @@ def main() -> int:
                     spawned_pids.append(card["pid"])
         except OSError:
             pass
+
+        # --- M21 phase 3: speed test ---------------------------------------
+        status_code, speedst = call("GET", "/v1/speedtest", token)
+        check("GET /v1/speedtest shape",
+              status_code == 200 and speedst.get("running") is False
+              and isinstance(speedst.get("history"), list)
+              and isinstance(speedst.get("daily"), dict)
+              and speedst.get("prompt"),
+              str(speedst)[:200])
+        status_code, st_run = call("POST", "/v1/speedtest/run", token, {})
+        check("POST /v1/speedtest/run starts",
+              status_code == 200 and st_run.get("ok") is True,
+              str(st_run)[:160])
+        st_done = {}
+        for _ in range(80):
+            time.sleep(0.25)
+            _c, st_done = call("GET", "/v1/speedtest", token)
+            if st_done.get("running") is False and st_done.get("latest"):
+                break
+        check("speed test finishes with measured speeds",
+              st_done.get("running") is False
+              and (st_done.get("latest") or {}).get("gen_tps") is not None
+              and len(st_done.get("history", [])) >= 1,
+              str(st_done)[:240])
+        status_code, st_daily = call("POST", "/v1/speedtest/daily", token,
+                                     {"enabled": True, "at": "09:30"})
+        check("daily speed test setting",
+              status_code == 200
+              and st_daily.get("daily", {}).get("enabled") is True
+              and st_daily.get("daily", {}).get("at") == "09:30",
+              str(st_daily)[:160])
+        status_code, _st_bad = call("POST", "/v1/speedtest/daily", token,
+                                    {"enabled": True, "at": "25:99"})
+        check("daily with a bad time -> 400", status_code == 400)
+        call("POST", "/v1/speedtest/daily", token, {"enabled": False})
+
+        # --- M21 phase 3: watchdog ----------------------------------------
+        status_code, wd = call("GET", "/v1/watchdog", token)
+        check("GET /v1/watchdog shape",
+              status_code == 200 and wd.get("enabled") is False
+              and isinstance(wd.get("services"), dict)
+              and wd.get("ram_alert_mb") == 1024, str(wd)[:200])
+        status_code, wdup = call("POST", "/v1/watchdog", token,
+                                 {"enabled": True,
+                                  "services": {"basalt": {"enabled": True,
+                                                          "max_restarts_per_hour": 2}},
+                                  "ram_alert_mb": 512})
+        check("POST /v1/watchdog persists",
+              status_code == 200 and wdup.get("enabled") is True
+              and wdup.get("ram_alert_mb") == 512
+              and wdup.get("services", {}).get("basalt", {})
+              .get("max_restarts_per_hour") == 2, str(wdup)[:240])
+        status_code, wd2 = call("GET", "/v1/watchdog", token)
+        check("watchdog settings survive a read-back",
+              status_code == 200 and wd2.get("enabled") is True
+              and wd2.get("ram_alert_mb") == 512)
+
+        # --- M21 phase 3: ntfy ----------------------------------------------
+        status_code, ntfy_st = call("GET", "/v1/ntfy", token)
+        check("GET /v1/ntfy (off by default)",
+              status_code == 200 and ntfy_st.get("enabled") is False
+              and ntfy_st.get("topic") == ""
+              and "ntfy.sh" in ntfy_st.get("honesty", ""),
+              str(ntfy_st)[:200])
+        status_code, ntfy_on = call("POST", "/v1/ntfy", token,
+                                    {"enabled": True})
+        check("enabling ntfy generates a long random topic",
+              status_code == 200 and ntfy_on.get("enabled") is True
+              and len(ntfy_on.get("topic", "")) >= 32,
+              str(ntfy_on)[:160])
+        status_code, ntfy_test = call("POST", "/v1/ntfy/test", token)
+        check("ntfy test answers with a plain-word result",
+              status_code == 200
+              and isinstance(ntfy_test.get("ok"), bool)
+              and isinstance(ntfy_test.get("message"), str),
+              str(ntfy_test)[:160])
+        status_code, ntfy_off = call("POST", "/v1/ntfy", token,
+                                     {"enabled": False})
+        check("ntfy turns off again (topic kept)",
+              status_code == 200 and ntfy_off.get("enabled") is False
+              and ntfy_off.get("topic") == ntfy_on.get("topic"))
+
+        # --- M21 phase 3: processes -----------------------------------------
+        status_code, procs = call("GET", "/v1/processes?limit=5", token)
+        check("GET /v1/processes shape",
+              status_code == 200
+              and isinstance(procs.get("processes"), list)
+              and isinstance(procs.get("gpu"), list)
+              and isinstance(procs.get("supported"), bool)
+              and len(procs["processes"]) <= 5, str(procs)[:200])
+        status_code, pend = call("POST", "/v1/processes/end", token,
+                                 {"pid": 0})
+        check("ending pid 0 is refused",
+              status_code == 200 and pend.get("ok") is False,
+              str(pend)[:160])
+
+        # --- M21 phase 3: security page --------------------------------------
+        status_code, devs = call("GET", "/v1/security/devices", token)
+        check("GET /v1/security/devices shows this device",
+              status_code == 200
+              and any(d.get("current") is True
+                      for d in devs.get("devices", []))
+              and all("token" not in d
+                      for d in devs.get("devices", [])),
+              str(devs)[:240])
+        status_code, rot = call("POST", "/v1/security/rotate", token)
+        check("rotate keeps this device, signs out the rest",
+              status_code == 200 and rot.get("ok") is True
+              and bool(rot.get("token")), str(rot)[:200])
+        token = rot.get("token", token)
+        status_code, devs2 = call("GET", "/v1/security/devices", token)
+        check("the new token is this device",
+              status_code == 200
+              and any(d.get("current") is True
+                      for d in devs2.get("devices", [])))
+        dev_id = next((d["id"] for d in devs2.get("devices", [])
+                       if d.get("current")), "")
+        status_code, devdel = call("DELETE",
+                                   "/v1/security/devices/" + dev_id, token)
+        check("remove a paired device",
+              status_code == 200 and devdel.get("ok") is True,
+              str(devdel)[:160])
     finally:
         proc.terminate()
         try:
