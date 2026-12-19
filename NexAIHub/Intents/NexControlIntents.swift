@@ -1,6 +1,12 @@
 import AppIntents
 import Foundation
 
+/// `.result(dialog:)` takes an IntentDialog: string literals convert
+/// automatically, but computed strings need this explicit wrapper.
+private func intentDialog(_ text: String) -> IntentDialog {
+    IntentDialog(stringLiteral: text)
+}
+
 // MARK: - Shared bridge access for App Intents (M21 phase 3 item 7)
 
 /// App Intents run outside the app's UI. They read the same stored
@@ -80,7 +86,8 @@ struct LaptopStatusIntent: AppIntent {
                 parts.append(String(format: "Battery %.0f percent, %@",
                                     percent, power))
             }
-            return .result(dialog: parts.joined(separator: ". ") + ".")
+            return .result(dialog: intentDialog(
+                parts.joined(separator: ". ") + "."))
         } catch {
             return .result(dialog: "Could not read the laptop's status: \(error.localizedDescription)")
         }
@@ -101,7 +108,8 @@ struct RestartBasaltIntent: AppIntent {
         do {
             let result = try await client.serviceAction(id: "basalt",
                                                         action: "restart")
-            return .result(dialog: result.message ?? "Basalt restart requested.")
+            return .result(dialog: intentDialog(
+                result.message ?? "Basalt restart requested."))
         } catch {
             return .result(dialog: "Restarting Basalt failed: \(error.localizedDescription)")
         }
@@ -122,8 +130,8 @@ struct RestartGatewayIntent: AppIntent {
         do {
             let result = try await client.serviceAction(id: "hermes-gateway",
                                                         action: "restart")
-            return .result(dialog: result.message
-                ?? "Hermes gateway restart requested.")
+            return .result(dialog: intentDialog(
+                result.message ?? "Hermes gateway restart requested."))
         } catch {
             return .result(dialog: "Restarting the gateway failed: \(error.localizedDescription)")
         }
@@ -161,7 +169,7 @@ struct RunSpeedTestIntent: AppIntent {
                 if let slowdown = state.slowdown {
                     message += " \(slowdown.message ?? "The model is slower than usual.")"
                 }
-                return .result(dialog: message)
+                return .result(dialog: intentDialog(message))
             }
             return .result(dialog: "The speed test finished but recorded no numbers: \(state.error ?? "see the app").")
         } catch {
@@ -204,9 +212,10 @@ struct RunSavedCommandIntent: AppIntent {
                 let head = (result.output ?? "")
                     .trimmingCharacters(in: .whitespacesAndNewlines)
                 let snippet = head.count > 300 ? String(head.prefix(300)) + "…" : head
-                return .result(dialog: snippet.isEmpty
-                    ? "\"\(command.name)\" finished with no output."
-                    : "\"\(command.name)\" finished: \(snippet)")
+                return .result(dialog: intentDialog(
+                    snippet.isEmpty
+                        ? "\"\(command.name)\" finished with no output."
+                        : "\"\(command.name)\" finished: \(snippet)"))
             }
             return .result(dialog: "\"\(command.name)\" exited with code \(result.exitCode.map(String.init) ?? "?").")
         } catch {

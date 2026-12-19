@@ -64,7 +64,7 @@ struct LogViewerView: View {
             }
             .navigationTitle("\(serviceName) log")
             .navigationBarTitleDisplayMode(.inline)
-            .searchable(text: $search, placement: .navbarDrawer,
+            .searchable(text: $search, placement: .navigationBarDrawer,
                        prompt: "Search the log")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
