@@ -1,3 +1,3 @@
 """Nex Bridge package - the laptop-side server for Nex AI Hub."""
 
-VERSION = "2.2.0"
+VERSION = "3.0.0"

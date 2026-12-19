@@ -152,11 +152,11 @@ struct TerminalView: View {
                             // intercepted with onKeyPress; the
                             // "Command history" sheet is the
                             // guaranteed path either way.
-                            .onKeyPress(.upArrow) { _ in
+                            .onKeyPress(.upArrow) {
                                 moveHistory(up: true)
                                 return .handled
                             }
-                            .onKeyPress(.downArrow) { _ in
+                            .onKeyPress(.downArrow) {
                                 moveHistory(up: false)
                                 return .handled
                             }

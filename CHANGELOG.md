@@ -4,12 +4,13 @@ Plain lines for you as the user — newest version first. This same file
 is bundled into the app: Settings > What's new shows it, and after an
 update the newest entry is shown once on first launch.
 
-## 2.2.0 - 2026-12-19
+## 3.0.0 - 2026-12-19
 
-M21 — the giant 3.0.0 update lands in phases; this entry grows with
-each phase and becomes the 3.0.0 entry at the release. Phase 0+1
-(full review + your bug list), Phase 2 (making what exists better),
-then Phase 3 (new features):
+M21 — the giant update, now released. App and bridge are both 3.0.0.
+It landed in phases (each phase committed, CI-checked and logged
+under an intermediate 2.2.0); this is the consolidated 3.0.0 entry:
+Phase 0+1 (full review + your bug list), Phase 2 (making what exists
+better), then Phase 3 (new features):
 
 - Full review of the app and bridge: the code matched its docs; the
   real findings are the fixes below, plus a settle delay after
@@ -127,8 +128,9 @@ Phase 3 (new features), part 1 — the laptop side:
   and pairs again with a new PIN; the phone that rotated keeps
   working with a fresh token.
 - The bridge test suite grew to 303 checks.
-- Version: app and bridge move to 2.2.0 — an intermediate M21
-  version; the milestone ends at 3.0.0.
+- Version: app and bridge are 3.0.0. (The M21 phases shipped under
+  an intermediate 2.2.0 so every commit stayed CI-consistent; this
+  is the release.)
 
 Phase 3 (new features), part 2 — the app side:
 
@@ -166,14 +168,20 @@ Phase 3 (new features), part 2 — the app side:
   all stored in the laptop's config.
 - Settings > Alerts gained a "Watchdog restarts + low RAM" toggle,
   and the alerts text now points at ntfy for a closed app.
-- Fixed: command history with a hardware keyboard on iOS (the
-  movement type that worked on macOS is not nameable there).
+- Fixed: command history with a hardware keyboard on iOS
+  (onMoveCommand is macOS-only; the arrow keys are intercepted with
+  onKeyPress, and the "Command history" menu is the guaranteed path
+  either way).
 - New: home-screen widget ("Nex AI status"): model ready or not with
   the latest speed, RAM available and battery. The widget cannot
   reach the laptop itself, so the app writes a snapshot to the shared
   App Group container when it launches and whenever it goes to the
   background; the widget shows when that snapshot is stale. It needs
   the app to have been opened at least once.
+- Docs: BRIDGE_API.md gained the new contract sections (speed test +
+  slowdown watch, watchdog, ntfy, processes, security/rotate,
+  chat_template_kwargs), docs/connect.md covers the startup task,
+  and PROGRESS.md records the milestone.
 
 ## 2.1.0 - 2026-12-19
 
