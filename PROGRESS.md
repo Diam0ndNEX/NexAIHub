@@ -371,6 +371,26 @@ start/stop/restart, commands, terminal, emergency chat) and the first
 real pairing with the new app build. Option B (VS Code tunnel in a
 WKWebView) stays deferred per docs/code-section-design.md.
 
+**Fix 2.0.1 (2026-12-19, same day):** the owner reported the LAN scan
+logging `BAD URL` for every host and that pairing has NEVER worked on
+any build. Root cause: `BridgeClient.makeRequest` assigned
+`percentEncodedPath` WITHOUT the leading slash while `host` was set —
+iOS `URLComponents.url` returns nil for that combination, so every
+request (ping, pair, all screens) died before the network call. The
+line predates M19 (identical in 7ab380f), which is why pairing never
+worked on any build. Fix: keep/restore the leading slash and use
+`components.path` (percent-encodes as needed); makeRequest is now
+internal with four regression tests (BridgeUrlTests.swift). Version
+bumped 2.0.0 -> 2.0.1 per the fix rule. Port facts confirmed on the
+laptop: bridge listens on 127.0.0.1:8765 only; tailscale serve listens
+on 100.102.50.126:8443 (tailnet interface, NOT the 10.0.0.x LAN), so
+the LAN scan finding 0 bridges is expected with the loopback bind —
+the working address is https://legion15ahp10.tail625cd0.ts.net:8443
+(public_url is set in bridge/config.json). Open question for the
+owner: keep loopback+tailnet (strictest, matches "Tailscale only") or
+set bind_host 0.0.0.0 so the LAN scan works at home (still token+PIN,
+LAN-only, may need a Windows Firewall rule for python).
+
 ## Known problems / notes
 - CI workflows trigger on push to `main` only; we work on `main` now (user
   allowed commits there), so pushes trigger CI normally.

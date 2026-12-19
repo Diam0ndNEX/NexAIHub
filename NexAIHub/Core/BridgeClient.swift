@@ -58,7 +58,9 @@ struct BridgeClient {
         return error
     }
 
-    private func makeRequest(method: String, path: String, body: Data? = nil,
+    // Internal (not private) so the URL-construction regression tests can
+    // call it directly — the "BAD URL" bug lived exactly here.
+    func makeRequest(method: String, path: String, body: Data? = nil,
                              auth: Bool = true, timeoutOverride: TimeInterval? = nil) -> URLRequest? {
         var components = URLComponents()
         components.scheme = scheme
@@ -71,7 +73,11 @@ struct BridgeClient {
             query = String(fullPath[fullPath.index(after: q)...])
             fullPath = String(fullPath[fullPath.startIndex..<q])
         }
-        components.percentEncodedPath = fullPath.hasPrefix("/") ? String(fullPath.dropFirst()) : fullPath
+        // The leading slash MUST stay: with a host set, URLComponents.url
+        // returns nil for a path that does not start with "/", and every
+        // request died with "BAD URL" before touching the network — this
+        // is why pairing never worked. `path` percent-encodes as needed.
+        components.path = fullPath.hasPrefix("/") ? fullPath : "/" + fullPath
         components.percentEncodedQuery = query
         guard let url = components.url else { return nil }
         var request = URLRequest(url: url)

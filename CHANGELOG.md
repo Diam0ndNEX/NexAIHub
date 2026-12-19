@@ -4,6 +4,19 @@ Plain lines for you as the user — newest version first. This same file
 is bundled into the app: Settings > What's new shows it, and after an
 update the newest entry is shown once on first launch.
 
+## 2.0.1 - 2026-12-19
+
+- Fixed: every connection attempt failed with "BAD URL" before reaching
+  the laptop — the app built request addresses without the leading
+  slash, which iOS rejects when a host is set. That is why pairing
+  never worked. Pairing, connecting and every screen now actually
+  reach the bridge.
+- Connecting reminder: the bridge only listens on 127.0.0.1:8765, so
+  the LAN scan (10.0.0.x) still finds 0 bridges — by design, not a
+  bug. Run ops\pin.ps1 on the laptop and use the address + PIN it
+  prints: host legion15ahp10.tail625cd0.ts.net, port 8443, HTTPS on
+  (the phone needs Tailscale running).
+
 ## 2.0.0 - 2026-12-19
 
 - Nex AI has a new job: the control panel for your laptop. The chat,
