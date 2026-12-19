@@ -17,6 +17,7 @@ struct OnboardingFlowView: View {
 
     @State private var step: Step = .welcome
     @State private var showManual = false
+    @State private var showLog = false
 
     var body: some View {
         ZStack {
@@ -48,6 +49,24 @@ struct OnboardingFlowView: View {
             ManualConnectView {
                 showManual = false
             }
+        }
+        // M18: the log is reachable before pairing too — settings live
+        // behind the tab shell, which does not exist yet at this point.
+        .overlay(alignment: .topTrailing) {
+            Button {
+                showLog = true
+            } label: {
+                Image(systemName: "doc.text.magnifyingglass")
+                    .font(.system(size: 13, weight: .semibold))
+                    .padding(9)
+                    .background(.ultraThinMaterial, in: Circle())
+            }
+            .padding(.trailing, 14)
+            .padding(.top, 8)
+            .accessibilityLabel("Activity log")
+        }
+        .sheet(isPresented: $showLog) {
+            ActivityLogView()
         }
     }
 }

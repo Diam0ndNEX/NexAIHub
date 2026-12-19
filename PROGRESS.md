@@ -377,9 +377,12 @@ docs/code-section-design.md.
   or the URLError detail), both SSE streams, probe rounds (per-endpoint
   answers), pairing/removal/active-connection changes, manual connect
   (attempt / wrong-address / success / failed), app launch, scene-phase
-  changes and pair-link receipt. Settings > Diagnostics > "Activity
-  log" opens ActivityLogView: newest-last list, the ShareLink share
-  button, copy, clear, pull-to-refresh. 6 new Swift tests.
+  changes, pair-link receipt and LAN-scan rounds. The log is reachable
+  before pairing too: a glass button in the top-right corner of every
+  onboarding step, plus a toolbar button inside manual connect; after
+  pairing it stays in Settings > Diagnostics. All open ActivityLogView:
+  newest-last list, the ShareLink share button, copy, clear,
+  pull-to-refresh. 6 new Swift tests.
 - 2026-12-18 (Hermes): M17 field fix 4 - probeEndpoint pinged every
   endpoint as plain http (BridgeClient.ping default), so the https serve
   port looked dead and the app said "can't reach your laptop" right

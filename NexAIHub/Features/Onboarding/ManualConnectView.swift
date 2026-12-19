@@ -41,6 +41,7 @@ struct ManualConnectView: View {
     @State private var advancedToken = ""
     @State private var connecting = false
     @State private var error: String?
+    @State private var showLog = false
 
     init(prefill: PairLink? = nil, onDone: @escaping () -> Void) {
         self.prefill = prefill
@@ -95,6 +96,17 @@ struct ManualConnectView: View {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel", action: onDone)
                 }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button {
+                        showLog = true
+                    } label: {
+                        Image(systemName: "doc.text.magnifyingglass")
+                    }
+                    .accessibilityLabel("Activity log")
+                }
+            }
+            .sheet(isPresented: $showLog) {
+                ActivityLogView()
             }
         }
     }

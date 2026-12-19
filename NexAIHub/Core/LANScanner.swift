@@ -89,6 +89,7 @@ enum LANScanner {
     /// Parallel `/ping` scan of the whole subnet; returns bridges that answer.
     static func scan(port: Int = defaultPort, timeout: TimeInterval = 2.0) async -> [FoundBridge] {
         let hosts = subnetHosts()
+        ActivityLog.shared.log("lan scan: \(hosts.count) host(s), port \(port)", level: "app")
         guard !hosts.isEmpty else { return [] }
         return await withTaskGroup(of: FoundBridge?.self) { group in
             for host in hosts {
@@ -108,6 +109,8 @@ enum LANScanner {
             for await result in group {
                 if let result { found.append(result) }
             }
+            ActivityLog.shared.log("lan scan result: \(found.count) bridge(s): "
+                + found.map { "\($0.host):\($0.port)" }.joined(separator: ", "), level: "app")
             return found.sorted {
                 $0.displayName.localizedCaseInsensitiveCompare($1.displayName) == .orderedAscending
             }
