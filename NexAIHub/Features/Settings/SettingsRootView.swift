@@ -1,14 +1,14 @@
 import SwiftUI
 
-/// Settings: appearance + chat text (real now; sync/notifications in M9).
+/// Settings for M19: connection, appearance, chat text, health, the
+/// activity log, the changelog ("What's new") and the version block
+/// (app version (build) + bridge version + which side to update when
+/// they don't fit together).
 struct SettingsRootView: View {
     @EnvironmentObject private var settings: SettingsStore
     @EnvironmentObject private var connectionManager: ConnectionManager
-    @EnvironmentObject private var modelStore: ModelStore
-    @EnvironmentObject private var conversationStore: ConversationStore
     @State private var showConnections = false
     @State private var showActivityLog = false
-    @State private var exportURL: URL?
     /// M17: /v1/status health — engine + plain-word issues.
     @State private var healthStatus: StatusInfo?
     @State private var healthError: String?
@@ -51,24 +51,15 @@ struct SettingsRootView: View {
                             value: $settings.codeFontSize, in: 10...20)
                     Toggle("Send with Return", isOn: $settings.sendWithReturn)
                 }
-                Section("Chat defaults") {
-                    Picker("Default model", selection: $settings.defaultModelKey) {
-                        Text("Follow loaded model").tag(nil as String?)
-                        ForEach(modelStore.models) { model in
-                            Text(model.displayName).tag(model.key as String?)
-                        }
-                    }
-                    Picker("Default preset", selection: $settings.defaultPresetID) {
-                        Text("Built-in default").tag(nil as String?)
-                        ForEach(PresetLibrary.builtIns) { preset in
-                            Text(preset.name).tag(preset.id.uuidString as String?)
-                        }
-                    }
-                }
                 Section("Health") {
                     if let status = healthStatus {
-                        LabeledContent("Engine",
-                                       value: status.lmstudio?.engine ?? "unknown")
+                        LabeledContent("Model server",
+                                       value: status.lmstudio?.reachable == true
+                                       ? "reachable (\(status.lmstudio?.engine ?? "unknown"))"
+                                       : "not reachable")
+                        LabeledContent("Terminal",
+                                       value: (status.terminalEnabled ?? false)
+                                       ? "on" : "off")
                         if let issues = status.issues, !issues.isEmpty {
                             ForEach(issues, id: \.self) { issue in
                                 Label(issue, systemImage: "exclamationmark.triangle")
@@ -100,21 +91,28 @@ struct SettingsRootView: View {
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }
-                Section("Data") {
-                    if let url = exportURL {
-                        ShareLink(item: url,
-                                  preview: SharePreview("Nex AI chats",
-                                                        image: Image(systemName: "bubble.left.and.bubble.right"))) {
-                            Label("Export all chats", systemImage: "square.and.arrow.up")
-                        }
-                    } else {
-                        Button {
-                            exportURL = ChatsExport.writeTemporaryFile(
-                                conversations: conversationStore.conversations)
-                        } label: {
-                            Label("Export all chats", systemImage: "square.and.arrow.up")
-                        }
+                Section {
+                    NavigationLink {
+                        ChangelogView(entries: Changelog.entries(),
+                                      title: "What's new")
+                    } label: {
+                        Label("What's new", systemImage: "sparkles")
                     }
+                }
+                Section("About") {
+                    LabeledContent("Nex AI",
+                                   value: Versioning.appVersionBuild)
+                    LabeledContent("Bridge",
+                                   value: connectionManager.bridgeVersion ?? "unknown")
+                    if let message = Versioning.compatibilityMessage(
+                        appVersion: Versioning.appVersion,
+                        bridgeVersion: connectionManager.bridgeVersion) {
+                        Label(message, systemImage: "arrow.triangle.2.circlepath")
+                            .font(.footnote)
+                            .foregroundStyle(Theme.warning)
+                    }
+                }
+                Section("Data") {
                     Button(role: .destructive) {
                         MarkdownCache.clearAll()
                         URLCache.shared.removeAllCachedResponses()
@@ -122,11 +120,6 @@ struct SettingsRootView: View {
                     } label: {
                         Label("Clear cache", systemImage: "trash")
                     }
-                }
-                Section("About") {
-                    LabeledContent("Nex AI Hub", value: appVersion)
-                    LabeledContent("Bridge API",
-                                   value: connectionManager.bridgeVersion ?? "1.0.0")
                 }
             }
             .scrollContentBackground(.hidden)
@@ -157,10 +150,6 @@ struct SettingsRootView: View {
             healthError = (error as? BridgeError)?.errorDescription
                 ?? "Health unavailable."
         }
-    }
-
-    private var appVersion: String {
-        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0.0"
     }
 }
 
@@ -241,27 +230,6 @@ struct ConnectionsSheet: View {
                                    message: "Pair with your laptop to get started.")
                 }
             }
-        }
-    }
-}
-
-// MARK: - Export all chats (M9)
-
-/// One-shot JSON export of every conversation for the share sheet.
-/// Written to a temp file on demand; the resulting URL feeds a ShareLink
-/// (same proven pattern as ExportedChat in ChatExporter.swift).
-enum ChatsExport {
-    static func writeTemporaryFile(conversations: [Conversation]) -> URL? {
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        guard let data = try? encoder.encode(conversations) else { return nil }
-        let url = FileManager.default.temporaryDirectory
-            .appendingPathComponent("nexai-chats.json")
-        do {
-            try data.write(to: url, options: .atomic)
-            return url
-        } catch {
-            return nil
         }
     }
 }

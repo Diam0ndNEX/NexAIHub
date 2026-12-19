@@ -52,6 +52,9 @@ struct LoadedModelRef: Codable, Hashable {
     var contextLength: Int?
 }
 
+/// The model server block of /v1/status. Since M19 the bridge always
+/// talks OpenAI protocol to 127.0.0.1:8080 (Basalt or llama-server);
+/// the wire key is kept as "lmstudio" for compatibility.
 struct LmStudioInfo: Codable, Hashable {
     var reachable: Bool
     var url: String?
@@ -79,6 +82,8 @@ struct StatusInfo: Codable, Hashable {
     var publicUrl: String?
     var bindHost: String?
     var issues: [String]?
+    // M19: the free terminal is off unless the owner turned it on.
+    var terminalEnabled: Bool?
 }
 
 struct GpuSample: Codable, Hashable {
@@ -102,8 +107,10 @@ struct SystemSample: Codable, Hashable, Identifiable {
     var cpuPct: Double?
     var ramUsedMb: Double?
     var ramTotalMb: Double?
+    /// M19: available RAM (the number the Stats screen leads with).
+    var ramAvailableMb: Double?
     var battery: BatterySample?
-    
+
     var id: Double { t ?? 0 }
 }
 
@@ -111,47 +118,112 @@ struct SystemHistoryResponse: Codable, Hashable {
     var samples: [SystemSample]
 }
 
-// MARK: - Models
+// MARK: - Services (M19)
 
-struct ModelInfo: Codable, Identifiable, Hashable {
-    var key: String
-    var name: String?
-    var sizeBytes: Int64?
-    var quant: String?
-    var arch: String?
-    var params: String?
-    var vision: Bool?
-    var maxContext: Int?
-    var loaded: Bool?
-    var loadedContext: Int?
-
-    var id: String { key }
-
-    var displayName: String { name ?? key }
+struct ServiceInfo: Codable, Hashable, Identifiable {
+    var id: String
+    var name: String
+    var running: Bool
+    var port: Int?
+    var pid: Int?
+    var uptimeS: Double?
+    /// "bridge" (started by the bridge), "external" or nil.
+    var startedBy: String?
+    var controllable: Bool
+    var restartWarning: String?
+    var stopWarning: String?
+    var logTail: [String]?
 }
 
-struct ModelsResponse: Codable, Hashable {
-    var models: [ModelInfo]
-    var source: String?
+struct ServiceListResponse: Codable, Hashable {
+    var services: [ServiceInfo]
+    var configError: String?
 }
 
-struct LoadModelRequest: Encodable {
-    var key: String
-    var contextLength: Int?
+/// One conflicting service named by a 409 answer.
+struct ServiceConflictRef: Codable, Hashable {
+    var id: String
+    var name: String
 }
 
-struct UnloadModelRequest: Encodable {
-    var key: String?
-    var all: Bool?
+/// Full 409 body: the conflict list and port live in extra keys that
+/// BridgeErrorResponse does not carry, so the client decodes this shape.
+struct ServiceConflictPayload: Codable, Hashable {
+    var error: String
+    var message: String?
+    var conflicts: [ServiceConflictRef]?
+    var port: Int?
 }
 
-struct LoadResult: Codable, Hashable {
+struct ServiceActionRequest: Encodable {
+    var stopConflicts: Bool
+}
+
+/// Answer of POST /v1/services/<id>/(start|stop|restart).
+struct ServiceActionResult: Codable, Hashable {
+    var ok: Bool?
+    var already: Bool?
+    var restarted: Bool?
+    var wasRunning: Bool?
+    var message: String?
+    var note: String?
+    var service: ServiceInfo?
+}
+
+// MARK: - Saved commands (M19)
+
+struct CommandInfo: Codable, Hashable, Identifiable {
+    var id: String
+    var name: String
+    var confirm: Bool
+    var timeoutS: Int
+}
+
+struct CommandListResponse: Codable, Hashable {
+    var commands: [CommandInfo]
+    var configError: String?
+}
+
+struct CommandRunRequest: Encodable {
+    var timeoutS: Int?
+}
+
+/// Answer of a saved command or a terminal command (same shape).
+struct ShellResult: Codable, Hashable {
     var ok: Bool
+    var exitCode: Int?
+    var output: String?
+    var truncated: Bool?
+    var timedOut: Bool?
     var seconds: Double?
+    /// Only set by saved commands.
+    var name: String?
+    var id: String?
 }
 
-struct OkResponse: Codable, Hashable {
-    var ok: Bool
+struct TerminalRequest: Encodable {
+    var command: String
+    var timeoutS: Int?
+}
+
+// MARK: - Model speed from the Basalt log (M19)
+
+struct ModelSpeedSample: Codable, Hashable, Identifiable {
+    var t: Double?
+    /// Prompt reading speed (pp=...t/s).
+    var ppTps: Double?
+    /// Generation speed (tg=...t/s).
+    var tgTps: Double?
+    /// Drafts accepted (acc=..%).
+    var accPct: Double?
+
+    var id: Double { t ?? 0 }
+}
+
+struct ModelSpeedResponse: Codable, Hashable {
+    var latest: ModelSpeedSample?
+    var history: [ModelSpeedSample]
+    var log: String?
 }
 
 // MARK: - Chat jobs
@@ -258,115 +330,6 @@ struct JobListResponse: Codable, Hashable {
     var jobs: [JobInfo]
 }
 
-// MARK: - Files
-
-struct FileRoot: Codable, Hashable, Identifiable {
-    var name: String
-    var writable: Bool
-    
-    var id: String { name }
-}
-
-struct FileRootsResponse: Codable, Hashable {
-    var roots: [FileRoot]
-}
-
-struct FileEntry: Codable, Hashable, Identifiable {
-    var name: String
-    var dir: Bool
-    var size: Int64?
-    var modified: Double?
-    
-    var id: String { name }
-}
-
-struct FileListResponse: Codable, Hashable {
-    var path: String
-    var entries: [FileEntry]
-}
-
-/// One quick-open hit (M16 A4): a file found by the recursive search.
-struct FileSearchHit: Codable, Hashable, Identifiable {
-    var name: String
-    /// Root-relative path - the list identity.
-    var path: String
-    var size: Int64?
-    var modified: Double?
-
-    var id: String { path }
-}
-
-struct FileSearchResponse: Codable, Hashable {
-    var query: String
-    var results: [FileSearchHit]
-}
-
-struct FileReadResponse: Codable, Hashable {
-    var content: String
-    var size: Int64?
-    var modified: Double?
-    var language: String?
-    var truncated: Bool?
-}
-
-struct FileWriteRequest: Encodable {
-    var root: String
-    var path: String
-    var content: String
-    /// Bridge decoder does NOT convertFromSnakeCase, so spell it out.
-    var expectedModified: Double?
-    /// True skips the mtime conflict check ("Save anyway", M16 A2).
-    var force: Bool = false
-
-    enum CodingKeys: String, CodingKey {
-        case root, path, content, force
-        case expectedModified = "expected_modified"
-    }
-}
-
-struct FileWriteResponse: Codable, Hashable {
-    var ok: Bool
-    var modified: Double?
-}
-
-// MARK: - Git (M16 A3, read-only)
-
-struct GitStatusEntry: Codable, Hashable {
-    var path: String
-    /// One porcelain letter: M, A, D, R, C or "??" (untracked).
-    var status: String
-}
-
-struct GitStatusResponse: Codable, Hashable {
-    var repo: Bool
-    var reason: String?
-    var branch: String?
-    var entries: [GitStatusEntry]?
-}
-
-struct GitDiffResponse: Codable, Hashable {
-    var repo: Bool
-    var reason: String?
-    var path: String?
-    var untracked: Bool?
-    var diff: String?
-}
-
-// MARK: - Conversations sync
-
-struct ConversationSummary: Codable, Hashable {
-    var id: String
-    var title: String
-    var updatedAt: Double
-    var deleted: Bool?
-    var pinned: Bool?
-}
-
-struct ConversationListResponse: Codable, Hashable {
-    var items: [ConversationSummary]
-    var now: Double
-}
-
 // MARK: - Keep awake
 
 struct KeepAwakeRequest: Encodable {
@@ -380,158 +343,6 @@ struct BridgeErrorResponse: Codable, Hashable {
     var message: String?
 }
 
-// MARK: - Agent relay (M14)
-
-struct AgentTaskRequest: Encodable {
-    var prompt: String
-    var sessionID: String?
-
-    enum CodingKeys: String, CodingKey {
-        case prompt
-        case sessionID = "session_id"
-    }
-}
-
-struct AgentReceipt: Decodable, Hashable {
-    var accepted: Bool?
-    var receiptID: String?
-    var sessionID: String?
-
-    enum CodingKeys: String, CodingKey {
-        case accepted
-        case receiptID = "receipt_id"
-        case sessionID = "session_id"
-    }
-}
-
-/// One pushed gateway frame from the relay: `{"id":17,"frame":{...}}`.
-/// `id` is the bridge-assigned sequence number used for SSE resume.
-struct AgentEvent: Decodable, Hashable, Identifiable {
-    var id: Int
-    var frame: AgentFrame
-}
-
-/// A JSON-RPC frame as pushed by the Hermes gateway. `method`/`params` are
-/// absent on control frames such as the idle marker `{"done":true}`.
-struct AgentFrame: Decodable, Hashable {
-    var method: String?
-    var params: [String: AgentValue]?
-}
-
-/// Loose JSON value: approval params mix strings, numbers and nested data
-/// and the gateway adds keys over time, so nothing here is typed hard.
-enum AgentValue: Decodable, Hashable {
-    case string(String)
-    case number(Double)
-    case bool(Bool)
-    case array([AgentValue])
-    case object([String: AgentValue])
-
-    init(from decoder: Decoder) throws {
-        if let v = try? decoder.singleValueContainer().decode(Bool.self) {
-            self = .bool(v)
-            return
-        }
-        if let v = try? decoder.singleValueContainer().decode(Double.self) {
-            self = .number(v)
-            return
-        }
-        if let v = try? decoder.singleValueContainer().decode(String.self) {
-            self = .string(v)
-            return
-        }
-        if var u = try? decoder.unkeyedContainer() {
-            var arr: [AgentValue] = []
-            while !u.isAtEnd {
-                arr.append(try u.decode(AgentValue.self))
-            }
-            self = .array(arr)
-            return
-        }
-        if let c = try? decoder.container(keyedBy: AgentDynamicKey.self) {
-            var obj: [String: AgentValue] = [:]
-            for key in c.allKeys {
-                obj[key.stringValue] = try c.decode(AgentValue.self, forKey: key)
-            }
-            self = .object(obj)
-            return
-        }
-        self = .string("")   // null and anything exotic read as empty
-    }
-
-    /// Single-line rendering for the live-steps list.
-    var displayString: String? {
-        switch self {
-        case .string(let s): return s
-        case .number(let n):
-            return n == n.rounded() ? String(Int(n)) : String(n)
-        case .bool(let b): return b ? "yes" : "no"
-        case .array(let a): return a.count == 0 ? "[]" : "\(a.count) item(s)"
-        case .object: return "{...}"
-        }
-    }
-}
-
-struct AgentDynamicKey: CodingKey {
-    var stringValue: String
-    var intValue: Int?
-    init(stringValue: String) { self.stringValue = stringValue; self.intValue = nil }
-    init?(intValue: Int) { self.stringValue = "\(intValue)"; self.intValue = intValue }
-}
-
-/// An approval the agent is waiting on, lifted out of an
-/// `approval.request` frame. `prompt_id` is what `approval.respond` needs.
-struct AgentApproval: Identifiable, Hashable {
-    var id: String
-    var command: String?
-    var description: String?
-    var sessionID: String?
-
-    static func extract(from event: AgentEvent) -> AgentApproval? {
-        guard event.frame.method == "approval.request",
-              let params = event.frame.params,
-              case .string(let pid) = params["prompt_id"] else { return nil }
-        func text(_ key: String) -> String? {
-            if case .string(let s)? = params[key] { return s }
-            return nil
-        }
-        return AgentApproval(id: pid,
-                             command: text("command"),
-                             description: text("description"),
-                             sessionID: text("session_id"))
-    }
-}
-
-struct AgentSessionsResponse: Decodable, Hashable {
-    var sessions: [AgentSession]
-}
-
-struct AgentSession: Decodable, Hashable, Identifiable {
-    var id: String
-    var title: String?
-}
-
-struct AgentMessagesResponse: Decodable, Hashable {
-    var messages: [AgentMessage]
-}
-
-struct AgentMessage: Decodable, Hashable {
-    var role: String?
-    var content: String?
-}
-
-/// One-line text for a pushed frame, used by the live-steps list.
-enum AgentEventSummary {
-    static func text(for event: AgentEvent) -> String {
-        guard let method = event.frame.method else { return "event #\(event.id)" }
-        var parts = [method]
-        if let params = event.frame.params, !params.isEmpty {
-            for key in params.keys.sorted().prefix(3) {
-                if let value = params[key]?.displayString, !value.isEmpty {
-                    parts.append("\(key): \(value)")
-                }
-            }
-        }
-        return parts.joined(separator: " \u{2014} ")
-    }
+struct OkResponse: Codable, Hashable {
+    var ok: Bool
 }

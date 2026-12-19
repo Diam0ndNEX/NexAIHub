@@ -1,540 +1,377 @@
 import SwiftUI
 import Charts
 
-// MARK: - StatsRootView
+// MARK: - StatsView (M19)
 
-/// Root of the Stats tab: tabbed between Stats and Benchmark.
-/// Pushed from Dashboard or a dedicated tab.
-struct StatsRootView: View {
-    @State private var selectedTab = 0
-    
-    var body: some View {
-        TabView(selection: $selectedTab) {
-            StatsView()
-                .tabItem { Label("Stats", systemImage: "chart.bar") }
-                .tag(0)
-            BenchmarkView()
-                .tabItem { Label("Benchmark", systemImage: "speedometer") }
-                .tag(1)
-        }
-    }
-}
-
-// MARK: - StatsView
-
-/// Stats screen (M6 chunk 3, DESIGN.md "Stats and Benchmark"): per-model
-/// averages (TTFT, tok/s, total tokens), today/this week counters, tok/s
-/// over time chart.
+/// The Stats tab: the important laptop numbers big — available RAM
+/// (warn under 1.5 GB, red under 1 GB), GPU temperature and VRAM, CPU
+/// and battery/charging — plus model speed read from Basalt's log
+/// (pp=/tg=/acc=) and the generation history.
 struct StatsView: View {
+    @EnvironmentObject private var connectionManager: ConnectionManager
+    @EnvironmentObject private var systemMonitor: SystemMonitor
+    @EnvironmentObject private var modelSpeedStore: ModelSpeedStore
     @EnvironmentObject private var statsStore: StatsStore
-    
+
+    // RAM thresholds (MB): warn under 1.5 GB, red under 1 GB.
+    static let ramWarnMb = 1536.0
+    static let ramDangerMb = 1024.0
+
     var body: some View {
         NavigationStack {
             ScrollView {
                 VStack(spacing: Spacing.md) {
-                    if statsStore.history.isEmpty {
-                        emptyState
-                    } else {
-                        countersCards
-                        perModelCard
-                        speedChart
-                    }
+                    batteryBanner
+                    systemTiles
+                    ramHistoryChart
+                    modelSpeedCard
+                    generationHistoryCard
                 }
                 .padding()
             }
             .background(AppBackground())
             .navigationTitle("Stats")
+            .onAppear {
+                systemMonitor.addConsumer()
+                modelSpeedStore.addConsumer()
+                Task { await systemMonitor.loadHistory() }
+            }
+            .onDisappear {
+                systemMonitor.removeConsumer()
+                modelSpeedStore.removeConsumer()
+            }
         }
     }
-    
-    private var emptyState: some View {
+
+    // MARK: Battery / charger
+
+    /// "My charger is unreliable, so tell me when the laptop runs on battery."
+    @ViewBuilder
+    private var batteryBanner: some View {
+        if let battery = systemMonitor.latest?.battery,
+           let onAc = battery.onAc, !onAc {
+            GlassCard {
+                HStack(spacing: Spacing.sm) {
+                    Image(systemName: "battery.25")
+                        .font(.title2)
+                        .foregroundStyle(Theme.warning)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Running on battery")
+                            .font(.subheadline.weight(.semibold))
+                        Text(battery.percent.map { "Charged to \(Int($0))%. Your charger is unreliable — plug in if you can, the laptop may die mid-generation." }
+                                ?? "Your charger is unreliable — plug in if you can.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer(minLength: 0)
+                }
+            }
+        }
+    }
+
+    // MARK: System tiles
+
+    private var systemTiles: some View {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 160), spacing: Spacing.sm)],
+                  spacing: Spacing.sm) {
+            ramTile
+            gpuTile
+            cpuTile
+            batteryTile
+        }
+    }
+
+    private var ramTile: some View {
+        let sample = systemMonitor.latest
+        let available = sample?.ramAvailableMb
+        let total = sample?.ramTotalMb ?? 0
+        let tint: Color
+        if let available, available < Self.ramDangerMb {
+            tint = Theme.danger
+        } else if let available, available < Self.ramWarnMb {
+            tint = Theme.warning
+        } else {
+            tint = Theme.success
+        }
+        return GlassCard {
+            VStack(alignment: .leading, spacing: Spacing.xxs) {
+                Label("RAM available", systemImage: "memorychip")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                if let available {
+                    Text(String(format: "%.1f GB", available / 1024))
+                        .font(Type.statNumber())
+                        .monospacedDigit()
+                        .foregroundStyle(tint)
+                    if total > 0 {
+                        Text("of \(String(format: "%.0f GB", total / 1024)) total")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
+                    if available < Self.ramWarnMb {
+                        Text(available < Self.ramDangerMb
+                             ? "Very low — close something."
+                             : "Getting low.")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(tint)
+                    }
+                } else {
+                    Text("—").font(Type.statNumber()).foregroundStyle(.secondary)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    private var gpuTile: some View {
+        let gpu = systemMonitor.latest?.gpu
+        return GlassCard {
+            VStack(alignment: .leading, spacing: Spacing.xxs) {
+                Label("GPU", systemImage: "display.2")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                if let gpu {
+                    HStack(alignment: .firstTextBaseline, spacing: 4) {
+                        if let temp = gpu.tempC {
+                            Text(String(format: "%.0f°C", temp))
+                                .font(Type.statNumber())
+                                .monospacedDigit()
+                                .foregroundStyle(temp >= 85 ? Theme.danger : Theme.info)
+                        } else {
+                            Text("no temp sensor")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        if let vramUsed = gpu.vramUsedMb, let vramTotal = gpu.vramTotalMb,
+                           vramTotal > 0 {
+                            Text(String(format: "%.1f/%.0f GB VRAM",
+                                        vramUsed / 1024, vramTotal / 1024))
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    if let name = gpu.name {
+                        Text(name)
+                            .font(.caption2)
+                            .foregroundStyle(.tertiary)
+                            .lineLimit(1)
+                    }
+                } else {
+                    Text("—").font(Type.statNumber()).foregroundStyle(.secondary)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    private var cpuTile: some View {
+        let cpu = systemMonitor.latest?.cpuPct
+        return GlassCard {
+            VStack(alignment: .leading, spacing: Spacing.xxs) {
+                Label("CPU", systemImage: "cpu")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                if let cpu {
+                    Text(String(format: "%.0f%%", cpu))
+                        .font(Type.statNumber())
+                        .monospacedDigit()
+                        .foregroundStyle(cpu >= 90 ? Theme.danger : Theme.info)
+                } else {
+                    Text("—").font(Type.statNumber()).foregroundStyle(.secondary)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    private var batteryTile: some View {
+        let battery = systemMonitor.latest?.battery
+        return GlassCard {
+            VStack(alignment: .leading, spacing: Spacing.xxs) {
+                Label("Battery", systemImage: "battery.100percent")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                if let battery {
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        if let percent = battery.percent {
+                            Text(String(format: "%.0f%%", percent))
+                                .font(Type.statNumber())
+                                .monospacedDigit()
+                                .foregroundStyle(battery.onAc == false
+                                                 ? Theme.warning : Theme.success)
+                        } else {
+                            Text("—").font(Type.statNumber())
+                                .foregroundStyle(.secondary)
+                        }
+                        if let charging = battery.charging, charging {
+                            PillBadge(text: "charging",
+                                      systemImage: "bolt.fill",
+                                      tint: Theme.success)
+                        } else if let onAc = battery.onAc, onAc {
+                            PillBadge(text: "on AC", tint: Theme.info)
+                        }
+                    }
+                } else {
+                    Text("no battery sensor").font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    // MARK: Charts
+
+    private var ramHistoryChart: some View {
+        GlassCard {
+            VStack(alignment: .leading, spacing: Spacing.sm) {
+                Label("Available RAM (last 5 min)", systemImage: "chart.xyaxis.line")
+                    .font(.headline)
+                let points = systemMonitor.history
+                    .filter { $0.ramAvailableMb != nil }
+                    .map { (date: Date(timeIntervalSince1970: $0.t ?? 0),
+                            value: $0.ramAvailableMb ?? 0) }
+                if points.count >= 2 {
+                    Chart(points, id: \.date) { point in
+                        LineMark(x: .value("Time", point.date),
+                                 y: .value("MB", point.value))
+                            .foregroundStyle(Theme.accentCyan)
+                    }
+                    .chartYAxis { AxisMarks(position: .trailing) }
+                    .frame(height: 100)
+                } else {
+                    Text("Collecting samples…")
+                        .font(.caption2)
+                        .foregroundStyle(.tertiary)
+                }
+            }
+        }
+    }
+
+    // MARK: Model speed (Basalt log)
+
+    private var modelSpeedCard: some View {
+        GlassCard {
+            VStack(alignment: .leading, spacing: Spacing.sm) {
+                Label("Model speed (Basalt log)", systemImage: "speedometer")
+                    .font(.headline)
+                if let latest = modelSpeedStore.latest {
+                    HStack(spacing: Spacing.lg) {
+                        speedMetric(title: "Prompt read",
+                                    value: latest.ppTps.map { String(format: "%.0f t/s", $0) },
+                                    tint: Theme.info)
+                        speedMetric(title: "Generation",
+                                    value: latest.tgTps.map { String(format: "%.1f t/s", $0) },
+                                    tint: Theme.accentCyan)
+                        speedMetric(title: "Drafts accepted",
+                                    value: latest.accPct.map { String(format: "%.0f%%", $0) },
+                                    tint: Theme.success)
+                    }
+                    speedHistoryChart
+                } else if modelSpeedStore.error != nil {
+                    Text(modelSpeedStore.error ?? "")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                } else {
+                    Text("No generations recorded yet. The bridge reads Basalt's log (lines with \"done\" carry pp=/tg=/acc=); values appear here after the model generates something.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                if let logPath = modelSpeedStore.logPath, !logPath.isEmpty {
+                    Text("log: \(logPath)")
+                        .font(.system(size: 9, design: .monospaced))
+                        .foregroundStyle(.tertiary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+            }
+        }
+    }
+
+    private func speedMetric(title: String, value: String?, tint: Color) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title)
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+            Text(value ?? "—")
+                .font(.title3.weight(.semibold))
+                .monospacedDigit()
+                .foregroundStyle(value == nil ? Color.secondary : tint)
+        }
+    }
+
+    @ViewBuilder
+    private var speedHistoryChart: some View {
+        let points = modelSpeedStore.history
+            .suffix(30)
+            .filter { ($0.tgTps ?? 0) > 0 }
+            .map { (date: Date(timeIntervalSince1970: $0.t ?? 0),
+                   value: $0.tgTps ?? 0) }
+        if points.count >= 2 {
+            Chart(points, id: \.date) { point in
+                LineMark(x: .value("Time", point.date),
+                         y: .value("t/s", point.value))
+                    .foregroundStyle(Theme.accentCyan)
+                PointMark(x: .value("Time", point.date),
+                          y: .value("t/s", point.value))
+                    .foregroundStyle(Theme.accentCyan)
+            }
+            .chartYAxis { AxisMarks(position: .trailing) }
+            .frame(height: 90)
+        }
+    }
+
+    // MARK: Generation history (kept from the old Stats screen)
+
+    private var generationHistoryCard: some View {
         GlassCard {
             VStack(alignment: .leading, spacing: Spacing.sm) {
                 Label("Generation history", systemImage: "clock")
                     .font(.headline)
-                
-                Text("Stats will appear here once generations finish.\n\nThe app stores: model, TTFT, tok/s, tokens, duration for every completed message.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-        }
-    }
-    
-    private var countersCards: some View {
-        HStack(spacing: Spacing.sm) {
-            GlassCard {
-                VStack(alignment: .leading, spacing: Spacing.xxs) {
-                    Text("TODAY")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                    Text("\(statsStore.tokensToday().formatted())")
-                        .font(Type.statNumber())
-                        .monospacedDigit()
-                    Text("tokens")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            
-            GlassCard {
-                VStack(alignment: .leading, spacing: Spacing.xxs) {
-                    Text("THIS WEEK")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                    Text("\(statsStore.tokensThisWeek().formatted())")
-                        .font(Type.statNumber())
-                        .monospacedDigit()
-                    Text("tokens")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-            }
-        }
-    }
-    
-    private var perModelCard: some View {
-        GlassCard {
-            VStack(alignment: .leading, spacing: Spacing.sm) {
-                Label("Per-model averages", systemImage: "cpu")
-                    .font(.headline)
-                
-                let models = statsStore.perModelStats()
-                if models.isEmpty {
-                    Text("No model data yet.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                } else {
-                    ForEach(Array(models.keys).sorted(), id: \.self) { modelKey in
-                        if let stats = models[modelKey] {
-                            modelRow(modelKey: modelKey, stats: stats)
+                HStack(spacing: Spacing.lg) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("TODAY")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                        Text(statsStore.tokensToday().formatted())
+                            .font(.title3.bold())
+                            .monospacedDigit()
+                        Text("tokens")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("THIS WEEK")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                        Text(statsStore.tokensThisWeek().formatted())
+                            .font(.title3.bold())
+                            .monospacedDigit()
+                        Text("tokens")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
+                    if let avg = statsStore.averageTokensPerS() {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("AVERAGE")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                            Text(String(format: "%.1f", avg))
+                                .font(.title3.bold())
+                                .monospacedDigit()
+                            Text("tok/s")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
                         }
                     }
                 }
-            }
-        }
-    }
-    
-    private func modelRow(modelKey: String, stats: (tokensPerS: Double, ttft: Int, totalTokens: Int)) -> some View {
-        VStack(alignment: .leading, spacing: Spacing.xxs) {
-            Text(modelKey)
-                .font(.caption.bold())
-            HStack(spacing: Spacing.md) {
-                if stats.tokensPerS > 0 {
-                    Label(String(format: "%.1f tok/s", stats.tokensPerS),
-                          systemImage: "speedometer")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                }
-                if stats.ttft > 0 {
-                    Label("\(stats.ttft) ms TTFT", systemImage: "clock")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                }
-                if stats.totalTokens > 0 {
-                    Label("\(stats.totalTokens.formatted()) tokens", systemImage: "number")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                }
-            }
-        }
-        .padding(.vertical, 2)
-    }
-    
-    private var speedChart: some View {
-        GlassCard {
-            VStack(alignment: .leading, spacing: Spacing.sm) {
-                Label("Speed over time", systemImage: "speedometer")
-                    .font(.headline)
-                
-                if let avgTps = statsStore.averageTokensPerS() {
-                    HStack(spacing: Spacing.xs) {
-                        Text("Average:")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                        Text(String(format: "%.1f tok/s", avgTps))
-                            .font(.caption.bold())
-                            .foregroundStyle(Theme.accentCyan)
-                    }
-                }
-                
-                if let avgTtft = statsStore.averageTTFT() {
-                    HStack(spacing: Spacing.xs) {
-                        Text("Avg TTFT:")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                        Text("\(avgTtft) ms")
-                            .font(.caption.bold())
-                            .foregroundStyle(Theme.warning)
-                    }
-                }
-                
-                Text("Across \(statsStore.history.count) generations.")
+                Text("Across \(statsStore.history.count) generations (emergency chat + benchmark runs).")
                     .font(.caption2)
                     .foregroundStyle(.tertiary)
-                
-                speedChartView
             }
-        }
-    }
-    
-    /// Swift Charts tok/s over the last 50 generations (DESIGN.md "chart of
-    /// tok/s over time").
-    @ViewBuilder
-    private var speedChartView: some View {
-        let points = statsStore.history
-            .suffix(50)
-            .filter { ($0.tokensPerS ?? 0) > 0 }
-            .map { (date: $0.date, value: $0.tokensPerS ?? 0) }
-        if points.count >= 2 {
-            Chart(points, id: \.date) { point in
-                LineMark(x: .value("Time", point.date),
-                         y: .value("tok/s", point.value))
-                    .foregroundStyle(Theme.accentCyan)
-                PointMark(x: .value("Time", point.date),
-                          y: .value("tok/s", point.value))
-                    .foregroundStyle(Theme.accentCyan)
-            }
-            .chartYAxis {
-                AxisMarks(position: .trailing)
-            }
-            .frame(height: 120)
-        } else {
-            Text("Need at least two generations to draw a chart.")
-                .font(.caption2)
-                .foregroundStyle(.tertiary)
-        }
-    }
-}
-
-// MARK: - BenchmarkView
-
-/// Benchmark screen (M6 chunk 3, DESIGN.md "Stats and Benchmark"): fixed
-/// prompts (short + medium), runs through a job, shows TTFT and tok/s,
-/// saves to history, compare with previous runs ("+4 % faster").
-struct BenchmarkView: View {
-    @EnvironmentObject private var connectionManager: ConnectionManager
-    @EnvironmentObject private var modelStore: ModelStore
-    @EnvironmentObject private var statsStore: StatsStore
-    
-    private struct BenchmarkCase: Identifiable {
-        let id: String
-        let title: String
-        let prompt: String
-    }
-    
-    /// Fixed prompts (TASK.md M6: "fixed prompt (short + medium)").
-    private static let cases: [BenchmarkCase] = [
-        BenchmarkCase(id: "short", title: "Short prompt",
-                      prompt: "List three uses of a laptop GPU in one sentence each."),
-        BenchmarkCase(id: "medium", title: "Medium prompt",
-                      prompt: """
-                      Explain what a quantized language model is, why quantization \
-                      shrinks the memory footprint, and what trade-offs it makes. \
-                      Use short paragraphs and one small markdown list.
-                      """),
-    ]
-    
-    private struct RunResult {
-        var ttftMs: Int?
-        var tokensPerS: Double?
-        var completionTokens: Int?
-        var totalMs: Int?
-    }
-    
-    private struct RunState {
-        var elapsed: Int
-        var ttftMs: Int?
-        var tokensPerS: Double?
-    }
-    
-    @State private var running = false
-    @State private var currentCaseIndex = 0
-    @State private var runState: RunState?
-    @State private var results: [RunResult?] = [nil, nil]
-    @State private var error: String?
-    @State private var elapsedTimer: Task<Void, Never>?
-    
-    private var modelKey: String? { modelStore.loadedKey }
-    
-    /// History entries for the currently loaded model (newest last).
-    private var benchmarkRuns: [GenerationHistoryEntry] {
-        statsStore.history.filter { $0.model != nil && $0.model == modelKey }
-    }
-    
-    var body: some View {
-        NavigationStack {
-            ScrollView {
-                VStack(spacing: Spacing.md) {
-                    introCard
-                    runButton
-                    if running { progressCard }
-                    if let error { errorCard(error) }
-                    if results.contains(where: { $0 != nil }) { resultsCards }
-                    historyCard
-                }
-                .padding()
-            }
-            .background(AppBackground())
-            .navigationTitle("Benchmark")
-            .onDisappear { elapsedTimer?.cancel() }
-        }
-    }
-    
-    private var introCard: some View {
-        GlassCard {
-            VStack(alignment: .leading, spacing: Spacing.sm) {
-                Label("Benchmark", systemImage: "speedometer")
-                    .font(.headline)
-                
-                Text("Runs two fixed prompts (short + medium) through the loaded model and reports TTFT and tokens/s.\n\nResults save to history so you can compare runs.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                
-                if let modelKey {
-                    PillBadge(text: modelKey, systemImage: "cpu", tint: Theme.accentCyan)
-                } else {
-                    Text("No model loaded — load one in the Models tab first.")
-                        .font(.caption)
-                        .foregroundStyle(Theme.warning)
-                }
-            }
-        }
-    }
-    
-    private var runButton: some View {
-        GradientButton(title: running ? "Running..." : "Run benchmark",
-                       systemImage: "play.fill",
-                       isDisabled: running || modelKey == nil || !connectionManager.linkState.isConnected) {
-            Haptics.tap()
-            startRun()
-        }
-    }
-    
-    private var progressCard: some View {
-        GlassCard {
-            VStack(alignment: .leading, spacing: Spacing.sm) {
-                HStack(spacing: Spacing.xs) {
-                    ProgressView()
-                    Text("Prompt \(currentCaseIndex + 1) of \(Self.cases.count): \(Self.cases[currentCaseIndex].title)")
-                        .font(.caption.bold())
-                }
-                if let runState {
-                    HStack(spacing: Spacing.md) {
-                        Label("\(runState.elapsed)s", systemImage: "clock")
-                        if let ttft = runState.ttftMs {
-                            Label("\(ttft) ms TTFT", systemImage: "bolt")
-                        }
-                        if let tps = runState.tokensPerS {
-                            Label(String(format: "%.1f tok/s", tps), systemImage: "speedometer")
-                        }
-                    }
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                }
-            }
-        }
-    }
-    
-    private func errorCard(_ message: String) -> some View {
-        GlassCard {
-            HStack(spacing: Spacing.xs) {
-                Image(systemName: "exclamationmark.triangle.fill")
-                    .foregroundStyle(Theme.danger)
-                Text(message)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-        }
-    }
-    // MARK: - Results
-    
-    private var resultsCards: some View {
-        VStack(spacing: Spacing.sm) {
-            ForEach(Array(Self.cases.enumerated()), id: \.element.id) { index, testCase in
-                if let result = results[index] {
-                    resultCard(title: testCase.title, result: result)
-                }
-            }
-        }
-    }
-    
-    private func resultCard(title: String, result: RunResult) -> some View {
-        GlassCard {
-            VStack(alignment: .leading, spacing: Spacing.xs) {
-                Text(title).font(.caption.bold())
-                HStack(spacing: Spacing.md) {
-                    if let ttft = result.ttftMs {
-                        Label("\(ttft) ms", systemImage: "bolt").font(.caption)
-                    }
-                    if let tps = result.tokensPerS {
-                        Label(String(format: "%.1f tok/s", tps),
-                              systemImage: "speedometer").font(.caption)
-                    }
-                    if let tokens = result.completionTokens {
-                        Label("\(tokens) tok", systemImage: "number").font(.caption)
-                    }
-                }
-                .foregroundStyle(.secondary)
-            }
-        }
-    }
-    
-    // MARK: - History
-    
-    private var historyCard: some View {
-        GlassCard {
-            VStack(alignment: .leading, spacing: Spacing.sm) {
-                Label("Benchmark history", systemImage: "clock.arrow.circlepath")
-                    .font(.headline)
-                let runs = Array(benchmarkRuns.suffix(8).reversed())
-                if runs.isEmpty {
-                    Text("No benchmark runs yet.").font(.caption).foregroundStyle(.secondary)
-                } else {
-                    ForEach(Array(runs.enumerated()), id: \.element.id) { position, entry in
-                        // `runs` is newest-first, so the chronologically
-                        // previous run for a row sits one position below it.
-                        historyRow(entry: entry,
-                                   delta: position < runs.count - 1
-                                       ? deltaString(current: entry.tokensPerS ?? 0,
-                                                     previous: runs[position + 1].tokensPerS ?? 0)
-                                       : nil)
-                    }
-                }
-            }
-        }
-    }
-    
-    private func historyRow(entry: GenerationHistoryEntry, delta: String?) -> some View {
-        HStack {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(entry.date.formatted(date: .abbreviated, time: .shortened))
-                    .font(.caption)
-                if let tps = entry.tokensPerS, tps > 0 {
-                    Text(String(format: "%.1f tok/s", tps))
-                        .font(.caption2).foregroundStyle(.secondary)
-                }
-            }
-            Spacer()
-            if let delta {
-                Text(delta).font(.caption2.bold())
-                    .foregroundStyle(delta.hasPrefix("+") ? Theme.success : Theme.danger)
-            }
-        }
-        .padding(.vertical, 2)
-    }
-    
-    /// "+4 % faster" / "-2 % slower" vs the previous run (DESIGN.md).
-    private func deltaString(current: Double, previous: Double) -> String? {
-        guard previous > 0, current > 0 else { return nil }
-        let pct = (current - previous) / previous * 100
-        guard abs(pct) >= 0.5 else { return "±0 %" }
-        return pct > 0 ? String(format: "+%.0f %% faster", pct)
-                       : String(format: "-%.0f %% slower", abs(pct))
-    }
-    // MARK: - Run logic
-    
-    private func startRun() {
-        error = nil
-        results = [nil, nil]
-        running = true
-        currentCaseIndex = 0
-        runState = RunState(elapsed: 0, ttftMs: nil, tokensPerS: nil)
-        elapsedTimer?.cancel()
-        elapsedTimer = Task { @MainActor in
-            while !Task.isCancelled {
-                try? await Task.sleep(nanoseconds: 1_000_000_000)
-                guard !Task.isCancelled, var state = runState else { break }
-                state.elapsed += 1
-                runState = state
-            }
-        }
-        Task { await runAllCases() }
-    }
-    
-    private func runAllCases() async {
-        guard let client = connectionManager.client else {
-            finishRun(error: BridgeError.offline.errorDescription)
-            return
-        }
-        for (index, testCase) in Self.cases.enumerated() {
-            currentCaseIndex = index
-            runState = RunState(elapsed: 0, ttftMs: nil, tokensPerS: nil)
-            do {
-                let result = try await runCase(testCase, client: client)
-                results[index] = result
-            } catch let bridgeError as BridgeError {
-                finishRun(error: bridgeError.errorDescription)
-                return
-            } catch {
-                finishRun(error: error.localizedDescription)
-                return
-            }
-        }
-        finishRun(error: nil)
-    }
-    /// Runs one fixed prompt through a bridge job and collects its stats.
-    private func runCase(_ testCase: BenchmarkCase, client: BridgeClient) async throws -> RunResult {
-        let request = ChatJobCreateRequest(
-            model: modelKey,
-            messages: [ChatRequestMessage(role: "user", content: .text(testCase.prompt))],
-            params: nil,
-            conversationId: nil,
-            messageId: nil)
-        let created = try await client.createJob(request)
-        var ttftMs: Int?
-        var tokensPerS: Double?
-        var completionTokens: Int?
-        var totalMs: Int?
-        var finished = false
-        for try await event in client.streamJob(id: created.jobId, from: 0) {
-            switch event {
-            case .stats(let payload):
-                ttftMs = payload.ttftMs ?? ttftMs
-                tokensPerS = payload.tokensPerS ?? tokensPerS
-                await MainActor.run {
-                    var state = runState
-                    state?.ttftMs = ttftMs
-                    state?.tokensPerS = tokensPerS
-                    runState = state
-                }
-            case .done(let payload):
-                if let stats = payload.stats {
-                    ttftMs = stats.ttftMs ?? ttftMs
-                    tokensPerS = stats.tokensPerS ?? tokensPerS
-                    completionTokens = stats.completionTokens ?? completionTokens
-                    totalMs = stats.totalMs ?? totalMs
-                }
-                finished = true
-            case .failed(let message):
-                throw BridgeError.server(code: "benchmark", message: message)
-            case .delta:
-                break
-            }
-        }
-        guard finished else {
-            throw BridgeError.server(code: "benchmark", message: "Job ended without a result.")
-        }
-        return RunResult(ttftMs: ttftMs, tokensPerS: tokensPerS,
-                         completionTokens: completionTokens, totalMs: totalMs)
-    }
-    
-    private func finishRun(error: String?) {
-        elapsedTimer?.cancel()
-        running = false
-        runState = nil
-        self.error = error
-        if error == nil {
-            // Save results to history (DESIGN.md: compare runs).
-            for result in results.compactMap({ $0 }) {
-                statsStore.recordBenchmark(model: modelKey,
-                                           result: (result.ttftMs, result.tokensPerS,
-                                                    result.completionTokens, result.totalMs))
-            }
-            Haptics.success()
-        } else {
-            Haptics.warning()
         }
     }
 }

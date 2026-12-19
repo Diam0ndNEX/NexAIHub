@@ -6,7 +6,7 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "1.0.0"
+    MARKETING_VERSION: "2.0.0"
     CURRENT_PROJECT_VERSION: "1"
     CODE_SIGNING_ALLOWED: "NO"
     CODE_SIGNING_REQUIRED: "NO"
@@ -17,6 +17,9 @@ targets:
     platform: iOS
     sources:
       - path: NexAIHub
+      # The changelog is bundled so Settings > What's new shows exactly
+      # the repo file (Versioning/Changelog parses it at runtime).
+      - path: CHANGELOG.md
     info:
       path: NexAIHub/Info.plist
       properties:

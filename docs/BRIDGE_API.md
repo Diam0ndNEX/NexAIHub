@@ -1,24 +1,33 @@
-# Nex Bridge API contract (v1)
+# Nex Bridge API contract (v2 — M19)
 
-Both the bridge (`bridge/nex_bridge.py`) and the app (`BridgeClient`) follow this
+Both the bridge (`bridge/nexbridge/`) and the app (`BridgeClient`) follow this
 exactly. If you must change something, change this file first, then both sides.
+
+M19 redefined the bridge: Nex AI is now the **control panel for the laptop**.
+The chat is demoted to an emergency fallback, the model server is Basalt
+(llama-server is the fallback, same port 8080), and the bridge gained service
+control, saved commands, a gated free terminal and model-speed reading from
+Basalt's log. Old routes (models, files, git, conversations, agent) are gone —
+fewer routes, less that can reach into the laptop.
 
 ## 1. General
 
-- Base URL: `http://<host>:8765` (host = LAN IP, Tailscale IP `100.x.y.z`, or MagicDNS name).
+- Base URL: `http://<host>:8765` (host = LAN IP, Tailscale IP `100.x.y.z`, or
+  MagicDNS name). The bridge is **Tailscale-only in practice**: `bind_host`
+  defaults to `127.0.0.1` and `tailscale serve` proxies to it; nothing is
+  exposed to the internet.
 - All bodies are JSON UTF-8 (`Content-Type: application/json`), except SSE streams.
 - Auth: every endpoint except `GET /ping` and `POST /v1/pair` requires
-  `Authorization: Bearer <token>`. Missing/wrong token -> `401 {"error":"unauthorized"}`.
+  `Authorization: Bearer *** Missing/wrong token -> `401 {"error":"unauthorized"}`.
   Compare tokens with `hmac.compare_digest`.
-- Errors: non-2xx with body `{"error": "<code>", "message": "<human text>"}`.
-  Codes: `unauthorized`, `not_found`, `bad_request`, `forbidden`, `conflict`,
-  `rate_limited`, `lmstudio_unreachable`, `agent_unreachable`, `lms_failed`,
-  `too_large`, `internal`.
-- Rate limiting (M13): failed token and PIN attempts are rate limited per
+- Errors: non-2xx with body `{"error": "<code>", "message": "<human text>"}`
+  plus any endpoint-specific extra fields. Codes: `unauthorized`, `not_found`,
+  `bad_request`, `forbidden`, `conflict`, `rate_limited`, `internal`.
+- Rate limiting (M13, kept): failed token and PIN attempts are rate limited per
   client (IP) with growing cooldowns (1 s, 2 s, 4 s, ... capped at 60 s).
   While cooling down the client gets `429 {"error":"rate_limited"}` plus a
   `retry_after` field (seconds); any successful request resets the counter.
-- Every response carries header `X-Nex-Bridge: 1.0.0`.
+- Every response carries header `X-Nex-Bridge: 2.0.0` (the bridge VERSION).
 - Server: `http.server.ThreadingHTTPServer`, `daemon_threads = True`, bind
   `127.0.0.1` by default (config key `bind_host`; `"0.0.0.0"` = whole LAN).
   JSON responses use `Content-Length` and keep-alive (HTTP/1.1). SSE responses
@@ -31,143 +40,252 @@ exactly. If you must change something, change this file first, then both sides.
 ```json
 {
   "port": 8765,
-  "bind_host": "127.0.0.1",         // loopback by default (M13); tailscale serve proxies to it
+  "bind_host": "127.0.0.1",
+  "public_url": "",
   "token": "***",
   "device_name": "<socket.gethostname()>",
-  "engine": "llamacpp",             // "llamacpp" (default for new configs) or "lmstudio" (M12); pre-M12 configs keep "lmstudio"
+  "engine": "llamacpp",
   "llamacpp_url": "http://127.0.0.1:8080/v1",
-  "lmstudio_url": "http://127.0.0.1:1234",
-  "lms_path": "",                      // "" = auto: %USERPROFILE%\.lmstudio\bin\lms.exe, then PATH
-  "auto_start_server": true,
   "keep_awake_when_connected": true,
-  "allow_file_write": true,
-  "agent_url": "",                  // Hermes dashboard base URL, e.g. http://127.0.0.1:9119 ("" = relay off, M14)
-  "agent_token": "",                // Bearer token for the dashboard (its API token; not the bridge token)
-  "roots": [ {"name": "<repo folder name>", "path": "<repo folder>"} ],  // default: the project folder itself (M11)
-  "max_file_bytes": 1048576
+  "terminal_enabled": false,
+  "chat_model": "",
+  "basalt_log": ""
 }
 ```
+
+- `llamacpp_url`: the OpenAI-protocol base of the model server — Basalt or
+  llama-server, whichever runs on 8080. The bridge speaks plain OpenAI
+  (`/v1/chat/completions`, `/v1/models`) to it.
+- `terminal_enabled` (M19): the free terminal is **off** until the owner sets
+  this true and restarts the bridge.
+- `chat_model` (M19): model key the emergency chat uses when the app does not
+  name one. Empty = the model server's first model.
+- `basalt_log` (M19): Basalt log to read model speed from. Empty = take the
+  log path from `services.json` (the `basalt` service's `log` field).
+- `public_url` (M17): the address the phone should use; `ops/doctor.ps1` fills
+  it from `tailscale serve status`.
+
 CLI flags: `--port N`, `--data-dir PATH` (default `bridge/data`, config lives
 there too when given), `--fake-llm`, `--print-token`, `--new-token`.
 Windows console: call `sys.stdout.reconfigure(encoding="utf-8")` at start.
 
-## 3. Discovery and pairing
+## 3. Laptop config files (M19)
 
-`GET /ping` (no auth) -> `{"app":"nex-bridge","version":"1.0.0","name":"LEGION","pairing":true}`
+Two side-car files live next to `config.json` (same folder; with `--data-dir`,
+in the data dir). The bridge re-reads them on **every request** — edit without
+a restart. Committed examples: `services.example.json`, `commands.example.json`;
+the real files are git-ignored.
+
+**`services.json`** — one card per service on the Services screen:
+
+```json
+{"services": [
+  {"id": "basalt", "name": "Basalt (model server)", "port": 8080,
+   "process": "basalt.exe", "log": "C:\\Ai Model\\...\\basalt.log",
+   "start": {"command": "...", "cwd": "..."},
+   "restart_warning": "Restarting Basalt interrupts whatever the model is doing."}
+]}
+```
+
+Per-service fields: `id` (app-addressable name), `name`, optional `port`
+(probed to detect running), optional `process` (process-name detection; give
+port-sharing services Basalt and llama-server a `process` so a card never
+claims running just because the other holds the port), optional `log` (last
+lines shown on the card), `start` `{command, cwd}` (runs hidden + detached,
+output appended to `log`), optional `stop` `{command}` (default: kill the pid),
+`restart_warning` / `stop_warning` (shown in the app's confirmations),
+`controllable` (default true; the bridge's own card is always controllable).
+
+**`commands.json`** — saved commands shown as buttons:
+
+```json
+{"commands": [
+  {"id": "free-space", "name": "Disk free space",
+   "command": "wmic logicaldisk get caption,freespace,size",
+   "cwd": "", "timeout_s": 30, "confirm": false}
+]}
+```
+
+`timeout_s` default 60, max 600. `confirm: true` makes the app ask before
+running. The app only ever sends the command's **id** — never the command text.
+
+## 4. Discovery and pairing (M17, kept)
+
+`GET /ping` (no auth) -> `{"app":"nex-bridge","version":"2.0.0","name":"LEGION","pairing":true}`
 
 The bridge creates a random 6-digit PIN at start and every 10 minutes, printed
 in the console with a box around it. `POST /v1/pair` (no auth):
 request `{"pin":"123456","device":"iPad Pro"}` ->
 ```json
-{"token":"...","name":"LEGION","port":8765,
+{"token":"***","name":"LEGION","port":8765,
  "addresses":[{"kind":"lan","host":"192.168.1.23"},
               {"kind":"tailscale","host":"100.101.102.103"},
               {"kind":"tailscale_dns","host":"legion.tailnet-xyz.ts.net"}]}
 ```
 Wrong PIN -> 403. After 5 wrong PINs the PIN is replaced (new PIN printed) and
-`/v1/pair` returns 429 for 60 s. Addresses: LAN IPv4s from
-`socket.getaddrinfo(hostname)` + UDP-connect trick (`8.8.8.8`, no packet sent);
-Tailscale via `tailscale ip -4` and `tailscale status --json` (`Self.DNSName`,
-strip trailing dot) if the CLI exists; ignore failures.
+`/v1/pair` returns 429 for 60 s. Pairing URL printed in console:
+`nexai://pair?url=<address>&pin=<pin>` — the app pairs with the PIN through
+`/v1/pair` and stores the returned token; the token is never typed.
 
-Pairing URL printed in console too:
-`nexai://pair?name=LEGION&port=8765&token=...&hosts=192.168.1.23,100.101.102.103`
-(M17) `nexai://pair?url=<address>&pin=<pin>` — the app pairs with the PIN
-through `/v1/pair` and stores the returned token; the token is never typed.
-
-## 4. Status and system
+## 5. Status and system
 
 `GET /v1/status` ->
 ```json
-{"version":"1.0.0","name":"LEGION","uptime_s":1234.5,"fake":false,
- "lmstudio":{"reachable":true,"url":"http://127.0.0.1:8080/v1","engine":"llamacpp",
-             "loaded":[{"key":"openuncensored_qwen4-35b-a3b-uncensored","context_length":131072}]},
+{"version":"2.0.0","name":"LEGION","uptime_s":1234.5,"fake":false,
+ "lmstudio":{"reachable":true,"url":"http://127.0.0.1:8080/v1",
+             "loaded":[{"key":"qwen4-35b-a3b","context_length":262144}],
+             "engine":"llamacpp"},
  "keep_awake":{"enabled":true,"active":true},
  "jobs_running":0,
  "public_url":"https://legion15ahp10.tail625cd0.ts.net:8443",
  "bind_host":"127.0.0.1",
- "issues":[]}
+ "issues":[],
+ "terminal_enabled":false}
 ```
 
-`public_url` (M17): the address the phone should use — `""` until
-`ops/doctor.ps1` fills it from `tailscale serve status`. `bind_host`: what
-the bridge actually listens on (default `127.0.0.1`). `issues` (M17):
-plain-word diagnostics, empty list = nothing wrong; the rules live in
-`nexbridge/health.py` (stale engine, loopback without `public_url`, file
-roots outside the project folder or missing).
+- `version`: the bridge's own version (M19). The app shows it in Settings and
+  compares it with the app version: on a milestone mismatch it says in plain
+  words which side to update (app newer -> install a newer IPA; bridge newer ->
+  git pull + `ops/start-bridge.ps1`).
+- `lmstudio` key kept for compatibility; `engine` says what is behind it.
+- `issues` (M17): plain-word diagnostics, empty list = nothing wrong
+  (`nexbridge/health.py`).
+- `terminal_enabled` (M19): the app uses it to hide/disable the Terminal tab.
 
 `GET /v1/system` -> latest sample (sampler thread every 2 s, ring buffer 30 min):
 ```json
 {"t":1765620000.0,
- "gpu":{"name":"NVIDIA GeForce RTX 5060 Laptop GPU","util_pct":87,"vram_used_mb":7480,
-        "vram_total_mb":8151,"temp_c":71,"power_w":78.5},
+ "gpu":{"name":"NVIDIA GeForce RTX 5060 Laptop GPU","util_pct":87,
+        "vram_used_mb":7480,"vram_total_mb":8151,"temp_c":71,"power_w":78.5},
  "cpu_pct":34.2,"ram_used_mb":28100,"ram_total_mb":32480,
+ "ram_available_mb":9216,
  "battery":{"percent":100,"charging":false,"on_ac":true}}
 ```
-Any unknown value is `null` (for example `gpu` is `null` when nvidia-smi is missing).
-Sources: `nvidia-smi --query-gpu=name,utilization.gpu,memory.used,memory.total,temperature.gpu,power.draw --format=csv,noheader,nounits`
-(timeout 3 s, `CREATE_NO_WINDOW` flag on Windows); CPU via `ctypes` `GetSystemTimes`
-delta; RAM via `GlobalMemoryStatusEx`; battery via `GetSystemPowerStatus`
-(`BatteryLifePercent` 255 = unknown -> null). If `psutil` imports, you may use it instead.
+`ram_available_mb` (M19) drives the big RAM tile: warn under 1.5 GB, red under
+1 GB. Any unknown value is `null`. Sources: `nvidia-smi` (timeout 3 s,
+`CREATE_NO_WINDOW`); CPU via `ctypes` `GetSystemTimes` delta; RAM via
+`GlobalMemoryStatusEx` (`ullAvailPhys`); battery via `GetSystemPowerStatus`.
 
 `GET /v1/system/history?seconds=600` -> `{"samples":[<sample>, ...]}` (oldest first, max 900).
 
-## 5. Models (via `lms` CLI)
+## 6. Services (M19)
 
-`GET /v1/models` ->
+`GET /v1/services` ->
 ```json
-{"models":[{"key":"openuncensored_qwen4-35b-a3b-uncensored","name":"Qwen4 35B A3B Uncensored",
-            "size_bytes":34600000000,"quant":"IQ4_XS","arch":"qwen4moe","params":"35B",
-            "vision":false,"max_context":262144,"loaded":true,"loaded_context":131072}],
- "source":"lms"}
+{"services":[{"id":"bridge","name":"Nex Bridge (this app)","running":true,
+              "port":8765,"pid":1234,"uptime_s":900.0,"started_by":"bridge",
+              "controllable":true,"restart_warning":"","stop_warning":"...",
+              "log_tail":["..."]},
+             {"id":"basalt","name":"Basalt (model server)","running":false,
+              "port":8080,"pid":null,"uptime_s":null,"started_by":null,
+              "controllable":true,"restart_warning":"...",
+              "stop_warning":null,"log_tail":[]}],
+ "config_error":null}
 ```
-Build from `lms ls --json` and `lms ps --json` (run them once read-only during
-development to learn the real field names; map defensively with `.get`). If
-`lms` is missing, fall back to LM Studio `GET /v1/models` (`source:"openai"`,
-only `key`, `loaded:true`). Cache 5 s.
+- The bridge's own card is always first and always running.
+- `started_by`: `"bridge"` (the bridge spawned and tracks it) or `"external"`
+  (running but not spawned by the bridge — e.g. Basalt started from a terminal).
+- `log_tail`: last lines of the service's `log` file (max ~64 KB tail, 40 lines).
+- `config_error`: non-null when `services.json` is missing/broken.
 
-`POST /v1/models/load` `{"key":"...","context_length":131072}` (context optional) ->
-runs `lms load <key> --yes [--context-length N]` (check `lms load --help` for the
-exact flag names; read-only help is allowed). Synchronous, timeout 600 s.
--> `{"ok":true,"seconds":41.2}` or `502 {"error":"lms_failed","message":"<last 20 lines>"}`.
-Only one load/unload at a time (lock) -> second caller gets `409 conflict`.
+`POST /v1/services/<id>/start|stop|restart` (optional body
+`{"stop_conflicts":true}`) ->
+```json
+{"ok":true,"already":false,"service":{<public state>}}
+```
+- `start` when already running -> `{"ok":true,"already":true,"service":{...}}`.
+- `stop` -> `{"ok":true,"was_running":true,"service":{...}}`.
+- `409 {"error":"conflict","message":"...","conflicts":[{"id":"llamaserver",
+  "name":"llama-server (fallback)"}],"port":8080}` when a same-port service
+  runs and `stop_conflicts` is not true — the app offers to stop the other
+  first, then retries with `stop_conflicts:true`.
+- Basalt/llama-server start hidden + detached with output appended to their
+  `log` file, so they keep running if the bridge restarts. The bridge records
+  the real listener pid (re-resolved via the port after it comes up).
+- Stop/restart of the bridge itself: answers first, then exits (stop) or
+  respawns a fresh hidden copy (restart).
+- Services are started with `shell=True`; on Windows the child gets
+  `CREATE_NEW_PROCESS_GROUP` only (NOT `DETACHED_PROCESS`, which breaks
+  stdout redirection to the log file).
 
-`POST /v1/models/unload` `{"key":"..."}` or `{"all":true}` -> `lms unload <key>` / `lms unload --all`.
+## 7. Saved commands (M19)
 
-`POST /v1/server/start` -> `lms server start` -> `{"ok":true}`.
+`GET /v1/commands` ->
+```json
+{"commands":[{"id":"free-space","name":"Disk free space","confirm":false,
+              "timeout_s":30}],
+ "config_error":null}
+```
+The command text never leaves the laptop.
 
-In `--fake-llm` mode: three fake models (one loaded, one vision), load sleeps 2 s.
+`POST /v1/commands/<id>/run` (optional body `{"timeout_s":N}`) ->
+```json
+{"ok":true,"exit_code":0,"output":"...","truncated":false,
+ "timed_out":false,"seconds":0.4,"name":"Disk free space","id":"free-space"}
+```
+- Runs via `cmd` (Windows) / `sh`, in the command's `cwd`, with a timeout
+  (default 60 s, max 600 s; per-request override clamped to 1..600).
+- Output captured to temp files and tree-killed on timeout (a grandchild must
+  never hold the pipe). Output over 200 000 chars is cut with `truncated:true`.
+- Each run is logged in the bridge log and the app's activity log: the command
+  id and exit code — **never the output**.
+- `404 not_found` for an unknown id.
 
-## 6. Chat jobs (core feature)
+## 8. Free terminal (M19)
 
-A job is one generation. It runs in a bridge thread independent of any client
-connection, so the phone can disconnect and resume.
+`POST /v1/terminal` `{"command":"Get-Process","timeout_s":30}` ->
+same ShellResult shape as commands (§7), plus `name:null, id:null`.
+
+- **Off unless `terminal_enabled` is true** in `bridge/config.json`:
+  `403 {"error":"forbidden","message":"The terminal is off. Set \"terminal_enabled\": true ..."}`.
+- Runs via PowerShell (`powershell -NoProfile -Command`), timeout default 30 s,
+  max 300 s.
+- The app asks for confirmation before **every** command.
+- Each command (the text, truncated to 200 chars in the log) is logged in the
+  bridge log and the app's activity log — never its output.
+- Security stance: anyone holding the token can run anything on the laptop, so
+  the terminal stays behind the token, Tailscale-only, nothing exposed to the
+  internet.
+
+## 9. Model speed from the Basalt log (M19)
+
+Basalt writes one line per finished generation; lines containing `done` carry
+`pp=...t/s` (prompt reading), `tg=...t/s` (generation) and `acc=..%` (drafts
+accepted). The bridge tails that log (config `basalt_log`, else the `basalt`
+service's `log` from `services.json`) and keeps the latest values + history.
+
+`GET /v1/model/speed` ->
+```json
+{"latest":{"t":1765620000.0,"pp_tps":412.3,"tg_tps":78.9,"acc_pct":84.0},
+ "history":[{"t":1765619900.0,"pp_tps":402.1,"tg_tps":77.2,"acc_pct":81.0}],
+ "log":"C:\\Ai Model\\basalt-v0.9.0-windows-x64\\bin\\basalt.log"}
+```
+- `latest`/history entries: missing pieces stay `null`; history capped at 30.
+- The app shows latest + a small history chart on the Stats screen.
+
+## 10. Chat jobs (emergency chat)
+
+One conversation straight to the model on 8080 through the bridge. A job is one
+generation; it runs in a bridge thread independent of any client connection, so
+the phone can disconnect and resume. The app keeps nothing long-term.
 
 `POST /v1/chat/jobs`
 ```json
-{"model":"openuncensored_qwen4-35b-a3b-uncensored",
- "messages":[{"role":"system","content":"..."},
-             {"role":"user","content":"Hi"},
-             {"role":"user","content":[{"type":"text","text":"What is this?"},
-                                       {"type":"image_url","image_url":{"url":"data:image/jpeg;base64,..."}}]}],
- "params":{"temperature":0.7,"top_p":0.95,"top_k":20,"min_p":0.0,"repeat_penalty":1.05,"max_tokens":4096},
- "conversation_id":"<uuid>","message_id":"<uuid>"}
+{"model":"optional — bridge resolves chat_model or the server's first model",
+ "messages":[{"role":"user","content":"Hi"}],
+ "params":{"temperature":0.7,"max_tokens":4096}}
 ```
-All `params` keys optional; only send what is set. -> `201 {"job_id":"<uuid>"}`.
-Bridge forwards to `POST <engine>/v1/chat/completions` with `stream:true`
-(llama-server engine: `{llamacpp_url}/chat/completions`; LM Studio engine:
-`{lmstudio_url}/v1/chat/completions`), `stream_options:{"include_usage":true}`
-and the params (map `max_tokens`,
-`temperature`, `top_p`, `top_k`, `min_p`, `repeat_penalty` as top-level keys).
-Request max body 25 MB (images).
+-> `201 {"job_id":"<uuid>"}`. `messages` required (400 otherwise). The bridge
+forwards to `POST <llamacpp_url>/chat/completions` with `stream:true` and
+`stream_options:{"include_usage":true}`.
 
 Parsing upstream SSE: each `data:` line is JSON; `choices[0].delta.content` ->
 content delta; `choices[0].delta.reasoning_content` or `.reasoning` -> reasoning
-delta; `usage` (last chunk) -> token counts; `data: [DONE]` ends. The bridge does
-NOT split `<think>` tags (the app does).
+delta; `usage` (last chunk) -> token counts; `timings` (llama-server) -> speed;
+`data: [DONE]` ends. The bridge does NOT split `<think>` tags (the app does).
 
 Job state kept in memory, 2 hours after finish, max 200 jobs:
-`id, state (queued|running|done|error|cancelled), created, model, deltas[] ({"i","c","r"}),
+`id, state (queued|running|done|error|cancelled), created, model, deltas[],
 content, reasoning, stats, error, conversation_id, message_id`.
 
 `GET /v1/chat/jobs/{id}/stream?from=0` -> `text/event-stream`:
@@ -179,133 +297,36 @@ event: stats
 data: {"ttft_ms":812,"tokens":42,"tokens_per_s":16.4,"elapsed_ms":3370}
 
 event: done
-data: {"state":"done","finish_reason":"stop","stats":{"prompt_tokens":1520,"completion_tokens":389,
-       "ttft_ms":812,"tokens_per_s":15.9,"total_ms":25280,"tokens_estimated":false}}
+data: {"state":"done","finish_reason":"stop",
+       "stats":{"prompt_tokens":1520,"completion_tokens":389,"ttft_ms":812,
+                "tokens_per_s":15.9,"total_ms":25280,"tokens_estimated":false}}
 
 event: error
-data: {"message":"LM Studio is not reachable"}
+data: {"message":"Basalt is not reachable"}
 ```
-- First sends all stored deltas with `i >= from`, then live ones. `i` is 0-based and contiguous.
-Parsing upstream SSE: each `data:` line is JSON; `choices[0].delta.content` ->
-content delta; `choices[0].delta.reasoning_content` or `.reasoning` -> reasoning
-delta; `usage` (last chunk) -> token counts; `timings` (llama-server, last
-chunk) -> kept for the speed stats (`predicted_per_second` is preferred for
-`tokens_per_s`, M12); `data: [DONE]` ends. The bridge does
-NOT split `</think><tool_call>
-<function=patch>
-<parameter=new_string>
-- `stats` event every 1 s while running. `tokens` = usage if known else number of
-  content+reasoning chunks (`tokens_estimated:true`). `tokens_per_s` = llama.cpp's
-  `timings.predicted_per_second` when the engine sent it, else tokens / wall-clock.
-- Ends with exactly one `done` or `error` event, then closes. A `: ping` comment every 15 s.
-- If the job is already finished: send remaining deltas, then `done`/`error`, close.
+- First sends all stored deltas with `i >= from`, then live ones. `i` is 0-based
+  and contiguous. `: ping` comment every 15 s.
+- Ends with exactly one `done` or `error` event, then closes.
 
-`GET /v1/chat/jobs/{id}` -> full job (without `deltas`): `{"id","state","content","reasoning","stats","error","model","created"}`.
-`GET /v1/chat/jobs` -> last 50 jobs (same shape, content truncated to 200 chars).
-`POST /v1/chat/jobs/{id}/cancel` -> closes upstream response (LM Studio stops), state `cancelled`, `{"ok":true}`.
-Only one job runs upstream at a time (LM Studio runs 1 parallel slot); others wait in `queued` (FIFO).
+`GET /v1/chat/jobs/{id}` -> full job (without `deltas`).
+`GET /v1/chat/jobs` -> last 50 jobs (content truncated to 200 chars).
+`POST /v1/chat/jobs/{id}/cancel` -> `{"ok":true}`, state `cancelled`.
+Only one job runs upstream at a time; others wait in `queued` (FIFO).
 
-Fake mode: TTFT ~600 ms, 25 reasoning chunks, then a markdown answer (heading,
-list, a ```python block, a table), ~30 chunks/s, usage at the end.
+Fake mode (`--fake-llm`): TTFT ~600 ms, 25 reasoning chunks, then a markdown
+answer, ~30 chunks/s, usage at the end.
 
-## 7. Files
-
-`GET /v1/files/roots` -> `{"roots":[{"name":"NexAIHub","writable":true}]}` (never send real paths).
-`GET /v1/files/list?root=NexAIHub&path=NexAIHub/docs` ->
-`{"path":"NexAIHub/docs","entries":[{"name":"API.md","dir":false,"size":1234,"modified":1765620000.0}]}`
-(dirs first, then files, case-insensitive name sort; hide `.git`, `node_modules`, `__pycache__`, `build`, `DerivedData`).
-`GET /v1/files/search?root=NexAIHub&q=notes` ->
-`{"query":"notes","results":[{"name":"notes.md","path":"docs/notes.md","size":12,"modified":1765620000.0}]}`
-(case-insensitive substring match on root-relative paths; skips hidden dirs and secret files; max 50 results;
-empty `q` returns the first 50 files in walk order - backs the ⌘P quick open sheet, M16 A4).
-`GET /v1/files/read?root=NexAIHub&path=...` -> `{"content":"...","size":1234,"modified":...,"language":"python","truncated":false}`
-(binary detection: NUL byte in first 8 KB -> `415 {"error":"bad_request","message":"binary file"}`; > max_file_bytes -> first max bytes, `truncated:true`; decode utf-8 with `errors="replace"`).
-`POST /v1/files/write` `{"root","path","content","expected_modified","force"}` -> `{"ok":true,"modified":...}`;
-`409 conflict` if file modified time differs from `expected_modified` (null = new file must not exist); `force: true` skips the check; `403` if `allow_file_write` is false.
-Path safety: reject absolute paths, drive letters, `..` parts, NUL; resolve with
-`os.path.realpath` and require the result to be inside the root's realpath (`os.path.commonpath`). Violations -> 403.
-NTFS alternate data streams (`file.txt::$DATA`) resolve to the base file;
-trailing dots/spaces and letter case follow the filesystem (Windows rules).
-Secrets are blocked in list, read and write (M11): `.env*`, `config.json`,
-`pairings.json`, anything under `bridge/data` or `.git`, `*.pem`, `*.key`,
-`id_rsa*` — name matching ignores case, trailing dots/spaces and ADS. Violations -> 403.
-
-Language from extension: py, swift, js, ts, tsx, jsx, json, html, css, md, sh, bat, ps1, c, cpp, h, cs, java, kt, go, rs, yml, yaml, toml, xml, sql, txt.
-
-## 8. Conversations sync
-
-Stored as `data/conversations/<id>.json` (the full conversation object from the app, see ARCHITECTURE.md).
-`GET /v1/conversations?since=<t>` -> `{"items":[{"id","title","updated_at","deleted","pinned"}],"now":<t>}`.
-`GET /v1/conversations/{id}` -> full object or 404.
-`PUT /v1/conversations/{id}` body = full object (must contain `id`, `updated_at`) ->
-`200 {"ok":true}`; if stored `updated_at` > incoming -> `409 {"error":"conflict","server":<stored object>}`.
-`DELETE /v1/conversations/{id}` -> keeps a tombstone `{"id","deleted":true,"updated_at":now}`.
-Write files atomically (write `.tmp`, then `os.replace`).
-
-## 9. Keep awake
+## 11. Keep awake (kept)
 
 `GET /v1/keepawake` -> `{"enabled":true,"active":true,"reason":"job running"}`
-`POST /v1/keepawake` `{"enabled":true}` -> same shape; persists `keep_awake_when_connected` in config.
-Active when: a job is running, OR (enabled and a client request in the last 120 s).
-Windows: a dedicated thread calls `SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED)`
-every 30 s while active and `SetThreadExecutionState(ES_CONTINUOUS)` when it becomes inactive. Other OS: no-op.
+`POST /v1/keepawake` `{"enabled":true}` -> same shape; persists
+`keep_awake_when_connected` in config.
+Active when: a job is running, OR (enabled and a client request in the last
+120 s). Windows: `SetThreadExecutionState` while active. Other OS: no-op.
 
-## 10. Agent relay (M14)
+## 12. Removed in M19 (prove it)
 
-The bridge relays to a Hermes dashboard (config `agent_url` + `agent_token`).
-One long-lived WebSocket (`<agent_url>/api/ws`, subprotocol `hermes-gateway-v1`,
-`Authorization: Bearer <agent_token>`) carries JSON-RPC calls and pushed events;
-REST reads (`/api/sessions...`) go over plain HTTP with the same token.
-Frame contract and reasoning: `docs/agent-interface.md`.
-With `agent_url` empty every `/v1/agent/*` route answers
-`503 {"error":"agent_unreachable"}`. The relay never crashes the bridge:
-errors surface as `502 {"error":"agent_unreachable"}` (WS) or `502` with the
-dashboard's message (HTTP).
-
-`POST /v1/agent/tasks` `{"prompt":"...","session_id":"optional"}` ->
-`200 {"accepted":true,"receipt_id":"...","session_id":"..."}` (sends
-`prompt.submit`; `input_id` is generated by the bridge). Empty prompt -> 400.
-
-`GET /v1/agent/events?since=<n>` -> SSE (`text/event-stream`), same auth:
-```
-data: {"id":17,"frame":{"jsonrpc":"2.0","method":"approval.request","params":{...}}}
-```
-One `data:` line per pushed gateway frame (`id` = bridge-assigned sequence
-number, `frame` = the raw JSON-RPC frame). `since` skips events already seen
-(the relay keeps the last 200 frames). Idle feed ends after 120 s with
-`data: {"idle":true}`; the client reconnects with the last seen id.
-
-`GET /v1/agent/sessions` -> `{"sessions":[...]}` (dashboard `/api/sessions`).
-`GET /v1/agent/sessions/{id}` -> `{"session":{...}}` (dashboard `/api/sessions/{id}`).
-`GET /v1/agent/sessions/{id}/messages` -> `{"messages":[...]}` (dashboard
-`/api/sessions/{id}/messages`).
-
-`POST /v1/agent/approvals/{prompt_id}/respond` `{"choice":"approve|deny",
-"session_id":"optional","execution_generation":n?}` -> `{"ok":true}`
-(sends `approval.respond`; empty choice -> 400).
-
-`POST /v1/agent/interrupt` `{"session_id":"..."}` -> `{"ok":true}`
-(sends `session.interrupt`; missing session_id -> 400).
-
-## 11. Git (M16 A3, read-only)
-
-Same auth as everything else. Roots use the same allowed folders and
-secret-file blocking as §7 Files, and git runs with a fixed argv and no
-shell: a client-supplied path only ever lands after `--`, so nothing the
-client sends can be read as a git option. Only `rev-parse`, `status`,
-`ls-files` and `diff` are ever executed - nothing writes.
-
-`GET /v1/git/status?root=<name>` ->
-`200 {"repo":true,"branch":"main","entries":[{"path":"a.txt","status":"M"},{"path":"new.md","status":"??"}]}`.
-`status` is one porcelain letter (M, A, D, R, C, or `??` for untracked);
-detached HEADs report `"detached@<sha>"`. When the root is not a repo
-(or git is missing): `{"repo":false,"reason":"not_a_repo"}` /
-`"git_not_found"` - still 200.
-
-`GET /v1/git/diff?root=<name>&path=<rel>` ->
-`200 {"repo":true,"path":"a.txt","untracked":false,"diff":"<unified diff>"}`.
-Tracked files (including deleted ones) diff against HEAD; untracked files
-diff against /dev/null so new files show as pure additions. The unified
-text is parsed client-side by `LineDiff.parseUnifiedDiff` (M16 A3).
-Missing file -> 404 `not_found`; unsafe path or secret file -> 403;
-a failing git call -> `{"diff":"","error":"git_diff_failed"}`.
+`/v1/models*`, `/v1/files*`, `/v1/git*`, `/v1/conversations*`, `/v1/agent*`,
+`/v1/server*` all answer
+`404 {"error":"not_found","message":"no such endpoint: <METHOD> <path> (removed in M19)"}`.
+The old code stays in git history if it is ever wanted back.

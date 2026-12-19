@@ -157,6 +157,19 @@ Quality bar (this is what makes the app good, keep it):
   with a clear message and push. CI runs on those pushes. Never force-push.
 - A milestone is done when its goal works, the bridge tests pass and CI is
   green.
+- **End-of-milestone routine (do all of these before the final push):**
+  1. Bump the version: middle number for each milestone, last number for fixes
+     (`MARKETING_VERSION` in `project.yml` — never the generated `.xcodeproj`;
+     the build number rides the CI run number automatically). If the bridge
+     contract changed, bump `VERSION` in `bridge/nexbridge/__init__.py` too.
+  2. Add a `CHANGELOG.md` entry (newest version first, date, a few plain
+     user-facing lines — not code details). The file is bundled into the app,
+     so this is also what Settings > What's new shows.
+  3. Update `docs/BRIDGE_API.md` first if the contract changed, then both
+     sides; update `PROGRESS.md`.
+  4. Run the bridge tests and the Swift parse gate
+     (`find NexAIHub NexAIHubTests -name "*.swift" -print0 | xargs -0 swiftc -parse`),
+     then push with `[test]` in the commit message so CI runs unit tests too.
 
 ## 6. Safety (these protect the owner's laptop — keep them)
 

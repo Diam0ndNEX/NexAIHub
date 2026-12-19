@@ -322,10 +322,53 @@
         mangled substring in the offline-message test -> fixed in
         8467da1.
 
+- [x] M18 - Activity log + share button.
+  ActivityLog.swift (Core): file-backed log in Application Support (trimmed
+  to a 256 KB newest tail), levels app/net/err; token and PIN never logged.
+  Hooked into every BridgeClient request/reply/failure, both SSE streams,
+  probe rounds, pairing changes, manual connect, app launch, scene-phase
+  changes and pair-link receipt. Reachable from every onboarding step,
+  manual connect and Settings > Diagnostics. See Decisions 2026-12-18.
+- [x] M19 - Nex AI becomes the control panel for the laptop.
+  - Why: the official Hermes iOS app does chat + agent work better; Nex AI
+    keeps the laptop status, control and an emergency chat.
+  - Bridge rewritten for M19: services (config-file service list, start/stop/
+    restart hidden+detached with log capture, shared-port conflict 409 with
+    "stop the other first", pid re-resolved via the port after start),
+    saved commands (id-only requests, temp-file capture + tree-kill on
+    timeout, id+exit logged, never the output), free terminal (off unless
+    terminal_enabled, PowerShell, confirm-before-each-command in the app,
+    command text logged, never the output), model speed from Basalt's log
+    (pp=/tg=/acc= on "done" lines, latest + 30-entry history), bridge
+    VERSION 2.0.0 reported in /ping + /v1/status, ram_available_mb in the
+    system sampler. Removed routes: models, files, git, conversations,
+    agent, server (404 "removed in M19").
+  - Laptop config files: services.json + commands.json (committed .example
+    templates, real files git-ignored, re-read per request — no restart).
+  - App rewritten: Services (main screen), Stats (big RAM/GPU/CPU/battery
+    tiles + battery warning + model-speed card + history charts), Commands,
+    Terminal, Emergency chat (one conversation, streaming, t/s per reply,
+    New chat, nothing saved, thinking-text handling kept), Settings
+    (app version (build) + bridge version + plain-word mismatch advice +
+    What's new from the bundled CHANGELOG.md), one-shot changelog sheet
+    after an update. Removed: chat list/sync/presets/attachments, Files/
+    Code/git, Models tab, Agent tab, Dashboard (and their stores/tests).
+  - Versioning: app 2.0.0 (MARKETING_VERSION in project.yml), build number
+    rides the CI run number (CURRENT_PROJECT_VERSION override in both
+    workflows), CHANGELOG.md bundled as a resource and parsed in-app.
+  - Tests: bridge suite rewritten for M19 — 124 checks ALL GREEN (run
+    twice); Swift parse gate clean over app + tests; old test files for
+    removed features deleted.
+  - Safety rule honoured: nothing real was started/stopped/restarted
+    (Basalt, llama-server, gateway, saved commands) — all testing used
+    fake services on spare ports and --fake-llm.
+
 ## Current milestone / Next step
-M17 complete (CI green on 8467da1). Next: M18 or whatever the user picks;
-Option B (VS Code tunnel in a WKWebView) stays deferred per
-docs/code-section-design.md.
+M19 code complete; bridge suite green (124 checks). Awaiting the CI
+[test] run on the M19 commit; then the owner tests the real buttons
+(Services start/stop/restart, commands, terminal, emergency chat) and
+the first real pairing with the new app build. Option B (VS Code tunnel
+in a WKWebView) stays deferred per docs/code-section-design.md.
 
 ## Known problems / notes
 - CI workflows trigger on push to `main` only; we work on `main` now (user

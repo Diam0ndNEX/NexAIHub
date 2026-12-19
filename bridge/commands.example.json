@@ -1,0 +1,38 @@
+{
+  "_readme": [
+    "Saved commands for the Nex AI app. Copy to commands.json (same",
+    "folder) and edit - the bridge re-reads it on every request.",
+    "commands.json is git-ignored; this example is committed.",
+    "",
+    "Fields per command:",
+    "  id          unique name; the app only ever sends this",
+    "  name        the button label",
+    "  command     what to run (cmd on Windows, sh elsewhere)",
+    "  cwd         optional working folder",
+    "  timeout_s   optional, default 60, max 600",
+    "  confirm     true = the app asks before running it"
+  ],
+  "commands": [
+    {
+      "id": "free-space",
+      "name": "Disk free space",
+      "command": "wmic logicaldisk get caption,freespace,size",
+      "timeout_s": 30,
+      "confirm": false
+    },
+    {
+      "id": "top-mem",
+      "name": "Top memory use",
+      "command": "powershell -NoProfile -Command \"Get-Process | Sort-Object WS -Descending | Select-Object -First 10 Name, @{n='MB';e={[int]($_.WS/1MB)}}\"",
+      "timeout_s": 30,
+      "confirm": false
+    },
+    {
+      "id": "restart-explorer",
+      "name": "Restart Explorer",
+      "command": "taskkill /F /IM explorer.exe & start explorer.exe",
+      "timeout_s": 30,
+      "confirm": true
+    }
+  ]
+}

@@ -18,9 +18,9 @@ struct WelcomeView: View {
             }
             .accessibilityHidden(true)
             VStack(spacing: Spacing.xs) {
-                Text("Nex AI Hub")
+                Text("Nex AI")
                     .font(.largeTitle.bold())
-                Text("Your laptop's AI, on your iPhone and iPad.")
+                Text("The control panel for your laptop's AI — services, stats and commands from your iPhone or iPad.")
                     .font(.title3)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
@@ -30,7 +30,11 @@ struct WelcomeView: View {
                            systemImage: "laptopcomputer.and.iphone",
                            action: onContinue)
                 .padding(.horizontal, Spacing.lg)
-                .padding(.bottom, Spacing.xl)
+            // M19: version (build) on the onboarding screen, same as Settings.
+            Text("Version \(Versioning.appVersionBuild)")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .padding(.bottom, Spacing.lg)
         }
         .foregroundStyle(colorScheme == .dark ? Color.white : Color.black)
         .padding()

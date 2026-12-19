@@ -1,0 +1,52 @@
+# Changelog
+
+Plain lines for you as the user — newest version first. This same file
+is bundled into the app: Settings > What's new shows it, and after an
+update the newest entry is shown once on first launch.
+
+## 2.0.0 - 2026-12-19
+
+- Nex AI has a new job: the control panel for your laptop. The chat,
+  files, models and agent screens are gone — the Hermes app does chat
+  and agent work better.
+- New Services screen (the main screen): start, stop and restart
+  Basalt, llama-server, the Hermes gateway and dashboard, Tailscale
+  and the bridge itself, with running state, port, PID, uptime and the
+  last lines of each service's log. Stop and Restart ask first and say
+  what they will interrupt.
+- Basalt and llama-server share port 8080: starting one while the
+  other runs explains that and offers to stop the other first.
+- New Stats screen: available RAM big and colour-coded (warns under
+  1.5 GB, red under 1 GB), GPU temperature and VRAM, CPU, and
+  battery — with a "running on battery" warning, because your charger
+  is unreliable.
+- Model speed is now visible: prompt-read and generation t/s plus
+  drafts-accepted, read from Basalt's log, with a small history chart.
+- New Commands screen: your saved laptop commands as buttons. The app
+  only ever sends the command's id, never its text, and shows the
+  output. Commands marked "confirm" ask before running.
+- New Terminal tab: type a PowerShell command from your phone and see
+  the output. It stays off until you set terminal_enabled in the
+  laptop config, it asks before every command, and it only runs behind
+  your token over Tailscale — nothing is exposed to the internet.
+- Emergency chat: one conversation straight to the model on your
+  laptop for when the Hermes app is down. Streaming, t/s under each
+  reply, a "New chat" button, nothing saved long-term, and the
+  thinking-text handling from the old chat is kept.
+- Real version numbers: the app is 2.0.0 and every CI build gets its
+  own build number, so two IPAs can always be told apart. Settings
+  shows "version (build)" for the app and the bridge, and tells you in
+  plain words which one to update when they don't fit together.
+- The service list, saved commands and the terminal switch live in
+  config files on the laptop (services.json, commands.json,
+  config.json) — change them without a new app build. Example files
+  are committed; the real ones are git-ignored.
+- The bridge reports its own version, and the app's end-of-milestone
+  routine now bumps versions and writes a changelog entry.
+
+## 1.0.0 - 2026-12-13
+
+- First release: chat with your laptop's model, file and code
+  browsing, a system dashboard, an agent relay, pairing with a 6-digit
+  PIN over Tailscale or the LAN, rate-limited tokens, and a shareable
+  activity log.

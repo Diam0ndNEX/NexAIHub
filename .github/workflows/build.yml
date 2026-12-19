@@ -17,9 +17,12 @@ jobs:
       - name: Build (unsigned, device)
         run: |
           set -o pipefail
+          # M19: the build number rides the CI run number so two IPAs can
+          # always be told apart ("version (build)" in Settings).
           xcodebuild -project NexAIHub.xcodeproj -scheme NexAIHub -configuration Release \
             -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            CURRENT_PROJECT_VERSION=${{ github.run_number }} \
             build 2>&1 | tee build.log | grep -E "error:|warning: unreachable|BUILD (SUCCEEDED|FAILED)" || true
           grep -q "BUILD SUCCEEDED" build.log
       - name: Error summary

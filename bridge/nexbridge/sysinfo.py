@@ -25,12 +25,14 @@ class _SystemSample:
         self._prev_cpu: tuple[float, float, float] | None = None
 
     def sample(self) -> dict:
+        ram = self._ram()
         return {
             "t": time.time(),
             "gpu": self._gpu(),
             "cpu_pct": self._cpu_pct(),
-            "ram_used_mb": self._ram()[0],
-            "ram_total_mb": self._ram()[1],
+            "ram_used_mb": ram[0],
+            "ram_total_mb": ram[1],
+            "ram_available_mb": ram[2],
             "battery": self._battery(),
         }
 
@@ -86,9 +88,9 @@ class _SystemSample:
             return round(max(0.0, min(100.0, 100.0 * (1.0 - d_idle / d_total))), 1)
         except OSError:
             return None
-    def _ram(self) -> tuple[float | None, float | None]:
+    def _ram(self) -> tuple[float | None, float | None, float | None]:
         if os.name != "nt":
-            return (None, None)
+            return (None, None, None)
         try:
             class MEMORYSTATUSEX(ctypes.Structure):
                 _fields_ = [("dwLength", ctypes.c_ulong),
@@ -104,12 +106,13 @@ class _SystemSample:
             status = MEMORYSTATUSEX()
             status.dwLength = ctypes.sizeof(MEMORYSTATUSEX)
             if not ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status)):
-                return (None, None)
+                return (None, None, None)
             total_mb = status.ullTotalPhys / (1024 * 1024)
             used_mb = (status.ullTotalPhys - status.ullAvailPhys) / (1024 * 1024)
-            return (round(used_mb), round(total_mb))
+            avail_mb = status.ullAvailPhys / (1024 * 1024)
+            return (round(used_mb), round(total_mb), round(avail_mb))
         except OSError:
-            return (None, None)
+            return (None, None, None)
 
     def _battery(self) -> dict | None:
         if os.name != "nt":

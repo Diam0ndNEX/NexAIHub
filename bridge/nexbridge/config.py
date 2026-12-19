@@ -23,14 +23,20 @@ def config_path(data_dir: str | None) -> str:
     return os.path.join(_BRIDGE_DIR, "config.json")
 
 
+def aux_path(data_dir: str | None, filename: str) -> str:
+    """Side-by-side config files (services.json, commands.json) live next
+    to config.json: in the data dir with --data-dir, in bridge/ otherwise."""
+    if data_dir:
+        return os.path.join(data_dir, filename)
+    return os.path.join(_BRIDGE_DIR, filename)
+
+
 def project_root() -> str:
     """The repo root (the parent of bridge/)."""
     return os.path.dirname(_BRIDGE_DIR)
 
 
 def default_config() -> dict:
-    # Default root: the project folder itself (M11). _BRIDGE_DIR is <repo>/bridge.
-    repo_root = os.path.dirname(_BRIDGE_DIR)
     return {
         "port": 8765,
         # Bind address (M13): loopback by default; tailscale serve proxies
@@ -41,24 +47,20 @@ def default_config() -> dict:
         "public_url": "",
         "token": secrets.token_urlsafe(32),
         "device_name": socket.gethostname(),
-        # Engine (M12): "lmstudio" or "llamacpp". llama-server is the
-        # default for configs created from now on; configs written before
-        # M12 keep "lmstudio" (handled in load()).
+        # Engine (M12 key, kept for old configs and ops scripts): the
+        # bridge always talks OpenAI protocol to 127.0.0.1:8080 (Basalt
+        # or llama-server) since M19.
         "engine": "llamacpp",
         "llamacpp_url": "http://127.0.0.1:8080/v1",
-        "lmstudio_url": "http://127.0.0.1:1234",
-        "lms_path": "",
-        "auto_start_server": True,
         "keep_awake_when_connected": True,
-        "allow_file_write": True,
-        # Agent (M14): Hermes dashboard origin and Bearer token. Empty values
-        # leave the /v1/agent/* endpoints answering agent_unreachable.
-        "agent_url": "",
-        "agent_token": "",
-        # Default allowed root: the project folder itself (M11).
-        "roots": [{"name": os.path.basename(repo_root) or "NexAIHub",
-                   "path": repo_root}],
-        "max_file_bytes": 1048576
+        # M19: the free terminal is off until the owner turns it on.
+        "terminal_enabled": False,
+        # M19: model key the emergency chat uses when the app does not
+        # name one. Empty = the model server's first model.
+        "chat_model": "",
+        # M19: Basalt log to read model speed (pp/tg/acc) from. Empty =
+        # take the log path from services.json (the "basalt" service).
+        "basalt_log": "",
     }
 
 

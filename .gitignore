@@ -7,6 +7,8 @@ __pycache__/
 *.pyc
 bridge/data/
 bridge/config.json
+bridge/services.json
+bridge/commands.json
 .DS_Store
 
 # scratch CI query files

@@ -1,4 +1,12 @@
-"""HTTP server: ThreadingHTTPServer + a small route table per BRIDGE_API.md."""
+"""HTTP server: ThreadingHTTPServer + a small route table per BRIDGE_API.md.
+
+M19: the bridge is the laptop side of the Nex AI control panel. Routes:
+pairing, status, system stats, chat jobs (the emergency chat), keep
+awake, services (start/stop/restart), saved commands, the terminal and
+model speed from the Basalt log. The old Models / Files / Git /
+Conversations / Agent routes are gone (fewer routes = less that can
+reach into the laptop).
+"""
 
 from __future__ import annotations
 
@@ -6,24 +14,24 @@ import hmac
 import json
 import os
 import re
+import subprocess
+import sys
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from . import VERSION
-from .agent import AgentError, AgentRelay
-from . import filesapi as files
-from . import gitapi
+from .commands import load_commands, run_shell
 from .config import config_path, default_data_dir, load as load_config, save as save_config
-from .convsync import ConversationStore
+from .engine import make_engine
+from .health import diagnose
 from .jobs import JobManager
 from .keepawake import KeepAwake
-from .engine import LlamaCppEngine, make_engine
-from .health import diagnose
-from .lmstudio import LMStudio, LmsBusy, LmsFailed, LmsMissing
+from .modelspeed import SpeedMonitor
 from .netinfo import NetInfo
 from .pin import PinManager
 from .ratelimit import RateLimiter
+from .services import ServiceConflict, ServiceManager
 from .store import Store
 from .sysinfo import Sampler
 
@@ -37,35 +45,38 @@ class ApiError(Exception):
         self.extra = extra or {}
 
 
+_BRIDGE_SERVICE_ID = "bridge"
+
+
 class Bridge:
     """Everything the handlers need; owns lifecycle of the worker threads."""
 
-    def __init__(self, cfg: dict, store: Store, fake: bool, data_dir: str):
+    def __init__(self, cfg: dict, store: Store, fake: bool, data_dir: str,
+                 cfg_dir: str):
         self.cfg = cfg
         self.store = store
         self.fake = fake
         self.data_dir = data_dir
+        self.cfg_dir = cfg_dir
         self.started_at = time.time()
         self.last_client_seen = 0.0
         self.engine = make_engine(cfg, fake=fake)
-        # Diagnostic engines for /v1/status issues (M17): separate instances
-        # so the 5-second health caches do the probing, not the request path.
-        self._diag_lm = LMStudio(cfg, fake=fake)
-        self._diag_llamacpp = LlamaCppEngine(cfg)
         self.sampler = Sampler()
         self.netinfo = NetInfo()
         self.jobs = JobManager(self.engine, store=store)
-        self.convs = ConversationStore(data_dir)
-        # M17: flush every line — with stdout redirected to bridge.log,
+        # M17: flush every line - with stdout redirected to bridge.log,
         # bare print() block-buffers and the rotating PIN boxes never
         # reached the file, so pin.ps1 kept reporting the startup PIN.
-        self.pin = PinManager(printer=lambda line: print(line, flush=True))
+        self._print = lambda line: print(line, flush=True)
+        self.pin = PinManager(printer=self._print)
         self.limiter = RateLimiter()  # per-client failed-attempt cooldowns (M13)
-        self.agent = AgentRelay(printer=lambda line: print(line, flush=True))  # Hermes dashboard relay (M14)
-        self.agent.configure(cfg)
         self.keepawake = KeepAwake(self._keepawake_enabled)
         self.jobs.keepawake = self.keepawake
+        # M19: services, model speed from the Basalt log.
+        self.services = ServiceManager(cfg_dir, printer=self._print)
+        self.speed = SpeedMonitor(self._speed_log_path)
         self._pin_timer = None
+        self._exiting = False
 
     def _keepawake_enabled(self, value=None) -> bool:
         if value is not None:
@@ -83,10 +94,18 @@ class Bridge:
             reason = "idle"
         return {"enabled": enabled, "active": active, "reason": reason}
 
+    def _speed_log_path(self) -> str | None:
+        """Basalt's log file: config key first, then the services list."""
+        configured = str(self.cfg.get("basalt_log") or "").strip()
+        if configured:
+            return configured
+        return self.services.log_path_for("basalt")
+
     def start(self) -> None:
         self.sampler.start()
         self.netinfo.start()
         self.keepawake.start()
+        self.speed.start()
         self._pin_timer = threading.Thread(target=self._pin_loop,
                                            name="nex-pin", daemon=True)
         self._pin_timer.start()
@@ -100,6 +119,7 @@ class Bridge:
         self.sampler.stop()
         self.netinfo.stop()
         self.keepawake.stop()
+        self.speed.stop()
 
     # ------------------------------------------------------------------ pair
 
@@ -133,10 +153,9 @@ class Bridge:
     # ---------------------------------------------------------------- status
 
     def issues(self) -> list[str]:
-        """Plain-word list of what is wrong (M17 item 5). Empty = all good."""
+        """Plain-word list of what is wrong (M17). Empty = all good."""
         return diagnose(self.cfg,
-                        lm_reachable=bool(self._diag_lm.reachable()),
-                        llamacpp_reachable=bool(self._diag_llamacpp.reachable()))
+                        llamacpp_reachable=bool(self.engine.reachable()))
 
     def status(self) -> dict:
         return {
@@ -147,67 +166,176 @@ class Bridge:
             "lmstudio": {"reachable": self.engine.reachable(),
                          "url": getattr(self.engine, "url", ""),
                          "loaded": self.engine.loaded(),
-                         "engine": str(self.cfg.get("engine") or "lmstudio")},
+                         "engine": "llamacpp"},
             "keep_awake": self.keepawake_state(),
             "jobs_running": self.jobs.running_count(),
             # M17: the address the phone should use + plain-word diagnostics.
             "public_url": str(self.cfg.get("public_url") or ""),
             "bind_host": str(self.cfg.get("bind_host") or "127.0.0.1"),
             "issues": self.issues(),
+            # M19: the free terminal is off unless the owner turned it on.
+            "terminal_enabled": bool(self.cfg.get("terminal_enabled")),
         }
 
     def system(self) -> dict:
         return self.sampler.latest() or {"t": time.time(), "gpu": None,
                                          "cpu_pct": None, "ram_used_mb": None,
-                                         "ram_total_mb": None, "battery": None}
+                                         "ram_total_mb": None,
+                                         "ram_available_mb": None,
+                                         "battery": None}
 
     def system_history(self, seconds: int) -> dict:
         return {"samples": self.sampler.history(seconds)}
 
-    # ---------------------------------------------------------------- models
+    # ------------------------------------------------------------- services
 
-    def models(self) -> dict:
-        return self.engine.models()
+    def services_list(self) -> dict:
+        result = self.services.list_public()
+        # The bridge itself is a service card (M19): always running.
+        bridge_log = os.path.join(self.data_dir, "bridge.log")
+        result["services"].insert(0, {
+            "id": _BRIDGE_SERVICE_ID,
+            "name": "Nex Bridge (this app)",
+            "running": True,
+            "port": int(self.cfg.get("port", 8765)),
+            "pid": os.getpid(),
+            "uptime_s": round(time.time() - self.started_at, 1),
+            "started_by": "bridge",
+            "controllable": True,
+            "restart_warning": "",
+            "stop_warning": "Stopping the bridge drops the app connection "
+                            "until it is started again.",
+            "log_tail": (ServiceManager.log_tail(bridge_log)
+                         if os.path.isfile(bridge_log) else []),
+        })
+        return result
 
-    def _lms_error(self, exc) -> ApiError:
-        if isinstance(exc, LmsBusy):
-            return ApiError(409, "conflict", str(exc))
-        tail = "\n".join((getattr(exc, "output", "") or "").splitlines()[-20:])
-        return ApiError(502, "lms_failed", tail or str(exc))
-
-    def load_model(self, body: dict) -> dict:
-        key = str(body.get("key", ""))
-        if not key:
-            raise ApiError(400, "bad_request", "key is required")
-        context = body.get("context_length")
+    def service_action(self, service_id: str, action: str,
+                       stop_conflicts: bool = False) -> dict:
+        if service_id == _BRIDGE_SERVICE_ID:
+            return self._bridge_self_action(action)
         try:
-            seconds = self.engine.load(key, int(context) if context else None)
-        except (LmsBusy, LmsFailed, LmsMissing) as exc:
-            raise self._lms_error(exc)
-        return {"ok": True, "seconds": round(seconds, 1)}
+            return self.services.action(service_id, action,
+                                        stop_conflicts=stop_conflicts)
+        except KeyError:
+            raise ApiError(404, "not_found",
+                           "no such service: %s" % service_id)
 
-    def unload_model(self, body: dict) -> dict:
-        try:
-            self.engine.unload(key=body.get("key"),
-                               all_models=bool(body.get("all")))
-        except (LmsBusy, LmsFailed, LmsMissing) as exc:
-            raise self._lms_error(exc)
-        return {"ok": True}
+    def _bridge_self_action(self, action: str) -> dict:
+        """Stop/restart the bridge itself: answer first, then exit."""
+        if action == "start":
+            return {"ok": True, "already": True, "service": {}}
+        argv = [sys.executable] + [
+            arg for arg in sys.argv[1:] if arg != "--print-token"]
+        log_path = os.path.join(self.data_dir, "bridge.log")
+        if action == "stop":
+            self._self_exit(delay=0.8, relaunch=False, argv=argv,
+                            log_path=log_path)
+            return {"ok": True, "was_running": True, "service": {},
+                    "message": "the bridge is stopping"}
+        if action == "restart":
+            # Spawn a detached copy; it retries the bind until this
+            # process is gone (run() binds with retries).
+            kwargs: dict = {"stdout": subprocess.DEVNULL,
+                            "stderr": subprocess.STDOUT}
+            try:
+                if os.path.isfile(log_path):
+                    kwargs["stdout"] = open(log_path, "ab")
+                if os.name == "nt":
+                    kwargs["creationflags"] = 0x00000200
+                else:
+                    kwargs["start_new_session"] = True
+                subprocess.Popen(argv, **kwargs)
+            except OSError as exc:
+                raise ApiError(502, "internal",
+                               "could not relaunch the bridge: %s" % exc)
+            self._self_exit(delay=0.8, relaunch=False, argv=argv,
+                            log_path=log_path)
+            return {"ok": True, "restarted": True, "service": {},
+                    "message": "the bridge is restarting"}
+        raise ApiError(400, "bad_request", "unknown action")
 
-    def start_server(self) -> dict:
-        try:
-            self.engine.server_start()
-        except (LmsFailed, LmsMissing) as exc:
-            raise self._lms_error(exc)
-        return {"ok": True}
+    def _self_exit(self, delay: float, relaunch: bool, argv: list,
+                   log_path: str) -> None:
+        self._exiting = True
+        def _exit() -> None:
+            time.sleep(delay)
+            self.store.flush_pairings()
+            os._exit(0)
+        threading.Thread(target=_exit, name="nex-exit", daemon=True).start()
+
+    # ------------------------------------------------------- saved commands
+
+    def commands_list(self) -> dict:
+        commands, error = load_commands(self.cfg_dir)
+        return {"commands": [{"id": c["id"], "name": c["name"],
+                              "confirm": c["confirm"],
+                              "timeout_s": c["timeout_s"]}
+                             for c in commands],
+                "config_error": error}
+
+    def command_run(self, command_id: str, timeout_s=None) -> dict:
+        commands, _ = load_commands(self.cfg_dir)
+        defn = next((c for c in commands if c["id"] == command_id), None)
+        if defn is None:
+            raise ApiError(404, "not_found",
+                           "no such command: %s" % command_id)
+        timeout = defn["timeout_s"]
+        if timeout_s is not None:
+            try:
+                timeout = max(1, min(600, int(timeout_s)))
+            except (TypeError, ValueError):
+                pass
+        self._print("[command] %s (%s) running" % (defn["id"], defn["name"]))
+        result = run_shell(defn["command"], cwd=defn["cwd"], timeout=timeout)
+        self._print("[command] %s -> exit %s (%.1fs)%s"
+                    % (defn["id"], result["exit_code"], result["seconds"],
+                       " TIMED OUT" if result["timed_out"] else ""))
+        result["name"] = defn["name"]
+        result["id"] = defn["id"]
+        return result
+
+    def terminal(self, body: dict) -> dict:
+        if not self.cfg.get("terminal_enabled"):
+            raise ApiError(403, "forbidden",
+                           "The terminal is off. Set \"terminal_enabled\": "
+                           "true in bridge/config.json and restart the "
+                           "bridge (ops/start-bridge.ps1).")
+        command = str(body.get("command") or "").strip()
+        if not command:
+            raise ApiError(400, "bad_request", "command is required")
+        timeout = 30
+        if body.get("timeout_s") is not None:
+            try:
+                timeout = max(1, min(300, int(body["timeout_s"])))
+            except (TypeError, ValueError):
+                pass
+        shown = command if len(command) <= 200 else command[:200] + "..."
+        self._print("[terminal] %s" % shown)
+        result = run_shell(command, timeout=timeout, powershell=True)
+        self._print("[terminal] -> exit %s (%.1fs)%s"
+                    % (result["exit_code"], result["seconds"],
+                       " TIMED OUT" if result["timed_out"] else ""))
+        return result
 
     # ----------------------------------------------------------- chat jobs
 
+    def _default_model(self) -> str:
+        configured = str(self.cfg.get("chat_model") or "").strip()
+        if configured:
+            return configured
+        try:
+            return self.engine.default_model()
+        except Exception:
+            return "default"
+
     def create_job(self, body: dict) -> dict:
-        model = str(body.get("model", ""))
+        # M19: the emergency chat does not pick a model; the bridge
+        # resolves one (chat_model config, else the server's first model).
+        model = str(body.get("model") or "").strip() or self._default_model()
         messages = body.get("messages")
-        if not model or not isinstance(messages, list) or not messages:
-            raise ApiError(400, "bad_request", "model and messages are required")
+        if not isinstance(messages, list) or not messages:
+            raise ApiError(400, "bad_request", "messages are required")
         params = body.get("params") or {}
         if not isinstance(params, dict):
             raise ApiError(400, "bad_request", "params must be an object")
@@ -231,138 +359,13 @@ class Bridge:
         self.jobs.cancel(job_id)
         return {"ok": True}
 
-    # ---------------------------------------------------------------- files
-
-    def file_roots(self) -> dict:
-        roots = [r for r in (self.cfg.get("roots") or []) if isinstance(r, dict)]
-        return {"roots": [{"name": r.get("name"),
-                           "writable": bool(self.cfg.get("allow_file_write"))}
-                          for r in roots]}
-
-    def _root(self, name: str) -> str:
-        root = files.resolve_root(self.cfg, name)
-        if root is None:
-            raise ApiError(404, "not_found", "unknown root: %s" % name)
-        return root
-
-    def file_list(self, root: str, path: str) -> dict:
-        base = self._root(root)
-        rel = path or ""
-        if files.is_secret(rel):
-            raise ApiError(403, "forbidden", "secret file")
-        full = files.safe_join(base, rel) if rel else base
-        if full is None:
-            raise ApiError(403, "forbidden", "unsafe path")
-        if not os.path.isdir(full):
-            raise ApiError(404, "not_found", "directory not found")
-        entries = files.list_dir(full, "")
-        # Hide secret entries inside the listing too (M11).
-        prefix = rel.strip().strip("/")
-        return {"path": rel,
-                "entries": [e for e in entries if not files.is_secret(
-                    (prefix + "/" + e["name"]) if prefix else e["name"])]}
-
-    def file_search(self, root: str, query: str) -> dict:
-        # Quick open (M16 A4): same root rules as file_list; secrets and
-        # hidden dirs are skipped inside the walk.
-        base = self._root(root)
-        return {"query": query,
-                "results": files.search_files(base, query)}
-
-    def file_read(self, root: str, path: str) -> dict:
-        base = self._root(root)
-        full = files.safe_join(base, path or "")
-        if full is None:
-            raise ApiError(403, "forbidden", "unsafe path")
-        if files.is_secret(path or ""):
-            raise ApiError(403, "forbidden", "secret file")
-        if not os.path.isfile(full):
-            raise ApiError(404, "not_found", "file not found")
-        result = files.read_text(full, int(self.cfg.get("max_file_bytes", 1048576)))
-        if result["binary"]:
-            raise ApiError(415, "bad_request", "binary file")
-        return {"content": result["content"], "size": result["size"],
-                "modified": result["modified"], "language": result["language"],
-                "truncated": result["truncated"]}
-
-    def file_write(self, body: dict) -> dict:
-        if not self.cfg.get("allow_file_write", True):
-            raise ApiError(403, "forbidden", "file write disabled")
-        base = self._root(str(body.get("root", "")))
-        path = str(body.get("path", ""))
-        full = files.safe_join(base, path)
-        if full is None:
-            raise ApiError(403, "forbidden", "unsafe path")
-        if files.is_secret(path):
-            raise ApiError(403, "forbidden", "secret file")
-        content = body.get("content")
-        if not isinstance(content, str):
-            raise ApiError(400, "bad_request", "content is required")
-        parent = os.path.dirname(full)
-        if parent and not os.path.isdir(parent):
-            os.makedirs(parent, exist_ok=True)
-        result = files.write_text(full, content, body.get("expected_modified"),
-                                  bool(body.get("force", False)))
-        if not result["ok"]:
-            raise ApiError(409, "conflict", "file changed on disk",
-                           extra={"modified": result["modified"]})
-        return {"ok": True, "modified": result["modified"]}
-
-    # ----------------------------------------------------------------- git
-
-    def git_status(self, root: str) -> dict:
-        base = self._root(root)
-        return gitapi.status(base)
-
-    def git_diff(self, root: str, path: str) -> dict:
-        base = self._root(root)
-        rel = path or ""
-        full = files.safe_join(base, rel) if rel else base
-        if full is None:
-            raise ApiError(403, "forbidden", "unsafe path")
-        if files.is_secret(rel):
-            raise ApiError(403, "forbidden", "secret file")
-        result = gitapi.diff(base, rel, exists=os.path.isfile(full))
-        if result.get("error") == "file_not_found":
-            raise ApiError(404, "not_found", "file not found")
-        return result
-
-    # ------------------------------------------------------- conversation sync
-
-    def conversations(self, since: float) -> dict:
-        return {"items": self.convs.list_since(since), "now": time.time()}
-
-    def conversation(self, conv_id: str) -> dict:
-        obj = self.convs.get(conv_id)
-        if obj is None:
-            raise ApiError(404, "not_found", "conversation not found")
-        return obj
-
-    def put_conversation(self, conv_id: str, body: dict) -> dict:
-        body.setdefault("id", conv_id)
-        conflict = self.convs.put(body)
-        if conflict is not None:
-            raise ApiError(409, "conflict", "server is newer",
-                           extra={"server": conflict})
-        return {"ok": True}
-
-    def delete_conversation(self, conv_id: str) -> dict:
-        self.convs.delete(conv_id)
-        return {"ok": True}
-
-    def pin_conversation(self, conv_id: str, pinned: bool) -> dict:
-        obj = self.convs.set_pinned(conv_id, bool(pinned))
-        if obj is None:
-            raise ApiError(404, "not_found", "conversation not found")
-        return obj
-
 
 _JOB_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 
 _READ_TIMEOUT_S = 60.0          # idle keep-alive connections (M11)
 _MAX_HEADER_BYTES = 32 * 1024   # request header budget (M11)
 _MAX_HEADERS = 100
-_AGENT_FEED_IDLE_S = 120.0      # agent SSE feed ends after this much silence (M14)
+_MAX_BODY_BYTES = 25 * 1024 * 1024
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -409,7 +412,7 @@ class Handler(BaseHTTPRequestHandler):
             length = int(self.headers.get("Content-Length") or 0)
         except ValueError:
             length = 0
-        if length > files.MAX_BODY_BYTES:
+        if length > _MAX_BODY_BYTES:
             raise ApiError(413, "too_large", "body larger than 25 MB")
         raw = self.rfile.read(length) if length else b""
         if not raw:
@@ -537,14 +540,7 @@ class Handler(BaseHTTPRequestHandler):
             except ValueError:
                 seconds = 600
             self.send_json(200, bridge.system_history(seconds))
-        elif method == "GET" and path == "/v1/models":
-            self.send_json(200, bridge.models())
-        elif method == "POST" and path == "/v1/models/load":
-            self.send_json(200, bridge.load_model(self.read_body()))
-        elif method == "POST" and path == "/v1/models/unload":
-            self.send_json(200, bridge.unload_model(self.read_body()))
-        elif method == "POST" and path == "/v1/server/start":
-            self.send_json(200, bridge.start_server())
+        # ------------------------------------------------------ chat jobs
         elif method == "POST" and path == "/v1/chat/jobs":
             self.send_json(201, bridge.create_job(self.read_body()))
         elif method == "GET" and path == "/v1/chat/jobs":
@@ -553,132 +549,62 @@ class Handler(BaseHTTPRequestHandler):
                 (method == "POST" and path.startswith("/v1/chat/jobs/")
                  and path.endswith("/cancel")):
             self._route_job(bridge, query, path[len("/v1/chat/jobs/"):])
+        # ------------------------------------------------------ keep awake
         elif method == "GET" and path == "/v1/keepawake":
             self.send_json(200, bridge.keepawake_state())
         elif method == "POST" and path == "/v1/keepawake":
             body = self.read_body()
             bridge.keepawake.set_enabled(bool(body.get("enabled")))
             self.send_json(200, bridge.keepawake_state())
-        elif method == "GET" and path == "/v1/files/roots":
-            self.send_json(200, bridge.file_roots())
-        elif method == "GET" and path == "/v1/files/list":
-            self.send_json(200, bridge.file_list(query.get("root", ""),
-                                                 query.get("path", "")))
-        elif method == "GET" and path == "/v1/files/read":
-            self.send_json(200, bridge.file_read(query.get("root", ""),
-                                                 query.get("path", "")))
-        elif method == "GET" and path == "/v1/files/search":
-            self.send_json(200, bridge.file_search(query.get("root", ""),
-                                                   query.get("q", "")))
-        elif method == "POST" and path == "/v1/files/write":
-            self.send_json(200, bridge.file_write(self.read_body()))
-        # ------------------------------------------------------------- git (M16)
-        elif method == "GET" and path == "/v1/git/status":
-            self.send_json(200, bridge.git_status(query.get("root", "")))
-        elif method == "GET" and path == "/v1/git/diff":
-            self.send_json(200, bridge.git_diff(query.get("root", ""),
-                                                query.get("path", "")))
-        elif method == "GET" and path == "/v1/conversations":
-            try:
-                since = float(query.get("since", "0"))
-            except ValueError:
-                since = 0.0
-            self.send_json(200, bridge.conversations(since))
-        elif path.startswith("/v1/conversations/"):
-            self._route_conversation(bridge, method, path[len("/v1/conversations/"):])
-        # ---------------------------------------------------------- agent (M14)
-        elif method == "POST" and path == "/v1/agent/tasks":
-            self._route_agent_task(bridge, self.read_body())
-        elif method == "GET" and path == "/v1/agent/events":
-            self._route_agent_events(bridge, query)
-        elif method == "GET" and path == "/v1/agent/sessions":
-            self.send_json(200, {"sessions": bridge.agent.sessions()})
-        elif method == "GET" and path.startswith("/v1/agent/sessions/"):
-            self._route_agent_session(bridge, path[len("/v1/agent/sessions/"):])
-        elif method == "POST" and path.startswith("/v1/agent/approvals/"):
-            self._route_agent_respond(bridge, path[len("/v1/agent/approvals/"):],
-                                      self.read_body())
-        elif method == "POST" and path == "/v1/agent/interrupt":
-            body = self.read_body()
-            sid = str(body.get("session_id") or "")
-            if not sid:
-                self.reply_error(400, "bad_request", "session_id required")
-            else:
-                self.send_json(200, bridge.agent.interrupt(sid))
+        # ------------------------------------------------- services (M19)
+        elif method == "GET" and path == "/v1/services":
+            self.send_json(200, bridge.services_list())
+        elif (method == "POST" and path.startswith("/v1/services/")
+              and path.rsplit("/", 1)[-1] in ("start", "stop", "restart")):
+            self._route_service_action(bridge, path)
+        # ------------------------------------------- commands (M19)
+        elif method == "GET" and path == "/v1/commands":
+            self.send_json(200, bridge.commands_list())
+        elif method == "POST" and path.startswith("/v1/commands/") \
+                and path.endswith("/run"):
+            self.send_json(200, bridge.command_run(
+                path[len("/v1/commands/"):-len("/run")],
+                self.read_body().get("timeout_s")))
+        # -------------------------------------------- terminal (M19)
+        elif method == "POST" and path == "/v1/terminal":
+            self.send_json(200, bridge.terminal(self.read_body()))
+        # --------------------------------------- model speed (M19)
+        elif method == "GET" and path == "/v1/model/speed":
+            self.send_json(200, {
+                "latest": bridge.speed.latest(),
+                "history": bridge.speed.history(),
+                "log": bridge._speed_log_path() or "",
+            })
+        # ------------------------------------- removed in M19 (proves it)
+        elif path.startswith(("/v1/models", "/v1/files", "/v1/git",
+                              "/v1/conversations", "/v1/agent",
+                              "/v1/server")):
+            self.reply_error(404, "not_found",
+                             "no such endpoint: %s %s (removed in M19)"
+                             % (method, path))
         else:
             self.reply_error(404, "not_found", "no such endpoint: %s %s" % (method, path))
 
-    def _agent_error(self, exc: AgentError) -> None:
-        status = {"agent_unreachable": 503, "agent_timeout": 504}.get(exc.code, 502)
-        self.reply_error(status, exc.code, exc.message)
-
-    def _route_agent_task(self, bridge: Bridge, body: dict) -> None:
-        text = str(body.get("prompt") or body.get("text") or "").strip()
-        if not text:
-            self.reply_error(400, "bad_request", "prompt required")
-            return
-        sid = body.get("session_id")
+    def _route_service_action(self, bridge: Bridge, path: str) -> None:
+        parts = path[len("/v1/services/"):]
+        service_id, _, action = parts.rpartition("/")
+        body = self.read_body()
+        stop_conflicts = bool(body.get("stop_conflicts"))
         try:
-            receipt = bridge.agent.submit(text, session_id=str(sid) if sid else None)
-        except AgentError as exc:
-            self._agent_error(exc)
-        else:
-            self.send_json(200, receipt)
-
-    def _route_agent_events(self, bridge: Bridge, query: dict) -> None:
-        try:
-            last = int(query.get("since", "0"))
-        except ValueError:
-            last = 0
-        self.send_sse(self._agent_event_feed(bridge, last))
-
-    def _agent_event_feed(self, bridge: Bridge, last: int):
-        """SSE feed of parked agent events; ends after 120 s of silence."""
-        idle_deadline = time.monotonic() + _AGENT_FEED_IDLE_S
-        while True:
-            fresh, tail = bridge.agent.events_since(last)
-            for event in fresh:
-                last = event["id"]
-                yield "data: %s\n\n" % json.dumps(event, ensure_ascii=False)
-            if fresh:
-                idle_deadline = time.monotonic() + _AGENT_FEED_IDLE_S
-                continue
-            if time.monotonic() > idle_deadline:
-                yield 'data: {"done": true}\n\n'
-                return
-            time.sleep(0.5)
-
-    def _route_agent_session(self, bridge: Bridge, rest: str) -> None:
-        if rest.endswith("/messages"):
-            sid = rest[: -len("/messages")]
-            self.send_json(200, {"messages": bridge.agent.messages(sid)})
-        elif rest:
-            session = bridge.agent.http_get("/api/sessions/" + rest)
-            self.send_json(200, session if isinstance(session, dict)
-                           else {"session": session})
-        else:
-            self.reply_error(404, "not_found", "no such endpoint")
-
-    def _route_agent_respond(self, bridge: Bridge, rest: str, body: dict) -> None:
-        prompt_id = rest[: -len("/respond")] if rest.endswith("/respond") else rest
-        if not prompt_id:
-            self.reply_error(404, "not_found", "no such endpoint")
+            result = bridge.service_action(service_id, action,
+                                           stop_conflicts=stop_conflicts)
+        except ServiceConflict as exc:
+            self.reply_error(409, "conflict", str(exc),
+                             {"conflicts": [{"id": c.id, "name": c.name}
+                                            for c in exc.conflicts],
+                              "port": exc.target.port})
             return
-        choice = str(body.get("choice") or body.get("decision") or "")
-        if not choice:
-            self.reply_error(400, "bad_request", "choice required")
-            return
-        sid = body.get("session_id")
-        gen = body.get("execution_generation")
-        try:
-            result = bridge.agent.respond(
-                prompt_id, choice,
-                session_id=str(sid) if sid else None,
-                execution_generation=int(gen) if gen is not None else None)
-        except AgentError as exc:
-            self._agent_error(exc)
-        else:
-            self.send_json(200, result)
+        self.send_json(200, result)
 
     def _route_ping(self, bridge: Bridge) -> None:
         self.send_json(200, {"app": "nex-bridge", "version": VERSION,
@@ -713,15 +639,20 @@ class Handler(BaseHTTPRequestHandler):
         else:
             self.reply_error(404, "not_found", "no such endpoint")
 
-    def _route_conversation(self, bridge: Bridge, method: str, conv_id: str) -> None:
-        if method == "GET":
-            self.send_json(200, bridge.conversation(conv_id))
-        elif method == "PUT":
-            self.send_json(200, bridge.put_conversation(conv_id, self.read_body()))
-        elif method == "DELETE":
-            self.send_json(200, bridge.delete_conversation(conv_id))
-        else:
-            self.reply_error(404, "not_found", "no such endpoint")
+
+def _make_server(bind_host: str, port: int) -> ThreadingHTTPServer:
+    """Bind with retries: a bridge restart spawns its replacement before
+    the old process has fully exited, so the port may be busy for a moment."""
+    last: OSError | None = None
+    deadline = time.time() + 10.0
+    while True:
+        try:
+            return ThreadingHTTPServer((bind_host, port), Handler)
+        except OSError as exc:
+            last = exc
+            if time.time() > deadline:
+                raise
+            time.sleep(0.5)
 
 
 def run(port: int | None = None, data_dir: str | None = None,
@@ -737,17 +668,19 @@ def run(port: int | None = None, data_dir: str | None = None,
     if port:
         cfg["port"] = int(port)
     data_directory = data_dir or default_data_dir()
+    cfg_dir = os.path.dirname(cfg_path) or "."
 
     if print_token:
         print(cfg["token"])
         return 0
 
     store = Store(data_directory)
-    bridge = Bridge(cfg, store, fake=fake_llm, data_dir=data_directory)
+    bridge = Bridge(cfg, store, fake=fake_llm, data_dir=data_directory,
+                    cfg_dir=cfg_dir)
     bridge.start()
 
-    httpd = ThreadingHTTPServer((str(cfg.get("bind_host", "127.0.0.1")),
-                                 int(cfg["port"])), Handler)
+    httpd = _make_server(str(cfg.get("bind_host", "127.0.0.1")),
+                         int(cfg["port"]))
     httpd.daemon_threads = True
     httpd.bridge = bridge
     thread = threading.Thread(target=httpd.serve_forever,
@@ -756,15 +689,6 @@ def run(port: int | None = None, data_dir: str | None = None,
 
     print("Nex Bridge %s on port %d (fake-llm: %s)"
           % (VERSION, cfg["port"], "on" if fake_llm else "off"), flush=True)
-
-    # Auto-start the model server unless disabled or fake mode
-    # (a no-op for the llamacpp engine; llama-server runs standalone).
-    if cfg.get("auto_start_server", True) and not fake_llm:
-        try:
-            if not bridge.engine.reachable():
-                bridge.engine.server_start()
-        except (LmsFailed, LmsMissing):
-            print("warning: could not start the LM Studio server", flush=True)
 
     try:
         while thread.is_alive():

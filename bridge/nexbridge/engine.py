@@ -1,9 +1,9 @@
-"""Model-engine interface (M12): LM Studio today, llama-server alongside.
+"""Model engines (M19): Basalt / llama-server behind one OpenAI client.
 
-One small surface — see :class:`Engine` — is all the rest of the bridge
-(server.py, jobs.py) talks to. ``make_engine`` picks the implementation
-from ``cfg["engine"]``; ``"llamacpp"`` is the default for configs created
-from now on, pre-M12 configs keep ``"lmstudio"``.
+Basalt serves Qwen4-35B-A3B on port 8080 with the same OpenAI API
+llama-server had, so one engine class covers both (they never run at the
+same time - same port). LM Studio is gone; ``--fake-llm`` swaps in
+``FakeEngine`` (deterministic streaming from fake.py).
 """
 
 from __future__ import annotations
@@ -13,52 +13,13 @@ import time
 import urllib.error
 import urllib.request
 
-from .lmstudio import LMStudio, open_sse_stream, stream_sse
+from .upstream import LmUnreachable, open_sse_stream, stream_sse
 
 _CACHE_S = 5.0
 
 
-class Engine:
-    """The interface every engine implements.
-
-    ``LMStudio`` predates this base class and matches the surface
-    structurally (duck typing); ``LlamaCppEngine`` inherits it explicitly.
-
-    Chunk dicts yielded by ``chat_stream``: ``{"c": str|None,
-    "r": str|None, "usage": dict|None, "finish_reason": str|None,
-    "timings": dict|None}`` — ``r`` is reasoning/thinking text,
-    ``timings`` llama.cpp's timing block when the engine sends one.
-    """
-
-    def models(self) -> dict:
-        raise NotImplementedError
-
-    def loaded(self) -> list:
-        raise NotImplementedError
-
-    def reachable(self) -> bool:
-        raise NotImplementedError
-
-    def load(self, key: str, context_length: int | None = None) -> float:
-        raise NotImplementedError
-
-    def unload(self, key: str | None = None,
-               all_models: bool = False) -> None:
-        raise NotImplementedError
-
-    def server_start(self) -> None:
-        raise NotImplementedError
-
-    def invalidate(self) -> None:
-        raise NotImplementedError
-
-    def chat_stream(self, model: str, messages: list, params: dict,
-                    should_stop=None):
-        raise NotImplementedError
-
-
-class LlamaCppEngine(Engine):
-    """llama-server (llama.cpp) behind its OpenAI-compatible /v1 API."""
+class LlamaCppEngine:
+    """llama-server / Basalt behind its OpenAI-compatible /v1 API."""
 
     def __init__(self, cfg: dict) -> None:
         url = str(cfg.get("llamacpp_url")
@@ -138,21 +99,27 @@ class LlamaCppEngine(Engine):
         self._models_cache = (now + _CACHE_S, result)
         return result
 
+    def default_model(self) -> str:
+        """Model key for chat when the client does not name one (M19)."""
+        models = self.models()["models"]
+        return str(models[0]["key"]) if models else "default"
+
     def loaded(self) -> list:
-        # llama-server serves exactly the model it was started with.
+        # Basalt / llama-server serve exactly the model they started with.
         ctx = self._context_length()
         return [{"key": m["key"], "context_length": ctx}
                 for m in self.models()["models"]]
 
     def load(self, key: str, context_length: int | None = None) -> float:
-        # The model is loaded at llama-server startup; nothing to do.
+        # The model is loaded at server startup; nothing to do.
         return 0.0
 
-    def unload(self, key: str | None = None, all_models: bool = False) -> None:
+    def unload(self, key: str | None = None,
+               all_models: bool = False) -> None:
         pass
 
     def server_start(self) -> None:
-        pass  # llama-server runs standalone; the user starts it.
+        pass  # the server is managed from the Services screen / by hand.
 
     def invalidate(self) -> None:
         self._models_cache = None
@@ -173,19 +140,54 @@ class LlamaCppEngine(Engine):
             data=json.dumps(body).encode("utf-8"),
             headers={"Content-Type": "application/json",
                      "Accept": "text/event-stream"})
-        resp = open_sse_stream(req, "llama-server")
+        resp = open_sse_stream(req, "model server")
         yield from stream_sse(resp, should_stop)
 
 
-def make_engine(cfg: dict, fake: bool = False):
-    """Pick the engine from config.
+class FakeEngine:
+    """Deterministic streaming from fake.py (--fake-llm)."""
 
-    ``--fake-llm`` always uses the deterministic fake backend regardless
-    of the engine setting (LMStudio delegates to fake.py internally).
-    """
+    def __init__(self, cfg: dict) -> None:
+        self.url = "fake://local"
+
+    def reachable(self) -> bool:
+        return True
+
+    def models(self) -> dict:
+        from .fake import FAKE_MODELS
+        return {"models": FAKE_MODELS(), "source": "fake"}
+
+    def default_model(self) -> str:
+        return "fakellm_qwen4-8b-instruct"
+
+    def loaded(self) -> list:
+        from .fake import FAKE_MODELS
+        return [{"key": m["key"], "context_length": m.get("loaded_context")}
+                for m in FAKE_MODELS() if m.get("loaded")]
+
+    def load(self, key: str, context_length: int | None = None) -> float:
+        from .fake import fake_load
+        return fake_load(key, context_length)
+
+    def unload(self, key: str | None = None,
+               all_models: bool = False) -> None:
+        from .fake import fake_unload
+        fake_unload(key, all_models)
+
+    def server_start(self) -> None:
+        pass
+
+    def invalidate(self) -> None:
+        pass
+
+    def chat_stream(self, model: str, messages: list, params: dict,
+                    should_stop=None):
+        from .fake import fake_chat_stream
+        yield from fake_chat_stream(messages, params, should_stop)
+
+
+def make_engine(cfg: dict, fake: bool = False):
+    """Pick the engine: fake mode always uses FakeEngine."""
     if fake:
-        return LMStudio(cfg, fake=True)
-    kind = str(cfg.get("engine") or "lmstudio").strip().lower()
-    if kind == "llamacpp":
-        return LlamaCppEngine(cfg)
-    return LMStudio(cfg)
+        return FakeEngine(cfg)
+    return LlamaCppEngine(cfg)

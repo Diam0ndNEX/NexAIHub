@@ -26,6 +26,27 @@ struct GenerationStats: Codable, Hashable {
     var tokensEstimated: Bool = false
 }
 
+// MARK: - GenerationParams
+
+/// Sampling parameters (used by Conversation.params and chat jobs).
+/// Was defined in the deleted Preset.swift; kept here because the
+/// Conversation model still carries them.
+struct GenerationParams: Codable, Hashable {
+    var temperature: Double?
+    var topP: Double?
+    var topK: Int?
+    var minP: Double?
+    var repeatPenalty: Double?
+    var maxTokens: Int?
+
+    static let empty = GenerationParams()
+
+    var isEmpty: Bool {
+        temperature == nil && topP == nil && topK == nil
+            && minP == nil && repeatPenalty == nil && maxTokens == nil
+    }
+}
+
 // MARK: - ChatMessage
 
 struct ChatMessage: Codable, Identifiable, Hashable {

@@ -2,69 +2,60 @@ import SwiftUI
 
 // MARK: - Tabs
 
+/// M19: Nex AI is the laptop's control panel. Services is the main
+/// screen; Stats, Commands, Terminal and the emergency chat are the
+/// other tabs. The old chats/models/dashboard/files/code/agent tabs are
+/// gone (their bridge routes are gone too).
 enum AppTab: String, CaseIterable, Identifiable {
-    case chats, models, dashboard, files, code, agent, settings
+    case services, stats, commands, terminal, chat, settings
     var id: String { rawValue }
 }
 
 /// Main shell: six tabs (sidebar-adaptable on iPad) + connection badge.
-/// Tab selection lives in AppRouter so other tabs can switch it
-/// (Files -> "Ask about this file" opens a chat).
-///
-/// `code` is NOT a tab on iPhone: a sixth/seventh tab would hide under
-/// "More", so code mode lives inside Files there (M16 A1). On iPad it
-/// gets its own sidebar entry, which FilesView syncs with the mode.
 struct MainTabView: View {
     @EnvironmentObject private var router: AppRouter
     @EnvironmentObject private var askNex: AskNexRequestStore
-    @EnvironmentObject private var conversationStore: ConversationStore
-    @EnvironmentObject private var chatController: ChatController
-    @EnvironmentObject private var modelStore: ModelStore
-    @EnvironmentObject private var settings: SettingsStore
+    @EnvironmentObject private var emergencyChat: EmergencyChatController
+    @EnvironmentObject private var serviceStore: ServiceStore
+    @EnvironmentObject private var commandStore: CommandStore
     @Environment(\.horizontalSizeClass) private var sizeClass
+
+    /// Post-update changelog: shown once on first launch after an update.
+    @AppStorage("changelog.lastSeenVersion") private var lastSeenVersion = ""
+    @State private var showChangelog = false
 
     var body: some View {
         TabView(selection: $router.tab) {
-            ChatsView()
+            ServicesView()
                 .tabItem {
-                    Label("Chats", systemImage: "bubble.left.and.text.bubble.right")
+                    Label("Services", systemImage: "slider.horizontal.3")
                         .keyboardShortcut("1", modifiers: .command)
                 }
-                .tag(AppTab.chats)
-            ModelsView()
+                .tag(AppTab.services)
+            StatsView()
                 .tabItem {
-                    Label("Models", systemImage: "cpu")
+                    Label("Stats", systemImage: "gauge.with.dots.needle.67percent")
                         .keyboardShortcut("2", modifiers: .command)
                 }
-                .tag(AppTab.models)
-            DashboardView()
+                .tag(AppTab.stats)
+            CommandsView()
                 .tabItem {
-                    Label("Dashboard", systemImage: "gauge.with.dots.needle.67percent")
+                    Label("Commands", systemImage: "scroll")
                         .keyboardShortcut("3", modifiers: .command)
                 }
-                .tag(AppTab.dashboard)
-            FilesView()
+                .tag(AppTab.commands)
+            TerminalView()
                 .tabItem {
-                    Label("Files", systemImage: "folder")
+                    Label("Terminal", systemImage: "terminal")
                         .keyboardShortcut("4", modifiers: .command)
                 }
-                .tag(AppTab.files)
-            if sizeClass == .regular {
-                // iPad-only sidebar entry (M16 A1); iPhone reaches code
-                // mode through the Files toolbar toggle instead.
-                FilesView()
-                    .tabItem {
-                        Label("Code", systemImage: "chevron.left.forward.slash")
-                            .keyboardShortcut("6", modifiers: .command)
-                    }
-                    .tag(AppTab.code)
-            }
-            AgentView()
+                .tag(AppTab.terminal)
+            EmergencyChatView()
                 .tabItem {
-                    Label("Agent", systemImage: "sparkles.rectangle.stack")
+                    Label("Chat", systemImage: "bubble.left")
                         .keyboardShortcut("5", modifiers: .command)
                 }
-                .tag(AppTab.agent)
+                .tag(AppTab.chat)
             SettingsRootView()
                 .tabItem {
                     Label("Settings", systemImage: "gearshape")
@@ -73,24 +64,28 @@ struct MainTabView: View {
                 .tag(AppTab.settings)
         }
         .tabViewStyle(.sidebarAdaptable)
-        // "Ask Nex AI" App Intent handoff (M9). Each window that receives the
-        // pending request opens its own chat — with two windows open the
-        // intent effectively starts one chat per window.
+        // "Ask Nex AI" App Intent handoff: the intent now lands on the
+        // emergency chat tab (the full chat lives in the Hermes app).
         .onChange(of: askNex.pending?.id) { _, _ in
             guard let request = askNex.pending else { return }
-            let conversation = conversationStore.newConversation(
-                model: settings.defaultModelKey ?? modelStore.loadedKey,
-                presetID: settings.defaultPreset)
-            router.tab = .chats
-            router.openConversationRequest = conversation.id
-            chatController.setDraft(request.prompt, for: conversation.id)
-            if request.sendNow {
-                chatController.send(conversation.id,
-                                    preset: PresetLibrary.resolve(conversation),
-                                    modelKey: modelStore.modelKey(for: conversation.model),
-                                    attachments: [])
-            }
+            router.tab = .chat
+            emergencyChat.acceptIntent(prompt: request.prompt,
+                                       sendNow: request.sendNow)
             askNex.clear()
+        }
+        // After an update, show the newest changelog entry once.
+        .onAppear {
+            if let latest = Changelog.latest,
+               latest.version != lastSeenVersion {
+                lastSeenVersion = latest.version
+                showChangelog = true
+            }
+        }
+        .sheet(isPresented: $showChangelog) {
+            if let latest = Changelog.latest {
+                ChangelogView(entries: [latest],
+                              title: "What's new in \(latest.version)")
+            }
         }
     }
 }

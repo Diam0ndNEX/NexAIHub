@@ -84,8 +84,6 @@ final class SettingsStore: ObservableObject {
         static let codeFontSize = "settings.codeFontSize"
         static let sendWithReturn = "settings.sendWithReturn"
         static let accent = "settings.accent"
-        static let defaultModel = "settings.defaultModel"
-        static let defaultPreset = "settings.defaultPreset"
     }
 
     private let defaults: UserDefaults
@@ -112,18 +110,6 @@ final class SettingsStore: ObservableObject {
     @Published var accentPreset: AccentPreset {
         didSet { defaults.set(accentPreset.rawValue, forKey: Keys.accent) }
     }
-    /// Model key new chats start with; nil = follow the loaded LM Studio model.
-    @Published var defaultModelKey: String? {
-        didSet { defaults.set(defaultModelKey, forKey: Keys.defaultModel) }
-    }
-    /// Raw UUID of the default preset; nil = PresetLibrary.defaultPreset.
-    @Published var defaultPresetID: String? {
-        didSet { defaults.set(defaultPresetID, forKey: Keys.defaultPreset) }
-    }
-
-    var defaultPreset: UUID? {
-        defaultPresetID.flatMap(UUID.init(uuidString:))
-    }
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
@@ -133,8 +119,6 @@ final class SettingsStore: ObservableObject {
         codeFontSize = defaults.object(forKey: Keys.codeFontSize) as? Double ?? 13
         sendWithReturn = defaults.object(forKey: Keys.sendWithReturn) as? Bool ?? false
         accentPreset = AccentPreset(rawValue: defaults.string(forKey: Keys.accent) ?? "") ?? .cyan
-        defaultModelKey = defaults.string(forKey: Keys.defaultModel)
-        defaultPresetID = defaults.string(forKey: Keys.defaultPreset)
         Haptics.isEnabled = hapticsEnabled
     }
 }

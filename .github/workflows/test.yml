@@ -52,7 +52,8 @@ jobs:
           set -o pipefail
           xcodebuild -project NexAIHub.xcodeproj -scheme NexAIHub -configuration Debug \
             -destination "platform=iOS Simulator,id=$UDID" -derivedDataPath build \
-            CODE_SIGNING_ALLOWED=NO test 2>&1 | tee test.log \
+            CODE_SIGNING_ALLOWED=NO CURRENT_PROJECT_VERSION=${{ github.run_number }} \
+            test 2>&1 | tee test.log \
             | grep -E "error:|Test Case .* failed|XCTAssert|Executed [0-9]+ test|TEST (SUCCEEDED|FAILED)" || true
           grep -q "TEST SUCCEEDED" test.log
       - name: Launch check (app must stay running 10 s)

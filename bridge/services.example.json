@@ -1,0 +1,84 @@
+{
+  "_readme": [
+    "The service list for the Nex AI Services screen.",
+    "Copy this file to services.json (same folder) and edit it - the",
+    "bridge re-reads services.json on every request, so no restart",
+    "needed. services.json is git-ignored; this example is committed.",
+    "",
+    "Fields per service:",
+    "  id            unique name the app uses to address it",
+    "  name          what the card shows",
+    "  port          optional; the bridge probes it to detect running",
+    "  process       optional; process name to detect running (no port)",
+    "  log           optional; file whose last lines the card shows",
+    "  start         {command, cwd}; runs hidden + detached, output to log",
+    "  stop          {command}; optional, default is to kill the pid",
+    "  restart_warning / stop_warning   shown in the app's confirmation",
+    "",
+    "Two services with the same port conflict (Basalt and llama-server",
+    "both use 8080): starting one while the other runs offers to stop it.",
+    "Give port-sharing services a \"process\" (e.g. basalt vs llama-server): the bridge then checks port AND process name, so a card never claims running just because the other one holds the port."
+  ],
+  "services": [
+    {
+      "id": "basalt",
+      "name": "Basalt (model server)",
+      "port": 8080,
+      "health_url": "http://127.0.0.1:8080/health",
+      "log": "C:\\Ai Model\\basalt-v0.9.0-windows-x64\\bin\\basalt.log",
+      "start": {
+        "command": "cd /d \"C:\\Ai Model\\basalt-v0.9.0-windows-x64\\bin\" && basalt.exe serve \"C:\\Ai Model\\Qwen4-35B-A3B-abliterated-NVFP4.basalt\" --max-context 262144 --ple-io direct --checkpoint-pool-mib 1024 --port 8080 --drafter dflash2 --kv nvfp4 --kv-resident 20480",
+        "cwd": "C:\\Ai Model\\basalt-v0.9.0-windows-x64\\bin"
+      },
+      "restart_warning": "Restarting Basalt interrupts whatever the model is doing right now - including Hermes if it is mid-generation.",
+      "process": "basalt.exe"
+    },
+    {
+      "id": "llamaserver",
+      "name": "llama-server (fallback)",
+      "port": 8080,
+      "log": "C:\\llama\\llama-server.log",
+      "start": {
+        "command": "powershell -NoProfile -ExecutionPolicy Bypass -File C:\\llama\\start.ps1",
+        "cwd": "C:\\llama"
+      },
+      "restart_warning": "llama-server shares port 8080 with Basalt - only one runs at a time. Restarting it interrupts the model.",
+      "process": "llama-server.exe"
+    },
+    {
+      "id": "hermes-dashboard",
+      "name": "Hermes dashboard",
+      "port": 9119,
+      "log": "",
+      "start": {
+        "command": "hermes dashboard",
+        "cwd": ""
+      },
+      "restart_warning": "Restarting the dashboard interrupts whatever Hermes is doing at that moment."
+    },
+    {
+      "id": "hermes-gateway",
+      "name": "Hermes gateway",
+      "_note": "The gateway runs inside the Hermes process (the dashboard serves /api/ws). Adjust process or start to match your setup.",
+      "process": "hermes.exe",
+      "restart_warning": "Restarting the gateway drops live agent sessions."
+    },
+    {
+      "id": "tailscale",
+      "name": "Tailscale",
+      "process": "tailscaled.exe",
+      "start": {
+        "command": "net start Tailscale",
+        "cwd": ""
+      },
+      "stop": {
+        "command": "net stop Tailscale"
+      },
+      "stop_warning": "Stopping Tailscale cuts the phone off when you are away from the LAN."
+    },
+    {
+      "id": "bridge",
+      "_note": "The bridge itself is always shown as a card (running, pid, uptime). Stop exits it; Restart spawns a fresh hidden copy."
+    }
+  ]
+}

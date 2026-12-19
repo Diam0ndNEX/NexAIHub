@@ -8,14 +8,17 @@ enum JobStreamEvent: Equatable {
     case failed(String)
 }
 
-/// Typed client for every endpoint of BRIDGE_API.md.
+/// Typed client for every endpoint of BRIDGE_API.md. Since M19 the route
+/// set is the control-panel one: status/system, services, saved commands,
+/// free terminal, model speed, chat jobs and keep-awake. The old
+/// models/files/git/conversations/agent routes are gone (404 by design).
 struct BridgeClient {
     let host: String
     let port: Int
     let token: String
     /// "http" or "https" — https when the bridge is behind `tailscale serve` (M13).
     var scheme: String = "http"
-    /// Per-request timeout override for slow endpoints (model load: 620 s).
+    /// Per-request timeout override for slow endpoints (commands: up to 600 s).
     var timeout: TimeInterval = 15
 
     var baseURL: URL? { URL(string: "\(scheme)://\(host):\(port)") }
@@ -141,12 +144,6 @@ struct BridgeClient {
         }
     }
 
-    private func sendOk(method: String, path: String,
-                        requestBody: Data? = nil) async throws -> OkResponse {
-        try await send(OkResponse.self, method: method, path: path,
-                       requestBody: requestBody)
-    }
-
     // MARK: - Discovery (no auth)
 
     static func ping(host: String, port: Int, scheme: String = "http",
@@ -182,35 +179,101 @@ struct BridgeClient {
                        path: "/v1/system/history?seconds=\(seconds)")
     }
 
-    // MARK: - Models
+    // MARK: - Services (M19)
 
-    func models() async throws -> ModelsResponse {
-        try await send(ModelsResponse.self, method: "GET", path: "/v1/models")
+    func services() async throws -> ServiceListResponse {
+        try await send(ServiceListResponse.self, method: "GET", path: "/v1/services")
     }
 
-    /// Synchronous on the laptop; can take minutes.
-    func loadModel(key: String, contextLength: Int? = nil) async throws -> LoadResult {
-        let data = try body(LoadModelRequest(key: key, contextLength: contextLength))
-        return try await send(LoadResult.self, method: "POST", path: "/v1/models/load",
-                              requestBody: data, timeoutOverride: 620)
+    /// Start/stop/restart one service. Starting a service whose port is
+    /// taken by another one answers 409 with the conflict list; that is
+    /// surfaced as .serviceConflict so the UI can offer "stop it first".
+    func serviceAction(id: String, action: String,
+                       stopConflicts: Bool = false) async throws -> ServiceActionResult {
+        let requestBody = try body(ServiceActionRequest(stopConflicts: stopConflicts))
+        // Starting can take up to ~20 s (the bridge waits for the port).
+        guard let request = makeRequest(method: "POST",
+                                        path: "/v1/services/\(id)/\(action)",
+                                        body: requestBody, timeoutOverride: 45) else {
+            throw BridgeError.offline
+        }
+        let url = request.url?.absoluteString ?? "/v1/services/\(id)/\(action)"
+        ActivityLog.shared.log("-> POST \(url)", level: "net")
+        let start = Date()
+        let data: Data
+        let response: URLResponse
+        do {
+            (data, response) = try await session.data(for: request)
+        } catch {
+            throw mapError(error)
+        }
+        guard let http = response as? HTTPURLResponse else { throw BridgeError.offline }
+        let ms = Int(Date().timeIntervalSince(start) * 1000)
+        switch http.statusCode {
+        case 200..<300:
+            ActivityLog.shared.log("<- \(http.statusCode) OK after \(ms) ms", level: "net")
+            do {
+                return try BridgeJSON.decoder.decode(ServiceActionResult.self, from: data)
+            } catch {
+                throw BridgeError.decoding(error)
+            }
+        case 401:
+            throw BridgeError.unauthorized
+        case 409:
+            ActivityLog.shared.log("<- 409 conflict after \(ms) ms", level: "err")
+            if let conflict = try? BridgeJSON.decoder
+                .decode(ServiceConflictPayload.self, from: data) {
+                throw BridgeError.serviceConflict(conflict)
+            }
+            throw BridgeError.server(code: "conflict", message: "Port conflict.")
+        default:
+            ActivityLog.shared.log("<- \(http.statusCode) after \(ms) ms", level: "err")
+            if let err = try? BridgeJSON.decoder.decode(BridgeErrorResponse.self, from: data) {
+                throw BridgeError.server(code: err.error, message: err.message)
+            }
+            throw BridgeError.httpStatus(http.statusCode)
+        }
     }
 
-    func unloadModel(key: String? = nil, all: Bool = false) async throws -> OkResponse {
-        let data = try body(UnloadModelRequest(key: key, all: all))
-        return try await send(OkResponse.self, method: "POST", path: "/v1/models/unload",
-                              requestBody: data)
+    // MARK: - Saved commands (M19)
+
+    func commands() async throws -> CommandListResponse {
+        try await send(CommandListResponse.self, method: "GET", path: "/v1/commands")
     }
 
-    func startServer() async throws -> OkResponse {
-        try await sendOk(method: "POST", path: "/v1/server/start")
+    /// Runs a saved command by id — the command text never leaves the
+    /// laptop. The optional timeout overrides the command's own one.
+    func runCommand(id: String, timeoutS: Int? = nil) async throws -> ShellResult {
+        let requestBody = timeoutS.map { try body(CommandRunRequest(timeoutS: $0)) }
+        // The command itself can run up to its timeout (max 600 s); give
+        // the HTTP request headroom on top of that.
+        let override = TimeInterval((timeoutS ?? 60) + 20)
+        return try await send(ShellResult.self, method: "POST",
+                              path: "/v1/commands/\(id)/run",
+                              requestBody: requestBody,
+                              timeoutOverride: override)
+    }
+
+    // MARK: - Free terminal (M19; off unless the owner enabled it)
+
+    func terminal(command: String, timeoutS: Int? = nil) async throws -> ShellResult {
+        try await send(ShellResult.self, method: "POST", path: "/v1/terminal",
+                       requestBody: try body(TerminalRequest(command: command,
+                                                             timeoutS: timeoutS)),
+                       timeoutOverride: TimeInterval((timeoutS ?? 30) + 20))
+    }
+
+    // MARK: - Model speed (M19)
+
+    func modelSpeed() async throws -> ModelSpeedResponse {
+        try await send(ModelSpeedResponse.self, method: "GET", path: "/v1/model/speed")
     }
 
     // MARK: - Chat jobs
 
     func createJob(_ request: ChatJobCreateRequest) async throws -> ChatJobCreated {
-        let data = try body(request)
-        return try await send(ChatJobCreated.self, method: "POST", path: "/v1/chat/jobs",
-                              requestBody: data)
+        try await send(ChatJobCreated.self, method: "POST", path: "/v1/chat/jobs",
+                       requestBody: try body(request))
     }
 
     func job(id: String) async throws -> JobInfo {
@@ -222,10 +285,10 @@ struct BridgeClient {
     }
 
     func cancelJob(id: String) async throws -> OkResponse {
-        try await sendOk(method: "POST", path: "/v1/chat/jobs/\(id)/cancel")
+        try await send(OkResponse.self, method: "POST",
+                       path: "/v1/chat/jobs/\(id)/cancel")
     }
 
-    /// SSE stream of a job from delta index `from` (resume support).
     func streamJob(id: String, from: Int) -> AsyncThrowingStream<JobStreamEvent, Error> {
         AsyncThrowingStream { continuation in
             let task = Task {
@@ -289,176 +352,15 @@ struct BridgeClient {
         }
     }
 
-    // MARK: - Files
-
-    private func q(_ value: String) -> String {
-        value.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? value
-    }
-
-    func filesRoots() async throws -> FileRootsResponse {
-        try await send(FileRootsResponse.self, method: "GET", path: "/v1/files/roots")
-    }
-
-    func filesList(root: String, path: String) async throws -> FileListResponse {
-        try await send(FileListResponse.self, method: "GET",
-                       path: "/v1/files/list?root=\(q(root))&path=\(q(path))")
-    }
-
-    func fileRead(root: String, path: String) async throws -> FileReadResponse {
-        try await send(FileReadResponse.self, method: "GET",
-                       path: "/v1/files/read?root=\(q(root))&path=\(q(path))")
-    }
-
-    func fileWrite(_ request: FileWriteRequest) async throws -> FileWriteResponse {
-        let data = try body(request)
-        return try await send(FileWriteResponse.self, method: "POST", path: "/v1/files/write",
-                              requestBody: data)
-    }
-
-    /// Recursive quick-open search (M16 A4): case-insensitive substring
-    /// match on root-relative paths inside the selected root.
-    func fileSearch(root: String, query: String) async throws -> FileSearchResponse {
-        try await send(FileSearchResponse.self, method: "GET",
-                       path: "/v1/files/search?root=\(q(root))&q=\(q(query))")
-    }
-
-    // MARK: - Git (M16 A3)
-
-    func gitStatus(root: String) async throws -> GitStatusResponse {
-        try await send(GitStatusResponse.self, method: "GET",
-                       path: "/v1/git/status?root=\(q(root))")
-    }
-
-    func gitDiff(root: String, path: String) async throws -> GitDiffResponse {
-        try await send(GitDiffResponse.self, method: "GET",
-                       path: "/v1/git/diff?root=\(q(root))&path=\(q(path))")
-    }
-
-    // MARK: - Conversations sync
-
-    func conversations(since: Double? = nil) async throws -> ConversationListResponse {
-        var path = "/v1/conversations"
-        if let since { path += "?since=\(since)" }
-        return try await send(ConversationListResponse.self, method: "GET", path: path)
-    }
-
-    func conversation(id: String) async throws -> Conversation {
-        try await send(Conversation.self, method: "GET", path: "/v1/conversations/\(id)")
-    }
-
-    func putConversation(_ conversation: Conversation) async throws -> OkResponse {
-        let data = try BridgeJSON.encoder.encode(conversation)
-        return try await send(OkResponse.self, method: "PUT",
-                              path: "/v1/conversations/\(conversation.id.uuidString)",
-                              requestBody: data)
-    }
-
-    func deleteConversation(id: String) async throws -> OkResponse {
-        try await sendOk(method: "DELETE", path: "/v1/conversations/\(id)")
-    }
-
     // MARK: - Keep awake
 
     func keepAwake() async throws -> KeepAwakeState {
         try await send(KeepAwakeState.self, method: "GET", path: "/v1/keepawake")
     }
 
-
     func setKeepAwake(enabled: Bool) async throws -> KeepAwakeState {
-        let data = try body(KeepAwakeRequest(enabled: enabled))
-        return try await send(KeepAwakeState.self, method: "POST", path: "/v1/keepawake",
-                              requestBody: data)
-    }
-
-    // MARK: - Agent relay (M14)
-
-    func agentTask(prompt: String, sessionID: String? = nil) async throws -> AgentReceipt {
-        let data = try body(AgentTaskRequest(prompt: prompt, sessionID: sessionID))
-        return try await send(AgentReceipt.self, method: "POST", path: "/v1/agent/tasks",
-                              requestBody: data, timeoutOverride: 30)
-    }
-
-    func agentSessions() async throws -> AgentSessionsResponse {
-        try await send(AgentSessionsResponse.self, method: "GET", path: "/v1/agent/sessions")
-    }
-
-    func agentMessages(sessionID: String) async throws -> AgentMessagesResponse {
-        try await send(AgentMessagesResponse.self, method: "GET",
-                       path: "/v1/agent/sessions/\(sessionID)/messages")
-    }
-
-    func agentRespond(promptID: String, choice: String, sessionID: String? = nil) async throws -> OkResponse {
-        struct RespondRequest: Encodable {
-            var choice: String
-            var sessionID: String?
-            enum CodingKeys: String, CodingKey {
-                case choice
-                case sessionID = "session_id"
-            }
-        }
-        let data = try body(RespondRequest(choice: choice, sessionID: sessionID))
-        return try await sendOk(method: "POST",
-                                path: "/v1/agent/approvals/\(promptID)/respond",
-                                requestBody: data)
-    }
-
-    func agentInterrupt(sessionID: String) async throws -> OkResponse {
-        struct InterruptRequest: Encodable {
-            var sessionID: String
-            enum CodingKeys: String, CodingKey {
-                case sessionID = "session_id"
-            }
-        }
-        let data = try body(InterruptRequest(sessionID: sessionID))
-        return try await sendOk(method: "POST", path: "/v1/agent/interrupt",
-                                requestBody: data)
-    }
-
-    /// SSE feed of pushed gateway frames, resumable from `since`.
-    func agentEvents(since: Int) -> AsyncThrowingStream<AgentEvent, Error> {
-        AsyncThrowingStream { continuation in
-            let task = Task {
-                do {
-                    guard let request = makeRequest(method: "GET",
-                                                    path: "/v1/agent/events?since=\(since)",
-                                                    timeoutOverride: 180) else {
-                        throw BridgeError.offline
-                    }
-                    ActivityLog.shared.log("-> STREAM /v1/agent/events?since=\(since)",
-                                           level: "net")
-                    let (bytes, response) = try await session.bytes(for: request)
-                    guard let http = response as? HTTPURLResponse else { throw BridgeError.offline }
-                    if http.statusCode == 401 { throw BridgeError.unauthorized }
-                    guard (200..<300).contains(http.statusCode) else {
-                        ActivityLog.shared.log("<- STREAM \(http.statusCode) (agent events)",
-                                               level: "err")
-                        throw BridgeError.httpStatus(http.statusCode)
-                    }
-                    var parser = SSEParser()
-                    for try await line in bytes.lines {
-                        if let event = parser.feed(line), let mapped = Self.mapAgentEvent(event) {
-                            continuation.yield(mapped)
-                        }
-                        if Task.isCancelled { break }
-                    }
-                    if let event = parser.flush(), let mapped = Self.mapAgentEvent(event) {
-                        continuation.yield(mapped)
-                    }
-                    continuation.finish()
-                } catch {
-                    ActivityLog.shared.log("<- STREAM FAILED (agent events): \(error)",
-                                           level: "err")
-                    continuation.finish(throwing: mapError(error))
-                }
-            }
-            continuation.onTermination = { _ in task.cancel() }
-        }
-    }
-
-    /// Control frames (`{"done":true}`) carry no id/frame and map to nil.
-    static func mapAgentEvent(_ event: SSEEvent) -> AgentEvent? {
-        guard let data = event.data.data(using: .utf8) else { return nil }
-        return try? BridgeJSON.decoder.decode(AgentEvent.self, from: data)
+        try await send(KeepAwakeState.self, method: "POST", path: "/v1/keepawake",
+                       requestBody: try body(KeepAwakeRequest(enabled: enabled)))
     }
 }
 
@@ -471,6 +373,9 @@ enum BridgeError: LocalizedError {
     case decoding(Error)
     case timeout
     case httpStatus(Int)
+    /// M19: starting a service whose port is taken (409) carries the
+    /// conflicting service names so the UI can offer to stop it first.
+    case serviceConflict(ServiceConflictPayload)
 
     var errorDescription: String? {
         switch self {
@@ -486,6 +391,8 @@ enum BridgeError: LocalizedError {
             "Your laptop took too long to answer."
         case .httpStatus(let code):
             "Bridge error (HTTP \(code))."
+        case .serviceConflict(let payload):
+            payload.message ?? "Port conflict."
         }
     }
 }

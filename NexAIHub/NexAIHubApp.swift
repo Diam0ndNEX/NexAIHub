@@ -4,40 +4,36 @@ import SwiftUI
 struct NexAIHubApp: App {
     @StateObject private var settings: SettingsStore
     @StateObject private var connectionManager: ConnectionManager
-    @StateObject private var conversationStore: ConversationStore
     @StateObject private var statsStore: StatsStore
-    @StateObject private var modelStore: ModelStore
-    @StateObject private var chatController: ChatController
     @StateObject private var askNexStore: AskNexRequestStore
     @StateObject private var systemMonitor: SystemMonitor
     @StateObject private var keepAwakeStore: KeepAwakeStore
-    @StateObject private var fileStore: FileStore
-    @StateObject private var agentStore: AgentStore
+    @StateObject private var serviceStore: ServiceStore
+    @StateObject private var commandStore: CommandStore
+    @StateObject private var modelSpeedStore: ModelSpeedStore
+    @StateObject private var emergencyChat: EmergencyChatController
     /// M17: a `nexai://pair?url=&pin=` link waiting for manual connect.
     @State private var pendingLink: PairLink?
     @Environment(\.scenePhase) private var scenePhase
 
     init() {
         // Shared objects as local constants first (SWIFT_PITFALLS #3):
-        // ModelStore and ChatController must reference the SAME store
-        // instances that get injected into the views.
+        // every store must reference the SAME ConnectionManager instance
+        // that gets injected into the views.
         let settings = SettingsStore()
         let connectionManager = ConnectionManager()
-        let conversationStore = ConversationStore(connectionManager: connectionManager)
         let statsStore = StatsStore()
         _settings = StateObject(wrappedValue: settings)
         _connectionManager = StateObject(wrappedValue: connectionManager)
-        _conversationStore = StateObject(wrappedValue: conversationStore)
         _statsStore = StateObject(wrappedValue: statsStore)
-        _modelStore = StateObject(wrappedValue: ModelStore(connectionManager: connectionManager))
-        _chatController = StateObject(wrappedValue: ChatController(conversationStore: conversationStore,
-                                                                   statsStore: statsStore,
-                                                                   connectionManager: connectionManager))
         _askNexStore = StateObject(wrappedValue: AskNexRequestStore.shared)
         _systemMonitor = StateObject(wrappedValue: SystemMonitor(connectionManager: connectionManager))
         _keepAwakeStore = StateObject(wrappedValue: KeepAwakeStore(connectionManager: connectionManager))
-        _fileStore = StateObject(wrappedValue: FileStore(connectionManager: connectionManager))
-        _agentStore = StateObject(wrappedValue: AgentStore(connectionManager: connectionManager))
+        _serviceStore = StateObject(wrappedValue: ServiceStore(connectionManager: connectionManager))
+        _commandStore = StateObject(wrappedValue: CommandStore(connectionManager: connectionManager))
+        _modelSpeedStore = StateObject(wrappedValue: ModelSpeedStore(connectionManager: connectionManager))
+        _emergencyChat = StateObject(wrappedValue: EmergencyChatController(connectionManager: connectionManager,
+                                                                          statsStore: statsStore))
     }
 
     var body: some Scene {
@@ -45,36 +41,29 @@ struct NexAIHubApp: App {
             RootView(pendingLink: $pendingLink)
                 .environmentObject(settings)
                 .environmentObject(connectionManager)
-                .environmentObject(conversationStore)
                 .environmentObject(statsStore)
-                .environmentObject(modelStore)
-                .environmentObject(chatController)
                 .environmentObject(askNexStore)
                 .environmentObject(systemMonitor)
                 .environmentObject(keepAwakeStore)
-                .environmentObject(fileStore)
-                .environmentObject(agentStore)
+                .environmentObject(serviceStore)
+                .environmentObject(commandStore)
+                .environmentObject(modelSpeedStore)
+                .environmentObject(emergencyChat)
                 .preferredColorScheme(settings.themePreference.colorScheme)
                 .onAppear {
-                    ActivityLog.shared.log("app launched (Nex AI Hub)", level: "app")
+                    ActivityLog.shared.log("app launched (Nex AI \(Versioning.appVersionBuild))",
+                                           level: "app")
                     connectionManager.start()
-                    Task {
-                        await connectionManager.probe()
-                        await conversationStore.sync()
-                    }
-                    conversationStore.load()
+                    Task { await connectionManager.probe() }
                 }
                 .onOpenURL { url in
                     handlePairURL(url)
                 }
                 .onChange(of: scenePhase) { _, phase in
                     ActivityLog.shared.log("scene phase -> \(String(describing: phase))", level: "app")
-                    chatController.isForeground = (phase == .active)
+                    emergencyChat.isForeground = (phase == .active)
                     if phase == .active {
-                        Task {
-                            await connectionManager.probe()
-                            await conversationStore.sync()
-                        }
+                        Task { await connectionManager.probe() }
                     }
                 }
         }

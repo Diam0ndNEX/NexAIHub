@@ -12,7 +12,7 @@ import threading
 import time
 import uuid
 
-from .lmstudio import LmUnreachable
+from .upstream import LmUnreachable
 
 _FINISHED = ("done", "error", "cancelled")
 _MAX_JOBS = 200
