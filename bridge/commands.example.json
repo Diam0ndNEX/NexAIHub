@@ -16,7 +16,7 @@
     {
       "id": "free-space",
       "name": "Disk free space",
-      "command": "wmic logicaldisk get caption,freespace,size",
+      "command": "powershell -NoProfile -Command \"Get-CimInstance Win32_LogicalDisk -Filter 'DriveType=3' | ForEach-Object { '{0}: {1} GB free of {2} GB' -f $_.DeviceID.TrimEnd(':'), [int]($_.FreeSpace/1GB), [int]($_.Size/1GB) }\"",
       "timeout_s": 30,
       "confirm": false
     },

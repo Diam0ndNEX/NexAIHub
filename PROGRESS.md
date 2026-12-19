@@ -431,6 +431,25 @@ survives a test run. Also added Settings > "Pair or re-pair a laptop"
 addConnection() updates the same host:port in place, so re-pairing
 the same laptop refreshes its token. User must re-pair once (new PIN).
 
+**2.0.3 continued (same day, user request):** "service json is
+missing" note + "turn terminal on" + bug/improvement sweep. Done:
+real bridge/services.json + bridge/commands.json created (examples
+were already laptop-correct; process names verified against tasklist:
+basalt.exe/llama-server.exe/hermes.exe/tailscaled.exe all exist).
+terminal_enabled: true in config.json. FREE-SPACE BUG: the example
+command used wmic, which Windows 11 (build 26300) no longer ships —
+exit 1, empty output; replaced with Get-CimInstance Win32_LogicalDisk
+(verified: "C: 113 GB free of 952 GB", exit 0). /v1/services latency:
+one tasklist per service + one netstat per port service -> one
+cached tasklist + one cached netstat per cycle (2 s TTL, invalidated
+on spawn); 3-6 s -> ~1 s. netinfo.addresses() dedupes hosts (the
+duplicate 100.102.50.126 came from getaddrinfo returning the tailnet
+IP among the hostname's addresses). Bridge VERSION 2.0.3 (aligned
+with the app; the app's mismatch check compares them). Suite green;
+live-verified: terminal 200 ("terminal-ok"), services config_error
+None, all running states correct (basalt/hermes/tailscale/dashboard
+up, llamaserver down).
+
 ## Known problems / notes
 - CI workflows trigger on push to `main` only; we work on `main` now (user
   allowed commits there), so pushes trigger CI normally.

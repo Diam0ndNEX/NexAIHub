@@ -36,6 +36,7 @@ _NEW_GROUP = 0x00000200         # NOT DETACHED_PROCESS: it breaks stdout
 _LOG_TAIL_BYTES = 65536
 _LOG_TAIL_LINES = 40
 _PORT_PROBE_TIMEOUT = 0.4
+_PROC_TABLE_TTL = 2.0           # seconds the full-tasklist cache lives
 
 
 def _read_json_list(path: str) -> tuple[list | None, str | None]:
@@ -160,6 +161,13 @@ class ServiceManager:
         # services started outside the bridge).
         self._first_seen: dict[str, float] = {}
         self._action_lock = threading.Lock()  # one action at a time
+        # Brief cache of the full tasklist table (see _process_table):
+        # one tasklist call per detection cycle instead of one per
+        # service — /v1/services went from seconds to ~1 s.
+        self._proc_table: tuple[float, dict, set] | None = None
+        # Same idea for "netstat -ano": one call per cycle instead of
+        # one per service that needs a port's pid.
+        self._netstat_cache: tuple[float, dict] | None = None
 
     # ------------------------------------------------------------- config
 
@@ -199,52 +207,77 @@ class ServiceManager:
             return ""
         return (out.stdout or "") + (out.stderr or "")
 
+    def _process_table(self) -> tuple[dict, set]:
+        """The full process table as ({lowercased image: [pids]},
+        {all pids}), from ONE tasklist call, cached for _PROC_TABLE_TTL
+        seconds. Detection used to run one filtered tasklist per
+        service; a services cycle checks up to six, which made
+        /v1/services take seconds. One unfiltered call is cheaper than
+        three filtered ones, and the short cache keeps a whole cycle
+        (list + states + pids) to a single spawn."""
+        now = time.time()
+        if self._proc_table and now - self._proc_table[0] < _PROC_TABLE_TTL:
+            return self._proc_table[1], self._proc_table[2]
+        out = self._run("tasklist /NH /FO CSV", timeout=10)
+        by_name: dict[str, list[int]] = {}
+        all_pids: set[int] = set()
+        for line in out.splitlines():
+            parts = [p.strip('"') for p in line.split(",")]
+            if len(parts) >= 2 and parts[1].isdigit():
+                pid = int(parts[1])
+                by_name.setdefault(parts[0].lower(), []).append(pid)
+                all_pids.add(pid)
+        self._proc_table = (now, by_name, all_pids)
+        return by_name, all_pids
+
     def process_running(self, name: str) -> bool:
         name = name.strip().lower()
         if os.name == "nt":
-            out = self._run('tasklist /FI "IMAGENAME eq %s" /NH /FO CSV'
-                            % name.replace('"', ""))
-            for line in out.splitlines():
-                if name in line.lower():
-                    return True
-            return False
+            by_name, _ = self._process_table()
+            return name in by_name
         return bool(self._run("pgrep -x %s" % name).strip())
 
     def process_pids(self, name: str) -> list[int]:
         name = name.strip()
         if os.name == "nt":
-            out = self._run('tasklist /FI "IMAGENAME eq %s" /NH /FO CSV'
-                            % name.replace('"', ""))
-            pids = []
-            for line in out.splitlines():
-                parts = [p.strip('"') for p in line.split(",")]
-                if len(parts) >= 2 and parts[1].isdigit():
-                    pids.append(int(parts[1]))
-            return pids
+            by_name, _ = self._process_table()
+            return list(by_name.get(name.lower(), []))
         out = self._run("pgrep -x %s" % name)
         return [int(p) for p in out.split() if p.isdigit()]
+
+    def _netstat_table(self) -> dict[int, int]:
+        """Listening port -> pid, from ONE netstat call, cached for
+        _PROC_TABLE_TTL seconds. pid_for_port used to run netstat -ano
+        per service; a detection cycle needed it for every port
+        service, which dominated the /v1/services latency."""
+        now = time.time()
+        if self._netstat_cache and now - self._netstat_cache[0] < _PROC_TABLE_TTL:
+            return self._netstat_cache[1]
+        out = self._run("netstat -ano -p tcp", timeout=10)
+        table: dict[int, int] = {}
+        for line in out.splitlines():
+            parts = line.split()
+            if len(parts) >= 5 and parts[3].upper().startswith("LISTEN"):
+                port_s = parts[1].rsplit(":", 1)[-1]
+                if port_s.isdigit():
+                    try:
+                        table.setdefault(int(port_s), int(parts[4]))
+                    except ValueError:
+                        pass
+        self._netstat_cache = (now, table)
+        return table
 
     def pid_for_port(self, port: int) -> int | None:
         if os.name != "nt":
             out = self._run("lsof -nP -iTCP:%d -sTCP:LISTEN -t" % port)
             pids = [int(p) for p in out.split() if p.isdigit()]
             return pids[0] if pids else None
-        out = self._run("netstat -ano -p tcp", timeout=10)
-        for line in out.splitlines():
-            parts = line.split()
-            if len(parts) >= 5 and parts[3].upper().startswith("LISTEN"):
-                local = parts[1]
-                if local.rsplit(":", 1)[-1] == str(port):
-                    try:
-                        return int(parts[4])
-                    except ValueError:
-                        return None
-        return None
+        return self._netstat_table().get(int(port))
 
     def pid_alive(self, pid: int) -> bool:
         if os.name == "nt":
-            out = self._run('tasklist /FI "PID eq %d" /NH /FO CSV' % pid)
-            return str(pid) in out
+            _, all_pids = self._process_table()
+            return pid in all_pids
         try:
             os.kill(pid, 0)
             return True
@@ -409,6 +442,8 @@ class ServiceManager:
                 except OSError:
                     pass
         self._spawned[defn.id] = (proc.pid, time.time())
+        self._proc_table = None  # the fresh process must show up at once
+        self._netstat_cache = None  # ...and its listener must be found
         self._printer("[services] start %s (pid %d)%s"
                       % (defn.id, proc.pid,
                          " (stop_conflicts)" if conflicts else ""))

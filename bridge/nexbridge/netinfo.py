@@ -114,10 +114,21 @@ class NetInfo:
             return self._ts_dns
 
     def addresses(self) -> list:
-        """Address list for /v1/pair, in order: lan, tailscale, tailscale_dns."""
-        result = [{"kind": "lan", "host": ip} for ip in self.lan]
-        if self.ts_ip:
-            result.append({"kind": "tailscale", "host": self.ts_ip})
-        if self.ts_dns:
-            result.append({"kind": "tailscale_dns", "host": self.ts_dns})
+        """Address list for /v1/pair, in order: lan, tailscale,
+        tailscale_dns. Hosts are deduplicated: getaddrinfo can return
+        the tailnet IP among the hostname's addresses, which used to
+        put the same endpoint in the list twice — the app then probed
+        it twice and the duplicate showed up in the saved connection."""
+        result: list = []
+        seen: set = set()
+        candidates = ([{"kind": "lan", "host": ip} for ip in self.lan]
+                      + ([{"kind": "tailscale", "host": self.ts_ip}]
+                         if self.ts_ip else [])
+                      + ([{"kind": "tailscale_dns", "host": self.ts_dns}]
+                         if self.ts_dns else []))
+        for item in candidates:
+            host = item["host"]
+            if host and host not in seen:
+                seen.add(host)
+                result.append(item)
         return result

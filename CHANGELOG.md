@@ -15,6 +15,14 @@ update the newest entry is shown once on first launch.
 - Fixed (behind the scenes): the bridge's test suite shared the real
   data folder and one test run wiped the phone's pairing. Tests now
   run in a temporary folder; the real pairings survive every run.
+- Faster Services screen: the bridge checks all processes in one
+  system call instead of one per service (3-6 s down to ~1 s).
+- Fixed: the "Disk free space" button used wmic, which Windows 11
+  removed — it returned exit 1 with no output. It now uses
+  PowerShell/CIM and shows free/total GB per drive.
+- Terminal is ON, and the real services.json / commands.json were
+  created — the "services.json is missing" note is gone.
+- Pairing no longer advertises a duplicate endpoint.
 
 ## 2.0.2 - 2026-12-19
 
