@@ -145,7 +145,7 @@ struct ServicesView: View {
 }
 
 private extension String {
-    var capitalizingFirst: String {
+    var capitalizedFirst: String {
         prefix(1).uppercased() + dropFirst()
     }
 }

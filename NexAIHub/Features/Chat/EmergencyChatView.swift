@@ -53,7 +53,7 @@ struct EmergencyChatView: View {
                 LazyVStack(spacing: Spacing.md) {
                     if emergencyChat.messages.isEmpty {
                         emptyState
-                            .padding(.top, Spacing.xxl)
+                            .padding(.top, Spacing.xl)
                     }
                     ForEach(emergencyChat.messages) { message in
                         EmergencyMessageRowView(message: message,
