@@ -168,6 +168,12 @@ Phase 3 (new features), part 2 — the app side:
   and the alerts text now points at ntfy for a closed app.
 - Fixed: command history with a hardware keyboard on iOS (the
   movement type that worked on macOS is not nameable there).
+- New: home-screen widget ("Nex AI status"): model ready or not with
+  the latest speed, RAM available and battery. The widget cannot
+  reach the laptop itself, so the app writes a snapshot to the shared
+  App Group container when it launches and whenever it goes to the
+  background; the widget shows when that snapshot is stale. It needs
+  the app to have been opened at least once.
 
 ## 2.1.0 - 2026-12-19
 

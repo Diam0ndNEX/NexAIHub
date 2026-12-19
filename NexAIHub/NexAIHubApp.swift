@@ -65,6 +65,14 @@ struct NexAIHubApp: App {
                                            level: "app")
                     connectionManager.start()
                     Task { await connectionManager.probe() }
+                    // M21 phase 3 item 9: give the home-screen widget
+                    // the latest numbers shortly after launch (the
+                    // stores need a moment to load) and again whenever
+                    // the app goes to the background.
+                    Task {
+                        try? await Task.sleep(nanoseconds: 3_000_000_000)
+                        writeWidgetSnapshot()
+                    }
                 }
                 .onOpenURL { url in
                     handlePairURL(url)
@@ -75,8 +83,33 @@ struct NexAIHubApp: App {
                     if phase == .active {
                         Task { await connectionManager.probe() }
                     }
+                    if phase == .background {
+                        writeWidgetSnapshot()
+                    }
                 }
         }
+    }
+
+    /// M21 phase 3 item 9: write the widget snapshot (model state +
+    /// latest speed, RAM available, battery) to the shared App Group
+    /// container. The widget renders whatever it finds here and says
+    /// when it is stale.
+    private func writeWidgetSnapshot() {
+        let basalt = serviceStore.services.first { $0.id == "basalt" }
+        let modelState: String?
+        if let basalt {
+            modelState = basalt.state
+                ?? (basalt.running ? "running" : "stopped")
+        } else {
+            modelState = nil
+        }
+        let sample = systemMonitor.latest
+        WidgetSnapshot.write(modelState: modelState,
+                             modelName: basalt?.details?.model,
+                             genTps: speedTestStore.state?.latest?.genTps,
+                             ramAvailableMb: sample?.ramAvailableMb,
+                             batteryPercent: sample?.battery?.percent,
+                             onAc: sample?.battery?.onAc)
     }
 
     /// `nexai://pair?name=...&port=...&token=...&hosts=a,b` printed by the bridge.
