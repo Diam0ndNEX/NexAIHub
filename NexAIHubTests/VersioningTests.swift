@@ -67,17 +67,19 @@ final class VersioningTests: XCTestCase {
                                                      bridgeVersion: "2.0.3"))
     }
 
-    func testCompatibilitySaysUpdateAppWhenAppIsNewer() {
-        let message = Versioning.compatibilityMessage(appVersion: "2.1.0",
-                                                      bridgeVersion: "2.0.0")
+    func testCompatibilitySaysUpdateAppWhenBridgeIsNewer() {
+        // Bridge 2.1.0 > app 2.0.0: the APP is the stale side.
+        let message = Versioning.compatibilityMessage(appVersion: "2.0.0",
+                                                      bridgeVersion: "2.1.0")
         XCTAssertNotNil(message)
         XCTAssertTrue(message?.contains("Update the app") == true,
                       "plain words must say which side to update: \(message ?? "")")
     }
 
-    func testCompatibilitySaysUpdateBridgeWhenBridgeIsNewer() {
-        let message = Versioning.compatibilityMessage(appVersion: "2.0.0",
-                                                      bridgeVersion: "2.1.0")
+    func testCompatibilitySaysUpdateBridgeWhenAppIsNewer() {
+        // App 2.1.0 > bridge 2.0.0: the BRIDGE is the stale side.
+        let message = Versioning.compatibilityMessage(appVersion: "2.1.0",
+                                                      bridgeVersion: "2.0.0")
         XCTAssertNotNil(message)
         XCTAssertTrue(message?.contains("Update the bridge") == true,
                       "plain words must say which side to update: \(message ?? "")")
