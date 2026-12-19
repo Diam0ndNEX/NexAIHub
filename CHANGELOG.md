@@ -95,6 +95,8 @@ Phase 2 (making what exists better):
 - Under the hood: the engine forwards chat_template_kwargs (the
   thinking switch), the scheduler reloads schedules without a
   restart, and the bridge test suite grew to 253 checks.
+- Version: app and bridge move to 2.2.0 — an intermediate M21
+  version; the milestone ends at 3.0.0.
 
 ## 2.1.0 - 2026-12-19
 
