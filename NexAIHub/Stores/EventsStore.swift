@@ -165,6 +165,26 @@ final class EventsStore: ObservableObject {
                                   : "Scheduled command failed",
                     body: body)
             }
+        case .watchdog(let event):
+            // M21 phase 3: the watchdog restarted a service.
+            streamUp = true
+            record("Watchdog: \(event.message)")
+            if settings.alertsWatchdog {
+                NotificationService.requestAuthorizationIfNeeded()
+                NotificationService.notify(title: "Watchdog restart",
+                                           body: event.message)
+            }
+        case .ramLow(let event):
+            // M21 phase 3: available RAM dropped under the limit.
+            streamUp = true
+            let gb = String(format: "%.1f", event.ramAvailableMb / 1024.0)
+            let limit = event.thresholdMb.map(String.init) ?? "?"
+            let body = "Available RAM is \(gb) GB — under the \(limit) MB limit."
+            record(body)
+            if settings.alertsWatchdog {
+                NotificationService.requestAuthorizationIfNeeded()
+                NotificationService.notify(title: "RAM is low", body: body)
+            }
         }
     }
 

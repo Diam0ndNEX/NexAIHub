@@ -245,6 +245,19 @@ final class ConnectionManager: ObservableObject {
         persist()
     }
 
+    /// M21 phase 3 (security page): token rotation — the bridge gave
+    /// this device a fresh token; store it and drop the cached client
+    /// so the next request uses it.
+    func replaceActiveToken(_ newToken: String) {
+        guard let connection = activeConnection, !newToken.isEmpty else { return }
+        KeychainStore.save(newToken, account: connection.id.uuidString)
+        cachedClient = nil
+        cachedClientKey = nil
+        linkState = .unknown
+        ActivityLog.shared.log("token rotated (new token stored)", level: "app")
+        Task { await probe() }
+    }
+
     private func persist() {
         if let data = try? BridgeJSON.encoder.encode(connections) {
             defaults.set(data, forKey: Self.connectionsKey)

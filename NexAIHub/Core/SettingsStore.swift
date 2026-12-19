@@ -88,6 +88,8 @@ final class SettingsStore: ObservableObject {
         static let alertsServiceState = "settings.alertsServiceState"
         static let alertsBattery = "settings.alertsBattery"
         static let alertsSchedules = "settings.alertsSchedules"
+        // M21 phase 3: watchdog restarts + low-RAM alerts.
+        static let alertsWatchdog = "settings.alertsWatchdog"
     }
 
     private let defaults: UserDefaults
@@ -125,6 +127,10 @@ final class SettingsStore: ObservableObject {
     @Published var alertsSchedules: Bool {
         didSet { defaults.set(alertsSchedules, forKey: Keys.alertsSchedules) }
     }
+    /// M21 phase 3: watchdog auto-restarts and low-RAM alerts.
+    @Published var alertsWatchdog: Bool {
+        didSet { defaults.set(alertsWatchdog, forKey: Keys.alertsWatchdog) }
+    }
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
@@ -137,6 +143,7 @@ final class SettingsStore: ObservableObject {
         alertsServiceState = defaults.object(forKey: Keys.alertsServiceState) as? Bool ?? true
         alertsBattery = defaults.object(forKey: Keys.alertsBattery) as? Bool ?? true
         alertsSchedules = defaults.object(forKey: Keys.alertsSchedules) as? Bool ?? true
+        alertsWatchdog = defaults.object(forKey: Keys.alertsWatchdog) as? Bool ?? true
         Haptics.isEnabled = hapticsEnabled
     }
 }

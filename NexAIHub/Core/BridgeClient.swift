@@ -557,9 +557,94 @@ struct BridgeClient {
             return (try? BridgeJSON.decoder
                 .decode(ScheduleRunEvent.self, from: data))
                 .map(BridgeEvent.scheduleRun)
+        case "watchdog":
+            return (try? BridgeJSON.decoder
+                .decode(WatchdogEvent.self, from: data))
+                .map(BridgeEvent.watchdog)
+        case "ram_low":
+            return (try? BridgeJSON.decoder
+                .decode(RamLowEvent.self, from: data))
+                .map(BridgeEvent.ramLow)
         default:
             return nil // ": ping" comments and unknown events
         }
+    }
+
+    // MARK: - M21 phase 3 (speed test, watchdog, ntfy, processes, security)
+
+    func speedTestState() async throws -> SpeedTestState {
+        try await send(SpeedTestState.self, method: "GET", path: "/v1/speedtest")
+    }
+
+    /// Starts a speed test in the background; poll speedTestState
+    /// while `running` is true.
+    func speedTestRun(prompt: String? = nil,
+                      maxTokens: Int? = nil) async throws -> SpeedTestRunResult {
+        try await send(SpeedTestRunResult.self, method: "POST",
+                       path: "/v1/speedtest/run",
+                       requestBody: try body(SpeedTestRunRequest(
+                           prompt: prompt, maxTokens: maxTokens)))
+    }
+
+    func speedTestDaily(enabled: Bool, at: String) async throws -> SpeedTestDailyResult {
+        try await send(SpeedTestDailyResult.self, method: "POST",
+                       path: "/v1/speedtest/daily",
+                       requestBody: try body(SpeedTestDailyRequest(
+                           enabled: enabled, at: at)))
+    }
+
+    func watchdog() async throws -> WatchdogSettings {
+        try await send(WatchdogSettings.self, method: "GET", path: "/v1/watchdog")
+    }
+
+    func watchdogUpdate(_ request: WatchdogUpdateRequest) async throws -> WatchdogSettings {
+        try await send(WatchdogSettings.self, method: "POST",
+                       path: "/v1/watchdog",
+                       requestBody: try body(request))
+    }
+
+    func ntfy() async throws -> NtfyState {
+        try await send(NtfyState.self, method: "GET", path: "/v1/ntfy")
+    }
+
+    func ntfySetEnabled(_ enabled: Bool) async throws -> NtfyState {
+        try await send(NtfyState.self, method: "POST", path: "/v1/ntfy",
+                       requestBody: try body(NtfyToggleRequest(enabled: enabled)))
+    }
+
+    func ntfyTest() async throws -> NtfyTestResult {
+        try await send(NtfyTestResult.self, method: "POST", path: "/v1/ntfy/test",
+                       timeoutOverride: 20)
+    }
+
+    func processes(limit: Int = 15) async throws -> ProcessesResponse {
+        try await send(ProcessesResponse.self, method: "GET",
+                       path: "/v1/processes?limit=\(limit)",
+                       timeoutOverride: 25)
+    }
+
+    func processEnd(pid: Int) async throws -> ProcessEndResult {
+        try await send(ProcessEndResult.self, method: "POST",
+                       path: "/v1/processes/end",
+                       requestBody: try body(ProcessEndRequest(pid: pid)),
+                       timeoutOverride: 25)
+    }
+
+    func securityDevices() async throws -> SecurityDevicesResponse {
+        try await send(SecurityDevicesResponse.self, method: "GET",
+                       path: "/v1/security/devices")
+    }
+
+    func securityRemove(id: String) async throws -> SecurityRemoveResult {
+        try await send(SecurityRemoveResult.self, method: "DELETE",
+                       path: "/v1/security/devices/\(id)")
+    }
+
+    /// Every device is signed out; this phone gets `token` back and
+    /// must store it (the response is the only place it exists).
+    func securityRotate() async throws -> SecurityRotateResult {
+        try await send(SecurityRotateResult.self, method: "POST",
+                       path: "/v1/security/rotate")
     }
 }
 

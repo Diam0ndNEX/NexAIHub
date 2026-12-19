@@ -28,6 +28,16 @@ struct SettingsRootView: View {
     @State private var backupURL: URL?
     @State private var backupMessage: String?
     @State private var showImportPicker = false
+    /// M21 phase 3: security page, Face ID gate, ntfy push, watchdog.
+    @State private var showSecurity = false
+    @State private var faceIdGate = BiometricGate.isEnabled
+    @State private var ntfyState: NtfyState?
+    @State private var ntfyError: String?
+    @State private var ntfyBusy = false
+    @State private var ntfyMessage: String?
+    @State private var watchdog: WatchdogSettings?
+    @State private var watchdogError: String?
+    @State private var watchdogBusy = false
 
     var body: some View {
         NavigationStack {
@@ -103,16 +113,127 @@ struct SettingsRootView: View {
                     Toggle("Service starts/stops", isOn: $settings.alertsServiceState)
                     Toggle("Battery changes", isOn: $settings.alertsBattery)
                     Toggle("Scheduled command results", isOn: $settings.alertsSchedules)
+                    // M21 phase 3: watchdog restarts + low-RAM alerts.
+                    Toggle("Watchdog restarts + low RAM", isOn: $settings.alertsWatchdog)
                     if let last = eventsStore.recentEvents.first {
                         LabeledContent("Last laptop event", value: last.text)
                     }
                     // M21 bug 2: be honest — iOS suspends the events
                     // stream seconds after the app goes to the
                     // background, so "notifications" only arrive while
-                    // the app is open.
-                    Text("The laptop pushes these events over a live stream while Nex AI is connected. iOS suspends the stream a few seconds after the app goes to the background — alerts only arrive while the app is open. Events that happen while the app is closed are missed; the next time you open the app it shows the current state.")
+                    // the app is open. M21 phase 3 item 5: real push
+                    // when the app is closed goes through ntfy.
+                    Text("The laptop pushes these events over a live stream while Nex AI is connected. iOS suspends the stream a few seconds after the app goes to the background — alerts only arrive while the app is open. Events that happen while the app is closed are missed; the next time you open the app it shows the current state. Real push when the app is closed goes through ntfy (Settings > Push alerts).")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
+                }
+                // M21 phase 3 items 6 + 8: security page and the Face ID
+                // gate for dangerous actions.
+                Section("Security") {
+                    Button {
+                        showSecurity = true
+                    } label: {
+                        Label("Paired devices & token",
+                              systemImage: "lock.shield")
+                    }
+                    Toggle("Face ID for dangerous actions",
+                           isOn: $faceIdGate)
+                        .onChange(of: faceIdGate) { _, enabled in
+                            BiometricGate.isEnabled = enabled
+                        }
+                    Text("Terminal, power, end process, the command editor and stopping services ask for Face ID first. Turning this off does not turn the laptop-side switches off.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+                // M21 phase 3 item 5: real push alerts via ntfy.
+                Section("Push alerts (ntfy)") {
+                    if let ntfyState {
+                        Toggle("Send alerts to ntfy", isOn: Binding(
+                            get: { ntfyState.enabled },
+                            set: { enabled in
+                                Task { await setNtfy(enabled: enabled) }
+                            }))
+                            .disabled(ntfyBusy)
+                        if ntfyState.enabled || ntfyState.configured {
+                            LabeledContent("Topic", value: ntfyState.topic)
+                                .textSelection(.enabled)
+                        }
+                        Button("Send a test alert") {
+                            Task { await sendNtfyTest() }
+                        }
+                        .disabled(ntfyBusy || !ntfyState.configured)
+                        if let ntfyMessage {
+                            Label(ntfyMessage, systemImage: "info.circle")
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                        }
+                        Text(ntfyState.honesty
+                             ?? "ntfy.sh is an outside server: it sees the alert text, so keep alert texts short and free of secrets. The topic above acts like a password — anyone who knows it can read your alerts, so do not share it. Install the ntfy app and subscribe to the topic.")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    } else if let ntfyError {
+                        Text(ntfyError)
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    } else {
+                        Text("Connect to the laptop to set up ntfy push.")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                // M21 phase 3 item 3: watchdog rules on the laptop.
+                Section("Watchdog (laptop-side)") {
+                    if let watchdog {
+                        Toggle("Watch services", isOn: Binding(
+                            get: { watchdog.enabled },
+                            set: { enabled in
+                                Task { await setWatchdogEnabled(enabled) }
+                            }))
+                            .disabled(watchdogBusy)
+                        ForEach(watchdog.services.keys.sorted(), id: \.self) { serviceId in
+                            Toggle("\(serviceId) — auto-restart", isOn: Binding(
+                                get: { watchdog.services[serviceId]?.enabled ?? false },
+                                set: { enabled in
+                                    Task { await setWatchdogService(serviceId, enabled: enabled) }
+                                }))
+                                .disabled(watchdogBusy)
+                            Stepper(
+                                "Max \(watchdog.services[serviceId]?.maxRestartsPerHour ?? 3) restarts/hour",
+                                value: Binding(
+                                    get: { watchdog.services[serviceId]?.maxRestartsPerHour ?? 3 },
+                                    set: { maximum in
+                                        Task { await setWatchdogServiceMax(serviceId, maximum: maximum) }
+                                    }),
+                                in: 1...20)
+                                .disabled(watchdogBusy)
+                        }
+                        Stepper(
+                            "RAM alert under \(watchdog.ramAlertMb) MB",
+                            value: Binding(
+                                get: { watchdog.ramAlertMb },
+                                set: { value in
+                                    Task { await setWatchdogRam(value) }
+                                }),
+                            in: 128...8192, step: 128)
+                            .disabled(watchdogBusy)
+                        if let watchdogError {
+                            Label(watchdogError,
+                                  systemImage: "exclamationmark.triangle")
+                                .font(.footnote)
+                                .foregroundStyle(Theme.warning)
+                        }
+                        Text("If Basalt or the Hermes gateway stops without you touching it, the bridge restarts it (up to the hourly cap) and alerts you. A stop within 10 seconds of a phone action is yours, not a crash.")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    } else if let watchdogError {
+                        Text(watchdogError)
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    } else {
+                        Text("Connect to the laptop to configure the watchdog.")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
                 }
                 Section("Health") {
                     if let status = healthStatus {
@@ -183,11 +304,13 @@ struct SettingsRootView: View {
                     let powerOn = powerInfo?.supported == true
                     // M21 bug 4: sleep asks first — the phone cannot
                     // wake the laptop, and the confirmation says so.
-                    Button("Sleep…") { powerAction = "sleep" }
+                    // M21 phase 3 item 6: power is a dangerous action —
+                    // Face ID first (when the gate is on).
+                    Button("Sleep…") { confirmPower("sleep") }
                         .disabled(!powerOn)
-                    Button("Restart…") { powerAction = "restart" }
+                    Button("Restart…") { confirmPower("restart") }
                         .disabled(!powerOn)
-                    Button("Shut down…") { powerAction = "shutdown" }
+                    Button("Shut down…") { confirmPower("shutdown") }
                         .disabled(!powerOn)
                     Button("Cancel pending restart/shutdown") {
                         Task { await runPowerCancel() }
@@ -273,6 +396,10 @@ struct SettingsRootView: View {
             .sheet(isPresented: $showPairQR) {
                 PairQRSheet()
             }
+            // M21 phase 3 item 8: the security page.
+            .sheet(isPresented: $showSecurity) {
+                NavigationStack { SecurityView() }
+            }
             // M21 phase 2: pick a backup file to import.
             .fileImporter(isPresented: $showImportPicker,
                           allowedContentTypes: [.json],
@@ -321,9 +448,109 @@ struct SettingsRootView: View {
             .onAppear {
                 Task { await loadHealth() }
                 Task { await loadPower() }
+                Task { await loadNtfyWatchdog() }
             }
         }
         .background(AppBackground())
+    }
+
+    // MARK: M21 phase 3 item 6 — power asks for Face ID first
+
+    private func confirmPower(_ action: String) {
+        BiometricGate.confirm("Power the laptop (\(action))?") {
+            powerAction = action
+        }
+    }
+
+    // MARK: M21 phase 3 — ntfy + watchdog settings
+
+    private func loadNtfyWatchdog() async {
+        guard let client = connectionManager.client else { return }
+        do {
+            ntfyState = try await client.ntfy()
+            ntfyError = nil
+        } catch {
+            ntfyError = (error as? BridgeError)?.errorDescription
+                ?? "ntfy state unavailable."
+        }
+        do {
+            watchdog = try await client.watchdog()
+            watchdogError = nil
+        } catch {
+            watchdogError = (error as? BridgeError)?.errorDescription
+                ?? "Watchdog state unavailable."
+        }
+    }
+
+    private func setNtfy(enabled: Bool) async {
+        guard let client = connectionManager.client else { return }
+        ntfyBusy = true
+        defer { ntfyBusy = false }
+        do {
+            ntfyState = try await client.ntfySetEnabled(enabled)
+            ntfyError = nil
+            ntfyMessage = enabled
+                ? "ntfy push is on — subscribe the ntfy app to the topic above."
+                : nil
+            if enabled { Haptics.success() }
+        } catch {
+            ntfyError = (error as? BridgeError)?.errorDescription
+                ?? error.localizedDescription
+        }
+    }
+
+    private func sendNtfyTest() async {
+        guard let client = connectionManager.client else { return }
+        ntfyBusy = true
+        defer { ntfyBusy = false }
+        do {
+            let result = try await client.ntfyTest()
+            ntfyMessage = result.message
+                ?? (result.ok ? "Test alert sent — check the ntfy app."
+                              : "The test alert failed.")
+        } catch {
+            ntfyError = (error as? BridgeError)?.errorDescription
+                ?? error.localizedDescription
+        }
+    }
+
+    private func applyWatchdog(_ request: WatchdogUpdateRequest) async {
+        guard let client = connectionManager.client else { return }
+        watchdogBusy = true
+        defer { watchdogBusy = false }
+        do {
+            watchdog = try await client.watchdogUpdate(request)
+            watchdogError = nil
+        } catch {
+            watchdogError = (error as? BridgeError)?.errorDescription
+                ?? error.localizedDescription
+        }
+    }
+
+    private func setWatchdogEnabled(_ enabled: Bool) async {
+        await applyWatchdog(WatchdogUpdateRequest(enabled: enabled))
+    }
+
+    private func setWatchdogService(_ serviceId: String,
+                                    enabled: Bool) async {
+        var services = watchdog?.services ?? [:]
+        var rule = services[serviceId] ?? WatchdogServiceRule()
+        rule.enabled = enabled
+        services[serviceId] = rule
+        await applyWatchdog(WatchdogUpdateRequest(services: services))
+    }
+
+    private func setWatchdogServiceMax(_ serviceId: String,
+                                       maximum: Int) async {
+        var services = watchdog?.services ?? [:]
+        var rule = services[serviceId] ?? WatchdogServiceRule()
+        rule.maxRestartsPerHour = maximum
+        services[serviceId] = rule
+        await applyWatchdog(WatchdogUpdateRequest(services: services))
+    }
+
+    private func setWatchdogRam(_ megabytes: Int) async {
+        await applyWatchdog(WatchdogUpdateRequest(ramAlertMb: megabytes))
     }
 
     /// M17: pull /v1/status (engine + issues) when a client exists.

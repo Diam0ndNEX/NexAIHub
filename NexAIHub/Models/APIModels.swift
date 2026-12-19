@@ -586,6 +586,10 @@ enum BridgeEvent: Equatable {
     case serviceState(ServiceStateEvent)
     case battery(BatteryEvent)
     case scheduleRun(ScheduleRunEvent)
+    /// M21 phase 3: the watchdog restarted a service automatically.
+    case watchdog(WatchdogEvent)
+    /// M21 phase 3: available RAM dropped under the limit.
+    case ramLow(RamLowEvent)
 }
 
 // MARK: - M21 phase 2 (streaming terminal, log viewer, backup)
@@ -681,4 +685,187 @@ struct BackupImportResult: Codable, Hashable {
     var ok: Bool
     var written: [String: Int]?
     var message: String?
+}
+
+// MARK: - M21 phase 3 (speed test, watchdog, ntfy, processes, security)
+
+/// One speed-test run (GET /v1/speedtest history entry).
+struct SpeedTestEntry: Codable, Hashable, Identifiable {
+    var t: Double?
+    var ok: Bool?
+    var model: String?
+    var ttftMs: Double?
+    var promptTps: Double?
+    var genTps: Double?
+    var promptTokens: Int?
+    var completionTokens: Int?
+    /// "wall" or "metrics" — where the numbers came from.
+    var source: String?
+    var prompt: String?
+
+    var id: Double { t ?? 0 }
+}
+
+/// The slowdown warning: generation speed clearly below the usual
+/// value (a Basalt restart usually fixes it).
+struct SpeedTestSlowdown: Codable, Hashable {
+    var ratio: Double?
+    var latestTps: Double?
+    var baselineTps: Double?
+    var message: String?
+    var suggestRestart: Bool?
+}
+
+struct SpeedTestDaily: Codable, Hashable {
+    var enabled: Bool = false
+    var at: String = ""
+}
+
+struct SpeedTestState: Codable, Hashable {
+    var running: Bool = false
+    var latest: SpeedTestEntry?
+    var error: String?
+    var history: [SpeedTestEntry] = []
+    var baselineTps: Double?
+    var baselineRuns: Int?
+    var slowdown: SpeedTestSlowdown?
+    var prompt: String?
+    var maxTokens: Int?
+    var daily: SpeedTestDaily?
+}
+
+struct SpeedTestRunRequest: Encodable {
+    var prompt: String?
+    var maxTokens: Int?
+}
+
+struct SpeedTestRunResult: Codable, Hashable {
+    var ok: Bool
+    var running: Bool?
+    var message: String?
+}
+
+struct SpeedTestDailyRequest: Encodable {
+    var enabled: Bool
+    var at: String
+}
+
+struct SpeedTestDailyResult: Codable, Hashable {
+    var ok: Bool
+    var daily: SpeedTestDaily?
+}
+
+/// One watchdog rule (per service, laptop-side).
+struct WatchdogServiceRule: Codable, Hashable {
+    var enabled: Bool = true
+    var maxRestartsPerHour: Int = 3
+}
+
+struct WatchdogSettings: Codable, Hashable {
+    var enabled: Bool = false
+    var services: [String: WatchdogServiceRule] = [:]
+    var ramAlertMb: Int = 1024
+}
+
+struct WatchdogUpdateRequest: Encodable {
+    var enabled: Bool?
+    var services: [String: WatchdogServiceRule]?
+    var ramAlertMb: Int?
+}
+
+/// ntfy push state. The topic acts like a password: it lives in the
+/// laptop config and is shown here only so the owner can subscribe
+/// the ntfy app to it.
+struct NtfyState: Codable, Hashable {
+    var enabled: Bool = false
+    var topic: String = ""
+    var configured: Bool = false
+    var honesty: String?
+}
+
+struct NtfyToggleRequest: Encodable {
+    var enabled: Bool
+}
+
+struct NtfyTestResult: Codable, Hashable {
+    var ok: Bool
+    var message: String?
+}
+
+struct ProcessEntry: Codable, Hashable, Identifiable {
+    var pid: Int
+    var name: String
+    var ramMb: Double
+    var cpuPct: Double
+
+    var id: Int { pid }
+}
+
+struct GpuProcessEntry: Codable, Hashable, Identifiable {
+    var pid: Int
+    var name: String
+    var vramMb: Double
+
+    var id: Int { pid }
+}
+
+struct ProcessesResponse: Codable, Hashable {
+    var processes: [ProcessEntry] = []
+    var gpu: [GpuProcessEntry] = []
+    var supported: Bool = false
+}
+
+struct ProcessEndRequest: Encodable {
+    var pid: Int
+}
+
+struct ProcessEndResult: Codable, Hashable {
+    var ok: Bool
+    var pid: Int?
+    var message: String?
+}
+
+/// One paired device (GET /v1/security/devices). The full token hash
+/// never leaves the laptop — `id` is a 12-char prefix used to address
+/// the device.
+struct SecurityDevice: Codable, Hashable, Identifiable {
+    var id: String
+    var name: String
+    var ip: String?
+    var created: Double?
+    var lastUsed: Double?
+    var expires: Double?
+    /// True for the device this request came from.
+    var current: Bool = false
+}
+
+struct SecurityDevicesResponse: Codable, Hashable {
+    var devices: [SecurityDevice] = []
+}
+
+struct SecurityRemoveResult: Codable, Hashable {
+    var ok: Bool
+    var removed: String?
+    var message: String?
+}
+
+/// The rotate-token answer. `token` is this device's fresh token —
+/// the only place it exists; every other device must pair again.
+struct SecurityRotateResult: Codable, Hashable {
+    var ok: Bool
+    var token: String?
+    var removed: Int?
+    var message: String?
+}
+
+/// A watchdog restart alert on the events stream (M21 phase 3).
+struct WatchdogEvent: Codable, Hashable {
+    var id: String
+    var message: String
+}
+
+/// The "available RAM is under the limit" alert on the events stream.
+struct RamLowEvent: Codable, Hashable {
+    var ramAvailableMb: Double
+    var thresholdMb: Int?
 }

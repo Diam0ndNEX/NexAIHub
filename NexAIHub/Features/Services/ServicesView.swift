@@ -175,15 +175,19 @@ struct ServicesView: View {
     }
 
     /// Shared by both layouts: "start" runs at once, stop/restart
-    /// confirm first with the service's own warning.
+    /// confirm first with the service's own warning. M21 phase 3
+    /// item 6: stopping a service is a dangerous action — Face ID
+    /// first (when the gate is on), then the warning confirmation.
     private func handleAction(_ service: ServiceInfo, _ action: String) {
         if action == "start" {
             Task { await serviceStore.perform(id: service.id, action: action) }
-        } else {
+            return
+        }
+        let present: () -> Void = {
             let warning = action == "stop"
                 ? service.stopWarning
                 : service.restartWarning
-            confirming = ConfirmAction(
+            self.confirming = ConfirmAction(
                 serviceID: service.id,
                 serviceName: service.name,
                 action: action,
@@ -191,6 +195,11 @@ struct ServicesView: View {
                 // (M21: the bridge card has no restart warning of its
                 // own).
                 warning: (warning?.isEmpty == false) ? warning : nil)
+        }
+        if action == "stop" {
+            BiometricGate.confirm("Stop \(service.name)?", then: present)
+        } else {
+            present()
         }
     }
 

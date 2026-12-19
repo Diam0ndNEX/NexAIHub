@@ -32,7 +32,7 @@ struct CommandsView: View {
                 ToolbarItem(placement: .primaryAction) {
                     Menu {
                         Button {
-                            editorDraft = CommandDraft()
+                            openEditor(CommandDraft())
                         } label: {
                             Label("New command…", systemImage: "plus")
                         }
@@ -131,6 +131,14 @@ struct CommandsView: View {
 
     // MARK: Buttons
 
+    /// M21 phase 3 item 6: the command editor is a dangerous action —
+    /// Face ID first (when the gate is on).
+    private func openEditor(_ draft: CommandDraft) {
+        BiometricGate.confirm("Edit commands on the laptop?", then: {
+            editorDraft = draft
+        })
+    }
+
     private var buttonsSection: some View {
         Group {
             if commandStore.commands.isEmpty {
@@ -141,7 +149,7 @@ struct CommandsView: View {
                         ? "Add commands to commands.json on the laptop (see commands.example.json), or create one from here."
                         : "Add commands to commands.json on the laptop (see commands.example.json). Command editing is off on the laptop — see the note above.",
                     actionTitle: commandStore.canEdit ? "New command" : nil,
-                    action: { editorDraft = CommandDraft() })
+                    action: { openEditor(CommandDraft()) })
             } else {
                 LazyVStack(spacing: Spacing.sm) {
                     ForEach(commandStore.commands) { command in
@@ -155,12 +163,21 @@ struct CommandsView: View {
                                           }
                                       },
                                       // M21 bug 1: no edit/delete when
-                                      // the laptop gate is off.
+                                      // the laptop gate is off. M21
+                                      // phase 3 item 6: the command
+                                      // editor is a dangerous action —
+                                      // Face ID first (when the gate
+                                      // is on).
                                       onEdit: commandStore.canEdit ? {
-                                          editorDraft = CommandDraft(existing: command)
+                                          openEditor(CommandDraft(
+                                              existing: command))
                                       } : nil,
                                       onDelete: commandStore.canEdit ? {
-                                          deletingCommand = command
+                                          BiometricGate.confirm(
+                                              "Delete \"\(command.name)\"?",
+                                              then: {
+                                                  deletingCommand = command
+                                              })
                                       } : nil)
                     }
                 }

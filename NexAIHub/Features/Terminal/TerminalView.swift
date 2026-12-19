@@ -440,7 +440,16 @@ struct TerminalView: View {
 
     // MARK: - Run / stream / stop (M21 phase 2)
 
+    /// M21 phase 3 item 6: the terminal is a dangerous action —
+    /// Face ID first (when the gate is on), then the command runs.
     private func run() {
+        let trimmed = command.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        BiometricGate.confirm("Run a command on the laptop?",
+                              then: startRun)
+    }
+
+    private func startRun() {
         guard let client = connectionManager.client else { return }
         let trimmed = command.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }

@@ -15,6 +15,8 @@ struct NexAIHubApp: App {
     /// M20: the live laptop events stream (service/battery/schedule
     /// alerts). Observes the connection manager's link state itself.
     @StateObject private var eventsStore: EventsStore
+    /// M21 phase 3: speed test + slowdown watch.
+    @StateObject private var speedTestStore: SpeedTestStore
     /// M17: a `nexai://pair?url=&pin=` link waiting for manual connect.
     @State private var pendingLink: PairLink?
     @Environment(\.scenePhase) private var scenePhase
@@ -35,6 +37,7 @@ struct NexAIHubApp: App {
         _serviceStore = StateObject(wrappedValue: ServiceStore(connectionManager: connectionManager))
         _commandStore = StateObject(wrappedValue: CommandStore(connectionManager: connectionManager))
         _modelSpeedStore = StateObject(wrappedValue: ModelSpeedStore(connectionManager: connectionManager))
+        _speedTestStore = StateObject(wrappedValue: SpeedTestStore(connectionManager: connectionManager))
         _emergencyChat = StateObject(wrappedValue: EmergencyChatController(connectionManager: connectionManager,
                                                                           statsStore: statsStore))
         _eventsStore = StateObject(wrappedValue: EventsStore(connectionManager: connectionManager,
@@ -53,6 +56,7 @@ struct NexAIHubApp: App {
                 .environmentObject(serviceStore)
                 .environmentObject(commandStore)
                 .environmentObject(modelSpeedStore)
+                .environmentObject(speedTestStore)
                 .environmentObject(emergencyChat)
                 .environmentObject(eventsStore)
                 .preferredColorScheme(settings.themePreference.colorScheme)

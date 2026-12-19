@@ -130,6 +130,45 @@ Phase 3 (new features), part 1 — the laptop side:
 - Version: app and bridge move to 2.2.0 — an intermediate M21
   version; the milestone ends at 3.0.0.
 
+Phase 3 (new features), part 2 — the app side:
+
+- New: Overview tab (the first tab). One glance at everything — model
+  ready or not with its latest speed, Hermes gateway up/down, RAM
+  available, GPU temperature, battery/charger and the recent laptop
+  alerts — with the most used actions as buttons: restart Basalt,
+  restart gateway, run speed test, open processes. It is the default
+  tab now; pull to refresh works there too.
+- New: Speed test screen (from Overview, or the "Speed test" shortcut
+  in Siri/Shortcuts). Run one test, see the latest numbers, the
+  history chart, your usual speed (the baseline the slowdown warning
+  uses), the slowdown warning with a one-tap Basalt restart, and the
+  optional daily test at a set time.
+- New: Processes screen (from Overview). Top processes by memory and
+  CPU plus what is using the GPU (nvidia-smi), with End process behind
+  a confirmation — for when RAM runs low.
+- New: Settings > Security. Lists every paired device with its
+  last-seen time, a remove button per device, and "Rotate token":
+  every device is signed out, this phone keeps working with a fresh
+  token, the others pair again with a new PIN.
+- New: Face ID for dangerous actions (Settings > Security, on by
+  default). Terminal, laptop power, end process, the command editor
+  and stopping services ask for Face ID first. Turning the setting
+  off does not turn the laptop-side switches off.
+- New: Siri / Shortcuts app intents — "Laptop status", "Restart
+  Basalt", "Restart Hermes gateway", "Run speed test" and "Run saved
+  command" (with the command's name). They work even when the app has
+  never been opened in this session.
+- Settings > Push alerts (ntfy): turn ntfy push on or off, see the
+  topic to subscribe the ntfy app to, send a test alert, and read
+  plainly that ntfy.sh is an outside server that sees the alert text.
+- Settings > Watchdog: turn the watchdog on, per-service auto-restart
+  switches with max restarts per hour, and the RAM alert threshold —
+  all stored in the laptop's config.
+- Settings > Alerts gained a "Watchdog restarts + low RAM" toggle,
+  and the alerts text now points at ntfy for a closed app.
+- Fixed: command history with a hardware keyboard on iOS (the
+  movement type that worked on macOS is not nameable there).
+
 ## 2.1.0 - 2026-12-19
 
 The big M20 update: the laptop now talks back, and the phone can do

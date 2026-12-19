@@ -2,16 +2,17 @@ import SwiftUI
 
 // MARK: - Tabs
 
-/// M19: Nex AI is the laptop's control panel. Services is the main
-/// screen; Stats, Commands, Terminal and the emergency chat are the
-/// other tabs. The old chats/models/dashboard/files/code/agent tabs are
-/// gone (their bridge routes are gone too).
+/// M19: Nex AI is the laptop's control panel. M21: Overview is the
+/// new first tab (one glance at everything + quick actions);
+/// Services, Stats, Commands, Terminal and the emergency chat are the
+/// other tabs. The old chats/models/dashboard/files/code/agent tabs
+/// are gone (their bridge routes are gone too).
 enum AppTab: String, CaseIterable, Identifiable {
-    case services, stats, commands, terminal, chat, settings
+    case overview, services, stats, commands, terminal, chat, settings
     var id: String { rawValue }
 }
 
-/// Main shell: six tabs (sidebar-adaptable on iPad) + connection badge.
+/// Main shell: seven tabs (sidebar-adaptable on iPad) + connection badge.
 struct MainTabView: View {
     @EnvironmentObject private var router: AppRouter
     @EnvironmentObject private var askNex: AskNexRequestStore
@@ -26,34 +27,40 @@ struct MainTabView: View {
 
     var body: some View {
         TabView(selection: $router.tab) {
+            OverviewView()
+                .tabItem {
+                    Label("Overview", systemImage: "square.grid.2x2")
+                        .keyboardShortcut("1", modifiers: .command)
+                }
+                .tag(AppTab.overview)
             ServicesView()
                 .tabItem {
                     Label("Services", systemImage: "slider.horizontal.3")
-                        .keyboardShortcut("1", modifiers: .command)
+                        .keyboardShortcut("2", modifiers: .command)
                 }
                 .tag(AppTab.services)
             StatsView()
                 .tabItem {
                     Label("Stats", systemImage: "gauge.with.dots.needle.67percent")
-                        .keyboardShortcut("2", modifiers: .command)
+                        .keyboardShortcut("3", modifiers: .command)
                 }
                 .tag(AppTab.stats)
             CommandsView()
                 .tabItem {
                     Label("Commands", systemImage: "scroll")
-                        .keyboardShortcut("3", modifiers: .command)
+                        .keyboardShortcut("4", modifiers: .command)
                 }
                 .tag(AppTab.commands)
             TerminalView()
                 .tabItem {
                     Label("Terminal", systemImage: "terminal")
-                        .keyboardShortcut("4", modifiers: .command)
+                        .keyboardShortcut("5", modifiers: .command)
                 }
                 .tag(AppTab.terminal)
             EmergencyChatView()
                 .tabItem {
                     Label("Chat", systemImage: "bubble.left")
-                        .keyboardShortcut("5", modifiers: .command)
+                        .keyboardShortcut("6", modifiers: .command)
                 }
                 .tag(AppTab.chat)
             SettingsRootView()

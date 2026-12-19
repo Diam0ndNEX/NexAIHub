@@ -7,5 +7,5 @@ import Combine
 /// to `tab`; other tabs (and the Ask Nex intent) switch it.
 @MainActor
 final class AppRouter: ObservableObject {
-    @Published var tab: AppTab = .services
+    @Published var tab: AppTab = .overview
 }
