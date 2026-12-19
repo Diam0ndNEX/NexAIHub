@@ -1,0 +1,164 @@
+import Foundation
+import Combine
+
+// MARK: - EventsStore (M20)
+
+/// Keeps the GET /v1/events stream open while the app is connected
+/// (BRIDGE_API.md section 15). The bridge pushes:
+///   - service_state  when a watched service starts/stops,
+///   - battery        on threshold crossings (plugged/unplugged/low),
+///   - schedule_run   when a scheduled command finished,
+///   - snapshot       once per stream (current state, for priming).
+///
+/// Each event type can be muted in Settings > Alerts. The most recent
+/// events stay in `recentEvents` so Settings can show what happened.
+///
+/// The stream restarts automatically: the link-state sink below reacts
+/// to every probe, and a stream that dies while the link stays up is
+/// retried after a short backoff.
+@MainActor
+final class EventsStore: ObservableObject {
+    /// One line of laptop event history (newest first).
+    struct EventRecord: Identifiable, Hashable {
+        var id = UUID()
+        var date = Date()
+        var text: String
+    }
+
+    @Published private(set) var recentEvents: [EventRecord] = []
+    /// True while the /v1/events stream is actually open.
+    @Published private(set) var streamUp = false
+
+    private let connectionManager: ConnectionManager
+    private let settings: SettingsStore
+    private var streamTask: Task<Void, Never>?
+    private var linkCancellable: AnyCancellable?
+
+    init(connectionManager: ConnectionManager, settings: SettingsStore) {
+        self.connectionManager = connectionManager
+        self.settings = settings
+
+        // (Re)connect the stream on every link-state change: probes,
+        // reconnects, manual disconnects. removeDuplicates() keeps the
+        // sink from firing when the state does not actually change.
+        linkCancellable = connectionManager.$linkState
+            .removeDuplicates()
+            .sink { [weak self] state in
+                guard let self else { return }
+                Task { @MainActor in
+                    if case .connected = state {
+                        self.startStream()
+                    } else {
+                        self.stopStream()
+                    }
+                }
+            }
+    }
+
+    deinit {
+        linkCancellable?.cancel()
+    }
+
+    // MARK: Stream lifecycle
+
+    private func startStream() {
+        stopStream()
+        guard connectionManager.client != nil else { return }
+        streamTask = Task { [weak self] in
+            guard let self else { return }
+            // Retry loop: a stream that dies while the link stays up
+            // (bridge restart, Wi-Fi hiccup) is reopened after a pause.
+            // A link change cancels this task and starts a fresh one.
+            while !Task.isCancelled {
+                guard let client = self.connectionManager.client else { return }
+                do {
+                    for try await event in client.events() {
+                        if Task.isCancelled { break }
+                        self.handle(event)
+                    }
+                } catch {
+                    // Stream ended (cancelled, dropped, 401, ...).
+                    // Fall through to the backoff below; the link sink
+                    // or the next iteration takes over from there.
+                }
+                if Task.isCancelled { break }
+                self.streamUp = false
+                try? await Task.sleep(nanoseconds: 10_000_000_000)
+            }
+        }
+    }
+
+    func stopStream() {
+        streamTask?.cancel()
+        streamTask = nil
+        streamUp = false
+    }
+
+    // MARK: Event handling
+
+    private func handle(_ event: BridgeEvent) {
+        switch event {
+        case .snapshot(let snapshot):
+            streamUp = true
+            record("Watching \(snapshot.services.count) laptop services")
+        case .serviceState(let state):
+            streamUp = true
+            let verb = state.running ? "started" : "stopped"
+            record("\(state.name) \(verb)")
+            if settings.alertsServiceState {
+                NotificationService.requestAuthorizationIfNeeded()
+                NotificationService.notify(
+                    title: state.running ? "Service started" : "Service stopped",
+                    body: "\(state.name) is now \(state.running ? "running" : "stopped") on your laptop.")
+            }
+        case .battery(let battery):
+            streamUp = true
+            let percent = battery.percent.map { String(format: "%.0f%%", $0) } ?? "?"
+            let title: String
+            let body: String
+            switch battery.why {
+            case "plugged_in":
+                title = "Plugged in"
+                body = "Laptop is plugged in (\(percent))."
+            case "on_battery":
+                title = "On battery"
+                body = "Laptop unplugged — running on battery (\(percent))."
+            case "low_battery":
+                title = "Low battery"
+                body = "Laptop battery at \(percent) — plug it in before it dies."
+            case "charging_resumed":
+                title = "Charging resumed"
+                body = "Charging resumed (\(percent))."
+            default:
+                title = "Battery"
+                body = "Battery is now \(percent)."
+            }
+            record(body)
+            if settings.alertsBattery {
+                NotificationService.requestAuthorizationIfNeeded()
+                NotificationService.notify(title: title, body: body)
+            }
+        case .scheduleRun(let run):
+            streamUp = true
+            let name = run.commandName ?? run.commandId
+            let body = run.ok
+                ? "Scheduled run finished: \(name)"
+                : "Scheduled run failed: \(name) (exit \(run.exitCode.map(String.init) ?? "?"))"
+            record(body)
+            if settings.alertsSchedules {
+                NotificationService.requestAuthorizationIfNeeded()
+                NotificationService.notify(
+                    title: run.ok ? "Scheduled command finished"
+                                  : "Scheduled command failed",
+                    body: body)
+            }
+        }
+    }
+
+    private func record(_ text: String) {
+        recentEvents.insert(EventRecord(date: Date(), text: text), at: 0)
+        if recentEvents.count > 20 {
+            recentEvents.removeLast(recentEvents.count - 20)
+        }
+    }
+}

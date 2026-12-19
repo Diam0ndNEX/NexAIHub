@@ -371,6 +371,156 @@ struct BridgeClient {
         try await send(KeepAwakeState.self, method: "POST", path: "/v1/keepawake",
                        requestBody: try body(KeepAwakeRequest(enabled: enabled)))
     }
+
+    // MARK: - Command management (M20)
+
+    /// Add a saved command on the laptop. The id is slugified from the
+    /// name when absent; a taken id gets a -2 suffix there.
+    func createCommand(_ request: CommandCreateRequest) async throws -> CommandInfo {
+        let response: CommandResponse = try await send(CommandResponse.self,
+                                                       method: "POST",
+                                                       path: "/v1/commands",
+                                                       requestBody: try body(request))
+        return response.command
+    }
+
+    /// Edit one saved command in place; only the provided fields change.
+    func updateCommand(id: String, _ request: CommandUpdateRequest) async throws -> CommandInfo {
+        let response: CommandResponse = try await send(CommandResponse.self,
+                                                       method: "PUT",
+                                                       path: "/v1/commands/\(id)",
+                                                       requestBody: try body(request))
+        return response.command
+    }
+
+    func deleteCommand(id: String) async throws -> CommandRemovedResponse {
+        try await send(CommandRemovedResponse.self, method: "DELETE",
+                       path: "/v1/commands/\(id)")
+    }
+
+    /// The most recent saved-command runs (newest first, max 50).
+    func commandHistory() async throws -> CommandHistoryResponse {
+        try await send(CommandHistoryResponse.self, method: "GET",
+                       path: "/v1/commands/history")
+    }
+
+    // MARK: - Laptop power (M20)
+
+    func power() async throws -> PowerInfo {
+        try await send(PowerInfo.self, method: "GET", path: "/v1/power")
+    }
+
+    /// Sleep / restart / shut the laptop down. `dryRun` returns the
+    /// command that would run without running it (used by tests).
+    func powerAction(action: String, delayS: Int? = nil,
+                     dryRun: Bool = false) async throws -> PowerResult {
+        try await send(PowerResult.self, method: "POST", path: "/v1/power",
+                       requestBody: try body(PowerRequest(action: action,
+                                                          delayS: delayS,
+                                                          dryRun: dryRun)))
+    }
+
+    /// Cancel a pending scheduled restart/shutdown.
+    func powerCancel(dryRun: Bool = false) async throws -> PowerResult {
+        try await send(PowerResult.self, method: "POST", path: "/v1/power/cancel",
+                       requestBody: try body(PowerCancelRequest(dryRun: dryRun)))
+    }
+
+    // MARK: - Schedules (M20)
+
+    func schedules() async throws -> ScheduleListResponse {
+        try await send(ScheduleListResponse.self, method: "GET",
+                       path: "/v1/schedules")
+    }
+
+    func createSchedule(_ request: ScheduleCreateRequest) async throws -> ScheduleInfo {
+        let response: ScheduleResponse = try await send(ScheduleResponse.self,
+                                                        method: "POST",
+                                                        path: "/v1/schedules",
+                                                        requestBody: try body(request))
+        return response.schedule
+    }
+
+    func toggleSchedule(id: String, enabled: Bool) async throws -> ScheduleInfo {
+        let response: ScheduleResponse = try await send(ScheduleResponse.self,
+                                                        method: "POST",
+                                                        path: "/v1/schedules/\(id)/toggle",
+                                                        requestBody: try body(
+                                                            ScheduleToggleRequest(enabled: enabled)))
+        return response.schedule
+    }
+
+    func deleteSchedule(id: String) async throws -> ScheduleRemovedResponse {
+        try await send(ScheduleRemovedResponse.self, method: "DELETE",
+                       path: "/v1/schedules/\(id)")
+    }
+
+    // MARK: - Events stream (M20)
+
+    /// GET /v1/events: the snapshot frame first, then live
+    /// service/battery/schedule events until the stream is cancelled
+    /// (BRIDGE_API.md section 15). The bridge pings every 20 s, so the
+    /// request timeout only fires when the laptop truly goes quiet.
+    func events() -> AsyncThrowingStream<BridgeEvent, Error> {
+        AsyncThrowingStream { continuation in
+            let task = Task {
+                do {
+                    guard let request = makeRequest(method: "GET",
+                                                    path: "/v1/events",
+                                                    timeoutOverride: 120) else {
+                        throw BridgeError.offline
+                    }
+                    ActivityLog.shared.log("-> STREAM /v1/events", level: "net")
+                    let (bytes, response) = try await session.bytes(for: request)
+                    guard let http = response as? HTTPURLResponse else {
+                        throw BridgeError.offline
+                    }
+                    if http.statusCode == 401 { throw BridgeError.unauthorized }
+                    guard (200..<300).contains(http.statusCode) else {
+                        ActivityLog.shared.log("<- STREAM /v1/events \(http.statusCode)",
+                                               level: "err")
+                        throw BridgeError.httpStatus(http.statusCode)
+                    }
+                    var parser = SSEParser()
+                    for try await line in bytes.lines {
+                        if let event = parser.feed(line),
+                           let mapped = Self.mapBridgeEvent(event) {
+                            continuation.yield(mapped)
+                        }
+                        if Task.isCancelled { break }
+                    }
+                    continuation.finish()
+                } catch {
+                    ActivityLog.shared.log("<- STREAM /v1/events FAILED: \(error)",
+                                           level: "err")
+                    continuation.finish(throwing: mapError(error))
+                }
+            }
+            continuation.onTermination = { _ in task.cancel() }
+        }
+    }
+
+    static func mapBridgeEvent(_ event: SSEEvent) -> BridgeEvent? {
+        guard let data = event.data.data(using: .utf8) else { return nil }
+        switch event.event {
+        case "snapshot":
+            return (try? BridgeJSON.decoder.decode(EventSnapshot.self, from: data))
+                .map(BridgeEvent.snapshot)
+        case "service_state":
+            return (try? BridgeJSON.decoder
+                .decode(ServiceStateEvent.self, from: data))
+                .map(BridgeEvent.serviceState)
+        case "battery":
+            return (try? BridgeJSON.decoder.decode(BatteryEvent.self, from: data))
+                .map(BridgeEvent.battery)
+        case "schedule_run":
+            return (try? BridgeJSON.decoder
+                .decode(ScheduleRunEvent.self, from: data))
+                .map(BridgeEvent.scheduleRun)
+        default:
+            return nil // ": ping" comments and unknown events
+        }
+    }
 }
 
 // MARK: - BridgeError

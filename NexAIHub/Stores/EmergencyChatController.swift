@@ -5,8 +5,9 @@ import Combine
 
 /// M19 emergency chat: ONE conversation straight to the model on 8080
 /// through the existing job/streaming code. Multi-turn, streaming, t/s
-/// under each reply, a "New chat" button, nothing saved long-term (the
-/// messages live in memory only; closing the app drops them).
+/// under each reply, a "New chat" button.
+/// M20: the conversation persists on the phone (UserDefaults) and
+/// survives app restarts; "New chat" clears it.
 @MainActor
 final class EmergencyChatController: ObservableObject {
     @Published private(set) var messages: [ChatMessage] = []
@@ -25,6 +26,31 @@ final class EmergencyChatController: ObservableObject {
     init(connectionManager: ConnectionManager, statsStore: StatsStore) {
         self.connectionManager = connectionManager
         self.statsStore = statsStore
+        load()
+    }
+
+    // MARK: - Persistence (M20)
+
+    private static let persistenceKey = "chat.emergency.messages"
+
+    /// Restore the last conversation. A message that was mid-stream
+    /// when the app died is not resumable — mark it interrupted.
+    private func load() {
+        guard let data = UserDefaults.standard.data(forKey: Self.persistenceKey),
+              let decoded = try? JSONDecoder().decode([ChatMessage].self,
+                                                      from: data) else { return }
+        messages = decoded.map { message in
+            var copy = message
+            if copy.state == .streaming { copy.state = .interrupted }
+            return copy
+        }
+    }
+
+    /// Called after every change to the message list (not per token —
+    /// only at message boundaries).
+    private func persist() {
+        guard let data = try? JSONEncoder().encode(messages) else { return }
+        UserDefaults.standard.set(data, forKey: Self.persistenceKey)
     }
 
     var isConnected: Bool { connectionManager.linkState.isConnected }
@@ -51,6 +77,7 @@ final class EmergencyChatController: ObservableObject {
 
         var assistant = ChatMessage(role: .assistant, content: "", state: .streaming)
         messages.append(assistant)
+        persist()
 
         startJob(client: client)
         return true
@@ -151,6 +178,7 @@ final class EmergencyChatController: ObservableObject {
         }
         statsStore.finish(stats: payload?.stats, modelKey: nil)
         messages[lastIndex] = message
+        persist()
         MarkdownCache.clear(id: message.id)
         endGeneration()
         if !isForeground {
@@ -171,6 +199,7 @@ final class EmergencyChatController: ObservableObject {
                 assistant.content = ThinkSplitter.split(assistant.content).content
             }
             messages[lastIndex] = assistant
+            persist()
             MarkdownCache.clear(id: assistant.id)
         }
         statsStore.reset()
@@ -195,14 +224,15 @@ final class EmergencyChatController: ObservableObject {
                 assistant.content = ThinkSplitter.split(assistant.content).content
             }
             messages[lastIndex] = assistant
+            persist()
             MarkdownCache.clear(id: assistant.id)
         }
         statsStore.reset()
         endGeneration()
     }
 
-    /// "New chat": drops everything. Nothing was ever saved long-term,
-    /// so there is nothing to delete on the laptop side.
+    /// "New chat": drops everything — in memory AND on the phone
+    /// (the persisted copy is removed). Nothing lives on the laptop.
     func newChat() {
         streamTask?.cancel()
         if let jobID = currentJobID,
@@ -210,6 +240,7 @@ final class EmergencyChatController: ObservableObject {
             Task { _ = try? await client.cancelJob(id: jobID) }
         }
         messages = []
+        UserDefaults.standard.removeObject(forKey: Self.persistenceKey)
         draft = ""
         lastError = nil
         lastDeltaIndex = 0

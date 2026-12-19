@@ -231,6 +231,45 @@ The command text never leaves the laptop.
   id and exit code — **never the output**.
 - `404 not_found` for an unknown id.
 
+### Command management (M20)
+
+The app can create, edit and delete saved commands; the bridge writes
+`commands.json` (atomic, unknown keys preserved) and re-reads it per request.
+
+`POST /v1/commands`
+```json
+{"id":"optional — slugified from name when absent","name":"Restart Basalt",
+ "command":"cd /d C:\\llama && llama-server ...","cwd":"optional",
+ "timeout_s":60,"confirm":true}
+```
+-> `201 {"command":{"id":...,"name":...,"command":...,"cwd":...,"confirm":...,"timeout_s":...}}`.
+- `name` and `command` required (400 otherwise); a duplicate id never conflicts —
+  the new command gets the next free suffix (`temp-cmd-2`, `temp-cmd-3`, ...).
+- The id is slugified from the name when absent (`^[a-z0-9-]{1,64}$`; falls back
+  to `command-<n>`).
+- `timeout_s` clamped 1..600; `confirm` defaults false.
+- The public command shape (GET list, POST/PUT responses) includes `command`
+  and `cwd` since M20 — the phone needs the text to edit it. Runs still send
+  only the id, so a stolen phone alone cannot run arbitrary text.
+
+`PUT /v1/commands/{id}` — same fields, all optional; updates that command in
+place (`name`/`command` must stay non-empty when given). -> same 201 shape with
+`200`. `DELETE /v1/commands/{id}` -> `{"ok":true,"removed":"<id>"}`; unknown id
+-> `404`.
+
+### Command run history (M20)
+
+`GET /v1/commands/history` ->
+```json
+{"history":[{"id":"free-space","name":"Disk free space","at":1765620000.0,
+             "ok":true,"exit_code":0,"seconds":0.4,
+             "output_head":"C: 113 GB free of 952 GB"}]}
+```
+- Newest first, max 50 entries, in-memory only (lost on bridge restart).
+- Recorded for every saved-command run (not the terminal). `output_head` is the
+  first 300 chars of the output — the only part of an output that leaves the
+  laptop outside a run response.
+
 ## 8. Free terminal (M19)
 
 `POST /v1/terminal` `{"command":"Get-Process","timeout_s":30}` ->
@@ -330,3 +369,83 @@ Active when: a job is running, OR (enabled and a client request in the last
 `/v1/server*` all answer
 `404 {"error":"not_found","message":"no such endpoint: <METHOD> <path> (removed in M19)"}`.
 The old code stays in git history if it is ever wanted back.
+
+## 13. Laptop power (M20)
+
+`GET /v1/power` ->
+```json
+{"system_uptime_s":123456.7,"supported":true,"actions":["sleep","restart","shutdown"]}
+```
+- `system_uptime_s`: seconds since the laptop booted (Windows: `GetTickCount64`;
+  other OS: process uptime as a fallback). `supported` false on non-Windows.
+
+`POST /v1/power` `{"action":"sleep|restart|shutdown","delay_s":0,"dry_run":false}`
+-> `{"ok":true,"action":"restart","message":"..."}`.
+- Windows: restart `shutdown /r /t N`, shutdown `shutdown /s /t N` (N =
+  `delay_s`, 0..600, default 0), sleep `rundll32.exe powrprof.dll,SetSuspendState
+  0,1,0`. `POST /v1/power/cancel` runs `shutdown /a` (cancels a pending
+  restart/shutdown).
+- `dry_run:true` returns the command that WOULD run without running it
+  (`{"ok":true,"dry_run":true,"command":"shutdown /r /t 0",...}`) — the test
+  suite uses this so CI never reboots the runner.
+- Unknown action -> `400 bad_request`; non-Windows -> `{"ok":false,"message":...}`.
+
+## 14. Schedules (M20)
+
+Saved commands that run automatically on the laptop. Persisted to
+`schedules.json` next to the config (git-ignored; the example is committed).
+
+`GET /v1/schedules` ->
+```json
+{"schedules":[{"id":"s1","command_id":"free-space","command_name":"Disk free space",
+               "mode":"interval|daily|weekly","every_minutes":30,
+               "day":null,"at":"09:30","enabled":true,
+               "last_run":null,"last_ok":null,"last_exit":null,
+               "next_run":1765620000.0,"missing_command":false}],
+ "config_error":null}
+```
+- `mode` semantics: `interval` runs every `every_minutes` (1..10080, default 60)
+  starting from creation; `daily` runs every day at `at` (HH:MM, 24 h);
+  `weekly` runs on `day` (0=Sunday..6=Saturday) at `at`.
+- `next_run` is computed, never stored; `missing_command` true when the
+  referenced command was deleted (the schedule stays, silently skipped).
+
+`POST /v1/schedules` `{"command_id":"free-space","mode":"daily","at":"09:30",
+"every_minutes":30,"day":0,"enabled":true}` -> `201 {"schedule":{...}}`.
+- `command_id` must exist (400 otherwise); `at` must parse as HH:MM for
+  daily/weekly (400 otherwise); weekly requires `day` 0..6 (400 otherwise);
+  interval requires `every_minutes` 1..10080 (400 otherwise).
+
+`POST /v1/schedules/{id}/toggle` `{"enabled":false}` -> `200 {"schedule":{...}}`.
+`DELETE /v1/schedules/{id}` -> `{"ok":true,"removed":"s1"}`. Unknown id -> 404.
+
+The scheduler thread checks every 10 s, runs due schedules through the same
+`run_shell` path as saved commands (logging the command id and exit code, never
+the output) and records `last_run`/`last_ok`/`last_exit`. Each finished run
+publishes a `schedule_run` event (§15).
+
+## 15. Events stream (M20)
+
+`GET /v1/events` -> `text/event-stream` (same SSE plumbing as job streams):
+```
+event: snapshot
+data: {"services":[{"id":"basalt","name":"Basalt","running":true,"pid":123}],
+       "battery":{"percent":84,"charging":true,"on_ac":true}}
+
+event: service_state
+data: {"id":"basalt","name":"Basalt","running":false,"pid":null}
+
+event: battery
+data: {"percent":19,"charging":false,"on_ac":false,
+       "why":"low_battery|on_battery|plugged_in|charging_resumed"}
+
+event: schedule_run
+data: {"id":"s1","command_id":"free-space","command_name":"Disk free space",
+       "ok":true,"exit_code":0,"seconds":0.4}
+```
+- `snapshot` is sent immediately on connect (the app needs no extra request to
+  prime its state); `service_state` fires when a watched service changes
+  `running` (watcher checks every 10 s); `battery` fires on threshold crossings
+  only (plugged in / unplugged / dropped to <=20% / <=10% while not charging /
+  charging resumed); `schedule_run` fires after every scheduled run.
+- `: ping` comment every 20 s. The stream ends when the client disconnects.

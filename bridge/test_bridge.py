@@ -491,6 +491,202 @@ def m17_unit_tests() -> None:
               fixconfig.fix_engine(os.path.join(td, "gone.json")) == "no-file")
 
 
+def m20_unit_tests() -> None:
+    """M20 pure-function checks: schedules, command management, events,
+    power. No server needed."""
+    import datetime
+    from nexbridge import power as power_mod
+    from nexbridge.commands import slugify
+    from nexbridge.events import EventHub, Watcher
+    from nexbridge.scheduler import Scheduler, next_run_for, parse_at
+
+    # --- parse_at -----------------------------------------------------
+    check("parse_at accepts HH:MM",
+          parse_at("09:30") == (9, 30) and parse_at("00:00") == (0, 0)
+          and parse_at("23:59") == (23, 59))
+    check("parse_at rejects junk",
+          parse_at("24:00") is None and parse_at("9:3") is None
+          and parse_at("") is None and parse_at(None) is None
+          and parse_at("noon") is None)
+
+    # --- slugify --------------------------------------------------------
+    check("slugify normalizes ids",
+          slugify("Restart Basalt!") == "restart-basalt"
+          and slugify("  ") == "" and slugify("a" * 100) == "a" * 64)
+
+    # --- next_run_for ----------------------------------------------------
+    now = 1_000_000.0
+    sched = {"mode": "interval", "created": now - 5, "last_run": None,
+             "every_minutes": 30}
+    check("interval: first run is immediate",
+          abs(next_run_for(sched, now) - (now - 5)) < 0.001)
+    sched["last_run"] = now - 60
+    check("interval: next run is last_run + every_minutes",
+          abs(next_run_for(sched, now) - (now - 60 + 1800)) < 0.001)
+
+    base = datetime.datetime(2026, 12, 19, 9, 0, 0)  # a Saturday
+    now_ts = base.timestamp()
+    daily = {"mode": "daily", "at": "09:30"}
+    check("daily: before the time -> today",
+          abs(next_run_for(daily, now_ts)
+              - base.replace(hour=9, minute=30).timestamp()) < 1)
+    later = base.replace(hour=10, minute=0).timestamp()
+    check("daily: after the time -> tomorrow",
+          abs(next_run_for(daily, later)
+              - base.replace(hour=9, minute=30).timestamp() - 86400) < 1)
+
+    weekly_sun = {"mode": "weekly", "at": "09:30", "day": 0}
+    nxt = next_run_for(weekly_sun, now_ts)
+    check("weekly: rolls to the right weekday (Saturday -> Sunday)",
+          datetime.datetime.fromtimestamp(nxt).weekday() == 6)
+    weekly_sat = {"mode": "weekly", "at": "09:30", "day": 6}
+    nxt_sat = next_run_for(weekly_sat, now_ts)
+    check("weekly: same-day future time stays today",
+          datetime.datetime.fromtimestamp(nxt_sat).weekday() == 5
+          and abs(nxt_sat
+                  - base.replace(hour=9, minute=30).timestamp()) < 1)
+    check("weekly: past time rolls a week",
+          abs(next_run_for(weekly_sat, later)
+              - base.replace(hour=9, minute=30).timestamp()
+              - 7 * 86400) < 1)
+
+    # --- EventHub ---------------------------------------------------------
+    hub = EventHub()
+    sid_a, qa = hub.subscribe()
+    _sid_b, qb = hub.subscribe()
+    hub.publish("x", {"a": 1})
+    check("EventHub fans out to every subscriber",
+          qa.get_nowait()["data"] == {"a": 1}
+          and qb.get_nowait()["data"] == {"a": 1})
+    hub.unsubscribe(sid_a)
+    hub.publish("x", {"a": 2})
+    check("unsubscribe stops delivery", qa.empty()
+          and qb.get_nowait()["data"] == {"a": 2})
+    _sid_c, qc = hub.subscribe()
+    for i in range(150):
+        hub.publish("x", {"i": i})
+    check("slow subscriber drops oldest, keeps the newest",
+          qc.qsize() == 100 and qc.get_nowait()["data"] == {"i": 50})
+
+    # --- Watcher: service_state + battery thresholds ----------------------
+    published = []
+
+    class _FakeHub:
+        def publish(self, event_type, payload):
+            published.append((event_type, payload))
+
+    services_state = [{"id": "s1", "name": "S1", "running": True,
+                       "pid": 1}]
+    watcher = Watcher(lambda: services_state, lambda: None, _FakeHub())
+    watcher.check_services()
+    check("watcher: baseline publishes nothing", published == [])
+    services_state[0]["running"] = False
+    watcher.check_services()
+    check("watcher: service_state on a running change",
+          len(published) == 1 and published[0][0] == "service_state"
+          and published[0][1]["id"] == "s1"
+          and published[0][1]["running"] is False)
+
+    published.clear()
+    battery = {"percent": 80.0, "on_ac": True, "charging": False}
+    bwatcher = Watcher(lambda: [], lambda: battery, _FakeHub())
+    bwatcher.check_battery()
+    check("watcher: battery baseline publishes nothing", published == [])
+    battery = {"percent": 80.0, "on_ac": False, "charging": False}
+    bwatcher.check_battery()
+    check("watcher: unplugged -> on_battery",
+          len(published) == 1 and published[0][1]["why"] == "on_battery")
+    published.clear()
+    battery = {"percent": 19.0, "on_ac": False, "charging": False}
+    bwatcher.check_battery()
+    check("watcher: dropping to <=20% -> low_battery",
+          len(published) == 1 and published[0][1]["why"] == "low_battery")
+    published.clear()
+    battery = {"percent": 18.0, "on_ac": False, "charging": False}
+    bwatcher.check_battery()
+    check("watcher: steady below 20% publishes nothing", published == [])
+    published.clear()
+    battery = {"percent": 9.0, "on_ac": False, "charging": False}
+    bwatcher.check_battery()
+    check("watcher: dropping to <=10% -> low_battery",
+          len(published) == 1 and published[0][1]["why"] == "low_battery")
+    published.clear()
+    battery = {"percent": 9.0, "on_ac": True, "charging": True}
+    bwatcher.check_battery()
+    whys = {p.get("why") for _t, p in published}
+    check("watcher: plugged in + charging -> both events",
+          whys == {"plugged_in", "charging_resumed"})
+
+    # --- power -------------------------------------------------------------
+    if os.name == "nt":
+        check("power: Windows argv shapes",
+              power_mod.power_command("restart", 5)
+              == ["shutdown", "/r", "/t", "5"]
+              and power_mod.power_command("shutdown", 0)
+              == ["shutdown", "/s", "/t", "0"]
+              and power_mod.power_command("sleep", 0)[0] == "rundll32.exe"
+              and power_mod.cancel_command() == ["shutdown", "/a"])
+        check("power: dry_run does not execute",
+              power_mod.run_power("restart", 5, dry_run=True)
+              .get("dry_run") is True)
+    check("power: unknown action is refused",
+          power_mod.run_power("explode").get("ok") is False)
+    uptime = power_mod.system_uptime_s()
+    check("power: uptime is None or positive",
+          uptime is None or uptime > 0)
+
+    # --- Scheduler: validation + persistence -------------------------------
+    fake_commands = [{"id": "c1", "name": "C1", "command": "echo",
+                      "timeout_s": 15, "confirm": False, "cwd": None}]
+    td = tempfile.mkdtemp(prefix="nexai-sched-test-")
+    try:
+        sched_store = Scheduler(td, command_provider=lambda: fake_commands)
+        made = sched_store.create({"command_id": "c1", "mode": "interval",
+                                   "every_minutes": 5})
+        check("scheduler: create interval",
+              made["mode"] == "interval" and made["every_minutes"] == 5
+              and made["enabled"] is True and bool(made["id"]))
+        for bad, why in (
+                ({"command_id": "ghost", "mode": "interval"},
+                 "unknown command"),
+                ({"command_id": "c1", "mode": "hourly"}, "bad mode"),
+                ({"command_id": "c1", "mode": "interval",
+                  "every_minutes": 0}, "zero interval"),
+                ({"command_id": "c1", "mode": "daily"}, "daily without at"),
+                ({"command_id": "c1", "mode": "daily", "at": "9:3"},
+                 "malformed at"),
+                ({"command_id": "c1", "mode": "weekly", "at": "09:00"},
+                 "weekly without day"),
+                ({"command_id": "c1", "mode": "weekly", "at": "09:00",
+                  "day": 9}, "day out of range"),
+        ):
+            try:
+                sched_store.create(bad)
+                check("scheduler rejects: %s" % why, False)
+            except ValueError:
+                check("scheduler rejects: %s" % why, True)
+        listed = sched_store.list_schedules()["schedules"]
+        check("scheduler: list shows the command name",
+              len(listed) == 1 and listed[0]["command_name"] == "C1"
+              and listed[0]["missing_command"] is False)
+        reloaded = Scheduler(td, command_provider=lambda: fake_commands)
+        check("scheduler: persists to schedules.json and reloads",
+              len(reloaded.list_schedules()["schedules"]) == 1)
+        reloaded.toggle(made["id"], False)
+        check("scheduler: toggle off persists",
+              reloaded.list_schedules()["schedules"][0]["enabled"] is False)
+        reloaded.delete(made["id"])
+        check("scheduler: delete",
+              len(reloaded.list_schedules()["schedules"]) == 0)
+        try:
+            reloaded.delete("nope")
+            check("scheduler: delete unknown -> KeyError", False)
+        except KeyError:
+            check("scheduler: delete unknown -> KeyError", True)
+    finally:
+        shutil.rmtree(td, ignore_errors=True)
+
+
 def call(method: str, path: str, token: str | None = None, body=None, timeout=60):
     headers = {}
     if token:
@@ -531,6 +727,36 @@ def read_sse(req, max_deltas: int | None = None):
                 if isinstance(payload.get("c"), str):
                     content_parts.append(payload["c"])
     return events, content_parts
+
+
+def read_events(req, names, timeout=30):
+    """Read an SSE stream (GET /v1/events) until at least one event for
+    each name in `names` has arrived, or the timeout passes. The stream
+    is infinite (it pings forever), so this always returns what it saw.
+    Returns {name: [payload dicts]}."""
+    seen = {n: [] for n in names}
+    deadline = time.time() + timeout
+    current = None
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            for raw in resp:
+                if time.time() > deadline:
+                    break
+                line = raw.decode("utf-8", errors="replace").rstrip("\r\n")
+                if line.startswith("event: "):
+                    current = line[7:].strip()
+                elif line.startswith("data: "):
+                    if current in seen:
+                        try:
+                            seen[current].append(json.loads(line[6:]))
+                        except json.JSONDecodeError:
+                            pass
+                    current = None
+                if all(seen[n] for n in names):
+                    break
+    except (OSError, urllib.error.URLError):
+        pass  # connection closed / timed out: return what arrived
+    return seen
 
 
 def start_bridge(proc_args: list) -> subprocess.Popen:
@@ -581,6 +807,7 @@ def main() -> int:
     # In-process checks first (fast, no server needed).
     unit_tests()
     m17_unit_tests()
+    m20_unit_tests()
 
     # Fresh, ISOLATED data dir. It must NOT be bridge/data: that is the
     # real bridge's store dir, and its pairings.json holds the phone's
@@ -799,11 +1026,14 @@ def main() -> int:
         # --- saved commands (M19) ----------------------------------------
         status_code, cmds = call("GET", "/v1/commands", token)
         by_id = {c["id"]: c for c in cmds.get("commands", [])}
-        check("GET /v1/commands (ids + names, confirm flags)",
+        # M20: the public shape carries command/cwd now (BRIDGE_API.md
+        # section 7); the old M19 contract hid the command text.
+        check("GET /v1/commands (ids + names, confirm flags, M20 shape)",
               status_code == 200 and "hello" in by_id
               and by_id["hello"]["confirm"] is True
               and by_id["hello"]["name"] == "Hello"
-              and "command" not in by_id["hello"],
+              and by_id["hello"].get("command") == "echo hello-world-marker"
+              and "cwd" in by_id["hello"],
               str(cmds)[:200])
 
         status_code, run = call("POST", "/v1/commands/hello/run", token, {})
@@ -820,6 +1050,170 @@ def main() -> int:
         check("command timeout -> timed_out",
               status_code == 200 and slow.get("timed_out") is True,
               str(slow)[:200])
+
+        # --- M20: command management -------------------------------------
+        status_code, created = call("POST", "/v1/commands", token,
+                                    {"name": "Temp Cmd",
+                                     "command": "echo m20-temp-marker"})
+        temp_id = (created.get("command") or {}).get("id") or ""
+        check("POST /v1/commands creates (slugified id)",
+              status_code == 201 and temp_id == "temp-cmd",
+              str(created)[:200])
+        created_cmd = created.get("command") or {}
+        check("created command carries its text (M20 public shape)",
+              created_cmd.get("command") == "echo m20-temp-marker"
+              and "cwd" in created_cmd,
+              str(created_cmd)[:200])
+        status_code, dup = call("POST", "/v1/commands", token,
+                                {"name": "Temp Cmd", "command": "echo dup"})
+        check("duplicate id gets a -2 suffix",
+              status_code == 201
+              and (dup.get("command") or {}).get("id") == "temp-cmd-2",
+              str(dup)[:200])
+        status_code, upd = call("PUT", "/v1/commands/" + temp_id, token,
+                                {"name": "Temp Cmd Renamed",
+                                 "confirm": True})
+        check("PUT /v1/commands/{id} updates in place",
+              status_code == 200
+              and (upd.get("command") or {}).get("name")
+              == "Temp Cmd Renamed"
+              and (upd.get("command") or {}).get("confirm") is True,
+              str(upd)[:200])
+        status_code, nf = call("PUT", "/v1/commands/nope", token,
+                               {"name": "x"})
+        check("PUT unknown command -> 404", status_code == 404)
+        status_code, badcmd = call("POST", "/v1/commands", token,
+                                   {"name": "  ", "command": "echo x"})
+        check("POST /v1/commands without a name -> 400",
+              status_code == 400)
+
+        # --- M20: command run history -------------------------------------
+        status_code, hist = call("GET", "/v1/commands/history", token)
+        hello_entry = next((h for h in hist.get("history", [])
+                            if h.get("id") == "hello"), None)
+        check("GET /v1/commands/history records runs",
+              status_code == 200 and hello_entry is not None
+              and hello_entry.get("ok") is True
+              and hello_entry.get("exit_code") == 0
+              and "hello-world-marker" in hello_entry.get("output_head", ""),
+              str(hist)[:240])
+
+        # --- M20: laptop power (dry runs: CI never reboots) ----------------
+        status_code, pwr = call("GET", "/v1/power", token)
+        check("GET /v1/power reports uptime + supported actions",
+              status_code == 200 and "sleep" in pwr.get("actions", [])
+              and isinstance(pwr.get("system_uptime_s"),
+                             (int, float))
+              and pwr.get("supported") is True,
+              str(pwr)[:200])
+        status_code, dry = call("POST", "/v1/power", token,
+                                {"action": "restart", "delay_s": 5,
+                                 "dry_run": True})
+        check("power dry_run returns the command without running it",
+              status_code == 200 and dry.get("dry_run") is True
+              and dry.get("command") == "shutdown /r /t 5",
+              str(dry)[:200])
+        status_code, badp = call("POST", "/v1/power", token,
+                                 {"action": "explode"})
+        check("unknown power action -> 400", status_code == 400)
+        status_code, canc = call("POST", "/v1/power/cancel", token,
+                                 {"dry_run": True})
+        check("power cancel dry_run",
+              status_code == 200 and canc.get("dry_run") is True
+              and canc.get("command") == "shutdown /a",
+              str(canc)[:200])
+
+        # --- M20: schedules ------------------------------------------------
+        status_code, sched = call("POST", "/v1/schedules", token,
+                                  {"command_id": "hello",
+                                   "mode": "interval", "every_minutes": 1})
+        sched_id = (sched.get("schedule") or {}).get("id") or ""
+        check("POST /v1/schedules (interval) -> 201",
+              status_code == 201 and bool(sched_id), str(sched)[:200])
+        status_code, listed = call("GET", "/v1/schedules", token)
+        item = next((s for s in listed.get("schedules", [])
+                     if s.get("id") == sched_id), {})
+        check("GET /v1/schedules lists with command name + next_run",
+              status_code == 200 and item.get("command_name") == "Hello"
+              and item.get("missing_command") is False
+              and item.get("next_run") is not None,
+              str(item)[:240])
+        for bad, why in (
+                ({"command_id": "ghost", "mode": "interval"},
+                 "unknown command"),
+                ({"command_id": "hello", "mode": "hourly"}, "bad mode"),
+                ({"command_id": "hello", "mode": "daily", "at": "25:99"},
+                 "malformed at"),
+                ({"command_id": "hello", "mode": "weekly", "at": "09:00"},
+                 "weekly without day"),
+        ):
+            status_code, _b = call("POST", "/v1/schedules", token, bad)
+            check("schedule validation -> 400 (%s)" % why,
+                  status_code == 400, str(status_code))
+        # A fresh interval schedule is due at once; the runner ticks every
+        # 10 s, so wait for the first run to land.
+        fired = None
+        for _ in range(30):
+            time.sleep(0.5)
+            _c, lst = call("GET", "/v1/schedules", token)
+            item = next((s for s in lst.get("schedules", [])
+                         if s.get("id") == sched_id), {})
+            if item.get("last_run"):
+                fired = item
+                break
+        check("scheduled command runs on its own",
+              fired is not None and fired.get("last_ok") is True
+              and fired.get("last_exit") == 0,
+              str(fired)[:240])
+        status_code, toggled = call("POST",
+                                    "/v1/schedules/%s/toggle" % sched_id,
+                                    token, {"enabled": False})
+        check("toggle schedule off",
+              status_code == 200
+              and (toggled.get("schedule") or {}).get("enabled") is False,
+              str(toggled)[:200])
+        status_code, gone = call("DELETE", "/v1/schedules/%s" % sched_id,
+                                 token)
+        check("DELETE /v1/schedules/{id}",
+              status_code == 200 and gone.get("removed") == sched_id,
+              str(gone)[:200])
+        status_code, nf = call("DELETE", "/v1/schedules/nope", token)
+        check("DELETE unknown schedule -> 404", status_code == 404)
+
+        # --- M20: the events stream ---------------------------------------
+        # fake1 is running at this point; flipping its state must surface
+        # as a service_state event while the SSE connection is open.
+        def _flip_fake1():
+            time.sleep(1.5)
+            try:
+                _c, _sv = call("GET", "/v1/services", token)
+                _f1 = next((s for s in _sv.get("services", [])
+                            if s.get("id") == "fake1"), {})
+                _act = "stop" if _f1.get("running") else "start"
+                call("POST", "/v1/services/fake1/" + _act, token, {})
+            except OSError:
+                pass
+        threading.Thread(target=_flip_fake1, daemon=True).start()
+        req = urllib.request.Request(
+            BASE + "/v1/events",
+            headers={"Authorization": "Bearer " + token})
+        seen = read_events(req, ["snapshot", "service_state"], timeout=35)
+        snap = seen.get("snapshot") or []
+        check("GET /v1/events sends the snapshot first",
+              len(snap) == 1 and isinstance(snap[0].get("services"), list)
+              and any(s.get("id") == "fake1" for s in snap[0]["services"])
+              and "battery" in snap[0],
+              str(snap)[:200])
+        check("GET /v1/events publishes service_state on a change",
+              any(e.get("id") == "fake1"
+                  for e in seen.get("service_state", [])),
+              str(seen.get("service_state"))[:200])
+
+        # Clean up the managed commands.
+        call("DELETE", "/v1/commands/" + temp_id, token)
+        call("DELETE", "/v1/commands/temp-cmd-2", token)
+        status_code, nf = call("DELETE", "/v1/commands/nope", token)
+        check("DELETE unknown command -> 404", status_code == 404)
 
         # --- terminal (M19): off first -----------------------------------
         status_code, term = call("POST", "/v1/terminal", token,

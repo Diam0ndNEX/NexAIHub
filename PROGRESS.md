@@ -362,14 +362,49 @@
   - Safety rule honoured: nothing real was started/stopped/restarted
     (Basalt, llama-server, gateway, saved commands) — all testing used
     fake services on spare ports and --fake-llm.
+- [x] M20 - The giant update: the laptop talks back.
+  - Contract first: BRIDGE_API.md grew sections 13 (power), 14
+    (schedules), 15 (events) + section 7 command management; the
+    public command shape now carries command/cwd (the phone edits
+    commands; runs still send only the id).
+  - Bridge (VERSION 2.1.0): events.py (EventHub fan-out + Watcher:
+    service state changes, battery threshold crossings only, 10 s
+    tick), power.py (GetTickCount64 uptime; shutdown/sleep/cancel,
+    dry_run for CI), scheduler.py (interval/daily/weekly, schedules.json
+    atomic persistence, catch-up after downtime, sequential runs),
+    commands.py management (slugified ids with -2 suffixes, atomic
+    commands.json writes, per-dir lock), server.py routes: commands
+    POST/PUT/DELETE + /v1/commands/history (in-memory deque 50,
+    output_head 300 chars), /v1/power (+/cancel), /v1/schedules
+    (+toggle/delete), GET /v1/events (SSE: snapshot frame, events,
+    20 s ping). Bug found + fixed while testing: send_sse(generate)
+    passed the function, not generate() — the events stream 500'd.
+  - App: EventsStore (link-state-driven stream + retry, per-type
+    notifications, 20-event recent list), Settings > Alerts toggles,
+    command editor (create/edit/delete + context menu), schedules UI
+    (list/toggle/delete + editor sheet), Recent runs section,
+    Settings > Laptop power (sleep/restart/shutdown + cancel +
+    uptime), Settings > Pairing QR (CIQRCodeGenerator), Stats chart
+    picker (RAM/CPU/GPU temp/VRAM/battery), ShareLink on command +
+    terminal output, emergency chat persists across restarts
+    (UserDefaults; New chat clears it).
+  - Tests: bridge suite 186 checks ALL GREEN (m20_unit_tests +
+    HTTP-level M20 block: command CRUD + shape, history, power
+    dry-run, schedules CRUD, SSE snapshot + service_state; the old
+    M19 "command text hidden" assertion updated to the M20 shape).
+    Live-verified on the real machine: bridge 2.1.0 restarted,
+    power/schedules/history/commands/events all answer, SSE works
+    through tailscale serve (the phone's path), schedules.json
+    persists.
 
 ## Current milestone / Next step
-M19 complete. CI green on b7ec0ef: Build IPA SUCCESS, Tests SUCCESS
-(78 Swift tests, 0 failures; bridge suite 124 checks ALL GREEN, run
-three times). Next: the owner tests the real buttons (Services
-start/stop/restart, commands, terminal, emergency chat) and the first
-real pairing with the new app build. Option B (VS Code tunnel in a
-WKWebView) stays deferred per docs/code-section-design.md.
+M20 complete (app + bridge 2.1.0). Bridge suite 186 checks ALL GREEN;
+live bridge on the laptop runs 2.1.0 with every M20 endpoint verified
+(including SSE through tailscale serve). Next: CI green on the 2.1.0
+commit, then the owner installs the new build and tests the real
+buttons (alerts, schedules, command editor, power, QR, chat
+persistence). Option B (VS Code tunnel in a WKWebView) stays deferred
+per docs/code-section-design.md.
 
 **Fix 2.0.1 (2026-12-19, same day):** the owner reported the LAN scan
 logging `BAD URL` for every host and that pairing has NEVER worked on

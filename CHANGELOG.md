@@ -4,6 +4,38 @@ Plain lines for you as the user — newest version first. This same file
 is bundled into the app: Settings > What's new shows it, and after an
 update the newest entry is shown once on first launch.
 
+## 2.1.0 - 2026-12-19
+
+The big M20 update: the laptop now talks back, and the phone can do
+a lot more with it.
+
+- New: Alerts. When a service on the laptop starts or stops, when the
+  battery goes low or the charger comes out, or when a scheduled
+  command finishes, your phone gets a notification. Toggle each type
+  in Settings > Alerts.
+- New: Schedules. Run saved commands automatically — every N minutes,
+  daily at a time, or weekly on a day. Create, pause and delete them
+  in the Commands tab; results show up there too.
+- New: Command editor. Create, edit and delete saved commands from
+  your phone (they live in commands.json on the laptop). Long-press a
+  command button for Edit/Delete.
+- New: Recent runs. The last 50 saved-command runs (result, duration,
+  output preview) are listed in the Commands tab.
+- New: Laptop power. Sleep, restart or shut down the laptop from
+  Settings > Laptop power — with confirmations and a cancel button
+  before the timer runs out. Uptime is shown as well.
+- New: Pairing QR code. Settings > Connection > "Pairing QR code"
+  turns the pair link into a QR code — scan it on another phone to
+  pair it instantly.
+- New: The Stats chart plots CPU, GPU temperature, VRAM and battery
+  too, not just RAM — pick the series in the chart's menu.
+- New: The emergency chat survives closing the app now. "New chat"
+  clears it.
+- New: Share button on command and terminal output.
+- Under the hood: the bridge (also 2.1.0 now) pushes live events —
+  service state, battery thresholds, schedule results — to the phone
+  over one connection instead of the app polling.
+
 ## 2.0.3 - 2026-12-19
 
 - Added: Settings > "Pair or re-pair a laptop". Re-pairing no longer

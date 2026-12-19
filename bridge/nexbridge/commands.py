@@ -14,8 +14,11 @@ is logged - never the output.
 
 from __future__ import annotations
 
+import json
 import os
+import re
 import subprocess
+import threading
 import time
 
 from .services import load_definitions
@@ -24,6 +27,7 @@ _CREATE_NO_WINDOW = 0x08000000
 _MAX_OUTPUT_CHARS = 200_000
 _DEFAULT_TIMEOUT_S = 60
 _MAX_TIMEOUT_S = 600
+_SLUG_RUNS = re.compile(r"[^a-z0-9]+")
 
 
 def load_commands(cfg_dir: str) -> tuple[list[dict], str | None]:
@@ -56,6 +60,181 @@ def load_commands(cfg_dir: str) -> tuple[list[dict], str | None]:
 
 def _decode(data: bytes) -> str:
     return (data or b"").decode("utf-8", errors="replace")
+
+
+# ------------------------------------------------------- M20: management
+
+def slugify(text: str) -> str:
+    """"Restart Basalt!" -> "restart-basalt" (max 64 chars, no empties)."""
+    slug = _SLUG_RUNS.sub("-", (text or "").strip().lower()).strip("-")
+    return slug[:64]
+
+
+def commands_file(cfg_dir: str) -> str:
+    return os.path.join(cfg_dir, "commands.json")
+
+
+def _read_raw(cfg_dir: str) -> dict:
+    """The raw commands.json; seeded from the committed example when it
+    does not exist yet (management must not lose the example buttons).
+    Unknown keys (_readme etc.) survive every write."""
+    path = commands_file(cfg_dir)
+    if os.path.isfile(path):
+        try:
+            with open(path, "r", encoding="utf-8") as fh:
+                data = json.load(fh)
+            if isinstance(data, dict) and isinstance(data.get("commands"),
+                                                   list):
+                return data
+        except (OSError, json.JSONDecodeError):
+            pass
+    example = os.path.join(cfg_dir, "commands.example.json")
+    if os.path.isfile(example):
+        try:
+            with open(example, "r", encoding="utf-8") as fh:
+                data = json.load(fh)
+            if isinstance(data, dict):
+                data.setdefault("commands", [])
+                return data
+        except (OSError, json.JSONDecodeError):
+            pass
+    return {"_readme": ["Managed from the app (M20)."], "commands": []}
+
+
+def _write_raw(cfg_dir: str, data: dict) -> None:
+    """Atomic write (tmp + replace), matching config.save()."""
+    path = commands_file(cfg_dir)
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as fh:
+        json.dump(data, fh, indent=2, ensure_ascii=False)
+    os.replace(tmp, path)
+
+
+def _unique_id(data: dict, wanted: str) -> str:
+    """wanted, or wanted-2, wanted-3, ... when the id is taken."""
+    taken = {str(item.get("id") or "")
+             for item in data["commands"] if isinstance(item, dict)}
+    if wanted not in taken:
+        return wanted
+    counter = 2
+    while "%s-%d" % (wanted, counter) in taken:
+        counter += 1
+    return "%s-%d" % (wanted, counter)
+
+
+def _validated_entry(entry: dict) -> dict:
+    """The public shape the app sees for one managed command."""
+    try:
+        timeout = int(entry.get("timeout_s") or _DEFAULT_TIMEOUT_S)
+    except (TypeError, ValueError):
+        timeout = _DEFAULT_TIMEOUT_S
+    return {"id": str(entry.get("id") or ""),
+            "name": str(entry.get("name") or ""),
+            "command": str(entry.get("command") or ""),
+            "cwd": entry.get("cwd") or None,
+            "confirm": bool(entry.get("confirm", False)),
+            "timeout_s": max(1, min(_MAX_TIMEOUT_S, timeout))}
+
+
+def create_command(cfg_dir: str, body: dict) -> dict:
+    """Add one command to commands.json. Raises ValueError (400) or
+    returns the public entry. Duplicate ids get a -2/-3 suffix."""
+    if not isinstance(body, dict):
+        raise ValueError("body must be an object")
+    name = str(body.get("name") or "").strip()
+    command = str(body.get("command") or "").strip()
+    if not name:
+        raise ValueError("name is required")
+    if not command:
+        raise ValueError("command is required")
+    try:
+        timeout = int(body.get("timeout_s") or _DEFAULT_TIMEOUT_S)
+    except (TypeError, ValueError):
+        timeout = _DEFAULT_TIMEOUT_S
+    timeout = max(1, min(_MAX_TIMEOUT_S, timeout))
+    cwd = str(body.get("cwd") or "").strip()
+    confirm = bool(body.get("confirm", False))
+    with _management_lock(cfg_dir):
+        data = _read_raw(cfg_dir)
+        wanted = slugify(str(body.get("id") or "")) or slugify(name) \
+            or "command"
+        command_id = _unique_id(data, wanted)
+        entry: dict = {"id": command_id, "name": name, "command": command,
+                       "timeout_s": timeout, "confirm": confirm}
+        if cwd:
+            entry["cwd"] = cwd
+        data["commands"].append(entry)
+        _write_raw(cfg_dir, data)
+    return _validated_entry(entry)
+
+
+def update_command(cfg_dir: str, command_id: str, body: dict) -> dict:
+    """Update one command in place. Raises ValueError (400) / KeyError
+    (404 handled by the server)."""
+    if not isinstance(body, dict):
+        raise ValueError("body must be an object")
+    command_id = (command_id or "").strip()
+    if not command_id:
+        raise ValueError("command id is required")
+    with _management_lock(cfg_dir):
+        data = _read_raw(cfg_dir)
+        entry = next((item for item in data["commands"]
+                      if isinstance(item, dict)
+                      and item.get("id") == command_id), None)
+        if entry is None:
+            raise KeyError(command_id)
+        for key in ("name", "command"):
+            if key in body:
+                value = str(body[key] or "").strip()
+                if not value:
+                    raise ValueError("%s must not be empty" % key)
+                entry[key] = value
+        if "cwd" in body:
+            cwd = str(body.get("cwd") or "").strip()
+            if cwd:
+                entry["cwd"] = cwd
+            else:
+                entry.pop("cwd", None)
+        if "timeout_s" in body and body["timeout_s"] is not None:
+            try:
+                entry["timeout_s"] = max(1, min(_MAX_TIMEOUT_S,
+                                                int(body["timeout_s"])))
+            except (TypeError, ValueError):
+                raise ValueError("timeout_s must be a whole number")
+        if "confirm" in body:
+            entry["confirm"] = bool(body["confirm"])
+        _write_raw(cfg_dir, data)
+        return _validated_entry(entry)
+
+
+def delete_command(cfg_dir: str, command_id: str) -> str:
+    """Remove one command. Raises KeyError when it does not exist."""
+    command_id = (command_id or "").strip()
+    with _management_lock(cfg_dir):
+        data = _read_raw(cfg_dir)
+        remaining = [item for item in data["commands"]
+                     if not (isinstance(item, dict)
+                             and item.get("id") == command_id)]
+        if len(remaining) == len(data["commands"]):
+            raise KeyError(command_id)
+        data["commands"] = remaining
+        _write_raw(cfg_dir, data)
+    return command_id
+
+
+_MANAGEMENT_LOCKS: dict[str, threading.Lock] = {}
+_MANAGEMENT_LOCKS_GUARD = threading.Lock()
+
+
+def _management_lock(cfg_dir: str) -> threading.Lock:
+    """One lock per commands.json: create/update/delete serialize
+    (read-modify-write) across handler threads."""
+    with _MANAGEMENT_LOCKS_GUARD:
+        lock = _MANAGEMENT_LOCKS.get(cfg_dir)
+        if lock is None:
+            lock = threading.Lock()
+            _MANAGEMENT_LOCKS[cfg_dir] = lock
+        return lock
 
 
 def _trim(text: str) -> tuple[str, bool]:

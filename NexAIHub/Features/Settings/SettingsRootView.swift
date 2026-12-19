@@ -7,12 +7,21 @@ import SwiftUI
 struct SettingsRootView: View {
     @EnvironmentObject private var settings: SettingsStore
     @EnvironmentObject private var connectionManager: ConnectionManager
+    /// M20: the alerts section shows the most recent laptop event.
+    @EnvironmentObject private var eventsStore: EventsStore
     @State private var showConnections = false
     @State private var showActivityLog = false
     @State private var showPair = false
+    @State private var showPairQR = false
     /// M17: /v1/status health — engine + plain-word issues.
     @State private var healthStatus: StatusInfo?
     @State private var healthError: String?
+    /// M20: laptop power (sleep/restart/shutdown + cancel).
+    @State private var powerInfo: PowerInfo?
+    @State private var powerError: String?
+    @State private var powerMessage: String?
+    /// Drives the restart/shutdown confirmation alert.
+    @State private var powerAction: String?
 
     var body: some View {
         NavigationStack {
@@ -46,6 +55,19 @@ struct SettingsRootView: View {
                                 .foregroundStyle(.secondary)
                         }
                     }
+                    // M20: show the pair link (name + token) as a QR
+                    // code so another phone can pair by scanning.
+                    Button {
+                        showPairQR = true
+                    } label: {
+                        HStack {
+                            Text("Pairing QR code")
+                                .foregroundStyle(.primary)
+                            Spacer()
+                            Image(systemName: "qrcode")
+                                .foregroundStyle(.secondary)
+                        }
+                    }
                 }
                 Section("Appearance") {
                     Picker("Theme", selection: $settings.themePreference) {
@@ -69,6 +91,18 @@ struct SettingsRootView: View {
                     Stepper("Code font: \(Int(settings.codeFontSize)) pt",
                             value: $settings.codeFontSize, in: 10...20)
                     Toggle("Send with Return", isOn: $settings.sendWithReturn)
+                }
+                // M20: which laptop events fire a notification.
+                Section("Alerts") {
+                    Toggle("Service starts/stops", isOn: $settings.alertsServiceState)
+                    Toggle("Battery changes", isOn: $settings.alertsBattery)
+                    Toggle("Scheduled command results", isOn: $settings.alertsSchedules)
+                    if let last = eventsStore.recentEvents.first {
+                        LabeledContent("Last laptop event", value: last.text)
+                    }
+                    Text("The laptop pushes these events over a live stream while Nex AI is connected. Notifications arrive while the app is running.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
                 }
                 Section("Health") {
                     if let status = healthStatus {
@@ -99,6 +133,43 @@ struct SettingsRootView: View {
                             .foregroundStyle(.secondary)
                     }
                     Button("Refresh health") { Task { await loadHealth() } }
+                }
+                // M20: sleep / restart / shut down the laptop.
+                Section("Laptop power") {
+                    if let info = powerInfo {
+                        LabeledContent("Power control",
+                                       value: info.supported ? "available"
+                                                             : "not on this laptop")
+                        if let uptime = info.systemUptimeS {
+                            LabeledContent("Uptime", value: Self.uptimeString(uptime))
+                        }
+                    } else if let powerError {
+                        Text(powerError)
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    } else {
+                        Text("Connect to the laptop to control its power.")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
+                    if let powerMessage {
+                        Label(powerMessage, systemImage: "info.circle")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
+                    let powerOn = powerInfo?.supported == true
+                    Button("Sleep") {
+                        Task { await runPower(action: "sleep", delayS: nil) }
+                    }
+                    .disabled(!powerOn)
+                    Button("Restart…") { powerAction = "restart" }
+                        .disabled(!powerOn)
+                    Button("Shut down…") { powerAction = "shutdown" }
+                        .disabled(!powerOn)
+                    Button("Cancel pending restart/shutdown") {
+                        Task { await runPowerCancel() }
+                    }
+                    Button("Refresh power") { Task { await loadPower() } }
                 }
                 Section("Diagnostics") {
                     Button {
@@ -157,7 +228,35 @@ struct SettingsRootView: View {
             .sheet(isPresented: $showPair) {
                 ManualConnectView { showPair = false }
             }
-            .onAppear { Task { await loadHealth() } }
+            .sheet(isPresented: $showPairQR) {
+                PairQRSheet()
+            }
+            // M20: restart/shutdown ask first — the laptop really goes
+            // down; "Cancel pending" undoes it before the timer expires.
+            .alert("Restart the laptop?",
+                   isPresented: Binding(get: { powerAction == "restart" },
+                                        set: { if !$0 { powerAction = nil } })) {
+                Button("Restart", role: .destructive) {
+                    Task { await runPower(action: "restart", delayS: 10) }
+                }
+                Button("Cancel", role: .cancel) { powerAction = nil }
+            } message: {
+                Text("The laptop restarts in 10 seconds. You can cancel it from this screen before that happens.")
+            }
+            .alert("Shut the laptop down?",
+                   isPresented: Binding(get: { powerAction == "shutdown" },
+                                        set: { if !$0 { powerAction = nil } })) {
+                Button("Shut down", role: .destructive) {
+                    Task { await runPower(action: "shutdown", delayS: 5) }
+                }
+                Button("Cancel", role: .cancel) { powerAction = nil }
+            } message: {
+                Text("The laptop shuts down in 5 seconds. You can cancel it from this screen before that happens.")
+            }
+            .onAppear {
+                Task { await loadHealth() }
+                Task { await loadPower() }
+            }
         }
         .background(AppBackground())
     }
@@ -172,6 +271,58 @@ struct SettingsRootView: View {
             healthError = (error as? BridgeError)?.errorDescription
                 ?? "Health unavailable."
         }
+    }
+
+    // MARK: M20 laptop power
+
+    private func loadPower() async {
+        guard let client = connectionManager.client else { return }
+        do {
+            powerInfo = try await client.power()
+            powerError = nil
+        } catch {
+            powerError = (error as? BridgeError)?.errorDescription
+                ?? "Power control unavailable."
+        }
+    }
+
+    private func runPower(action: String, delayS: Int?) async {
+        powerAction = nil
+        guard let client = connectionManager.client else { return }
+        do {
+            let result = try await client.powerAction(action: action,
+                                                      delayS: delayS)
+            powerMessage = result.message
+                ?? (result.ok ? "Started: \(action)." : "Power action failed.")
+            if result.ok { Haptics.success() }
+        } catch {
+            powerError = (error as? BridgeError)?.errorDescription
+                ?? error.localizedDescription
+        }
+    }
+
+    private func runPowerCancel() async {
+        guard let client = connectionManager.client else { return }
+        do {
+            let result = try await client.powerCancel()
+            powerMessage = result.message
+                ?? (result.ok ? "Cancelled the pending power action."
+                              : "Nothing to cancel.")
+            Haptics.success()
+        } catch {
+            powerError = (error as? BridgeError)?.errorDescription
+                ?? error.localizedDescription
+        }
+    }
+
+    static func uptimeString(_ seconds: Double) -> String {
+        let total = Int(seconds)
+        let days = total / 86_400
+        let hours = (total % 86_400) / 3_600
+        let minutes = (total % 3_600) / 60
+        if days > 0 { return "\(days)d \(hours)h" }
+        if hours > 0 { return "\(hours)h \(minutes)m" }
+        return "\(minutes)m"
     }
 }
 

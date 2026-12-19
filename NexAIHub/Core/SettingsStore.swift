@@ -84,6 +84,10 @@ final class SettingsStore: ObservableObject {
         static let codeFontSize = "settings.codeFontSize"
         static let sendWithReturn = "settings.sendWithReturn"
         static let accent = "settings.accent"
+        // M20: which laptop events fire a notification.
+        static let alertsServiceState = "settings.alertsServiceState"
+        static let alertsBattery = "settings.alertsBattery"
+        static let alertsSchedules = "settings.alertsSchedules"
     }
 
     private let defaults: UserDefaults
@@ -111,6 +115,17 @@ final class SettingsStore: ObservableObject {
         didSet { defaults.set(accentPreset.rawValue, forKey: Keys.accent) }
     }
 
+    /// M20: laptop event alerts (Settings > Alerts). All on by default.
+    @Published var alertsServiceState: Bool {
+        didSet { defaults.set(alertsServiceState, forKey: Keys.alertsServiceState) }
+    }
+    @Published var alertsBattery: Bool {
+        didSet { defaults.set(alertsBattery, forKey: Keys.alertsBattery) }
+    }
+    @Published var alertsSchedules: Bool {
+        didSet { defaults.set(alertsSchedules, forKey: Keys.alertsSchedules) }
+    }
+
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         themePreference = ThemePreference(rawValue: defaults.string(forKey: Keys.theme) ?? "") ?? .dark
@@ -119,6 +134,9 @@ final class SettingsStore: ObservableObject {
         codeFontSize = defaults.object(forKey: Keys.codeFontSize) as? Double ?? 13
         sendWithReturn = defaults.object(forKey: Keys.sendWithReturn) as? Bool ?? false
         accentPreset = AccentPreset(rawValue: defaults.string(forKey: Keys.accent) ?? "") ?? .cyan
+        alertsServiceState = defaults.object(forKey: Keys.alertsServiceState) as? Bool ?? true
+        alertsBattery = defaults.object(forKey: Keys.alertsBattery) as? Bool ?? true
+        alertsSchedules = defaults.object(forKey: Keys.alertsSchedules) as? Bool ?? true
         Haptics.isEnabled = hapticsEnabled
     }
 }

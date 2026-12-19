@@ -60,6 +60,8 @@ final class CommandStore: ObservableObject {
                                                      timeoutS: command.timeoutS)
             lastResult = result
             lastRunID = id
+            // M20: the bridge records every run; show it right away.
+            await refreshHistory()
             return result.ok
         } catch let err as BridgeError {
             error = err.errorDescription ?? err.localizedDescription
@@ -73,6 +75,138 @@ final class CommandStore: ObservableObject {
     func clearResult() {
         lastResult = nil
         lastRunID = nil
+    }
+
+    // MARK: - M20 management (create/edit/delete, history, schedules)
+
+    /// The most recent saved-command runs (newest first, max 50).
+    @Published private(set) var history: [CommandHistoryEntry] = []
+    @Published private(set) var schedules: [ScheduleInfo] = []
+    @Published private(set) var schedulesError: String?
+    /// True while a create/edit/delete/schedule call is in flight.
+    @Published private(set) var isManaging = false
+
+    /// Best-effort: history/schedule failures must not break the tab.
+    func refreshHistory() async {
+        guard let client = connectionManager.client else { return }
+        do {
+            history = try await client.commandHistory().history
+        } catch {
+            // Keep whatever we had; the commands list is the main surface.
+        }
+    }
+
+    func refreshSchedules() async {
+        guard let client = connectionManager.client else { return }
+        do {
+            let response = try await client.schedules()
+            schedules = response.schedules
+            schedulesError = response.configError
+        } catch let err as BridgeError {
+            schedulesError = err.errorDescription ?? err.localizedDescription
+        } catch {
+            schedulesError = error.localizedDescription
+        }
+    }
+
+    /// Create (draft.existingID == nil) or update one saved command,
+    /// then refresh the list. Throws BridgeError on failure.
+    func save(draft: CommandDraft) async throws {
+        guard let client = connectionManager.client else {
+            throw BridgeError.offline
+        }
+        isManaging = true
+        defer { isManaging = false }
+        let name = draft.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let command = draft.command.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cwd = draft.cwd.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let existingID = draft.existingID {
+            _ = try await client.updateCommand(id: existingID,
+                                               CommandUpdateRequest(
+                                                   name: name,
+                                                   command: command,
+                                                   cwd: cwd.isEmpty ? nil : cwd,
+                                                   timeoutS: draft.timeoutS,
+                                                   confirm: draft.confirm))
+        } else {
+            _ = try await client.createCommand(CommandCreateRequest(
+                name: name,
+                command: command,
+                cwd: cwd.isEmpty ? nil : cwd,
+                timeoutS: draft.timeoutS,
+                confirm: draft.confirm))
+        }
+        await refresh()
+    }
+
+    func remove(id: String) async throws {
+        guard let client = connectionManager.client else {
+            throw BridgeError.offline
+        }
+        isManaging = true
+        defer { isManaging = false }
+        _ = try await client.deleteCommand(id: id)
+        await refresh()
+    }
+
+    func addSchedule(commandId: String, mode: String, everyMinutes: Int?,
+                     at: String?, day: Int?) async throws {
+        guard let client = connectionManager.client else {
+            throw BridgeError.offline
+        }
+        isManaging = true
+        defer { isManaging = false }
+        _ = try await client.createSchedule(ScheduleCreateRequest(
+            commandId: commandId,
+            mode: mode,
+            everyMinutes: everyMinutes,
+            day: day,
+            at: at,
+            enabled: true))
+        await refreshSchedules()
+    }
+
+    func setScheduleEnabled(id: String, enabled: Bool) async throws {
+        guard let client = connectionManager.client else {
+            throw BridgeError.offline
+        }
+        isManaging = true
+        defer { isManaging = false }
+        _ = try await client.toggleSchedule(id: id, enabled: enabled)
+        await refreshSchedules()
+    }
+
+    func removeSchedule(id: String) async throws {
+        guard let client = connectionManager.client else {
+            throw BridgeError.offline
+        }
+        isManaging = true
+        defer { isManaging = false }
+        _ = try await client.deleteSchedule(id: id)
+        await refreshSchedules()
+    }
+}
+
+// MARK: - CommandDraft (M20)
+
+/// Editable copy of a saved command for the editor sheet.
+/// `existingID == nil` means "create a new command".
+struct CommandDraft: Identifiable {
+    var id = UUID()
+    var existingID: String?
+    var name = ""
+    var command = ""
+    var cwd = ""
+    var timeoutS = 30
+    var confirm = true
+
+    init(existing: CommandInfo? = nil) {
+        existingID = existing?.id
+        name = existing?.name ?? ""
+        command = existing?.command ?? ""
+        cwd = existing?.cwd ?? ""
+        timeoutS = existing?.timeoutS ?? 30
+        confirm = existing?.confirm ?? true
     }
 }
 

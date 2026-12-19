@@ -9,6 +9,7 @@ bridge/data/
 bridge/config.json
 bridge/services.json
 bridge/commands.json
+bridge/schedules.json
 .DS_Store
 
 # scratch CI query files

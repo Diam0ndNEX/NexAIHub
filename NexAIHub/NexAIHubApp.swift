@@ -12,6 +12,9 @@ struct NexAIHubApp: App {
     @StateObject private var commandStore: CommandStore
     @StateObject private var modelSpeedStore: ModelSpeedStore
     @StateObject private var emergencyChat: EmergencyChatController
+    /// M20: the live laptop events stream (service/battery/schedule
+    /// alerts). Observes the connection manager's link state itself.
+    @StateObject private var eventsStore: EventsStore
     /// M17: a `nexai://pair?url=&pin=` link waiting for manual connect.
     @State private var pendingLink: PairLink?
     @Environment(\.scenePhase) private var scenePhase
@@ -34,6 +37,8 @@ struct NexAIHubApp: App {
         _modelSpeedStore = StateObject(wrappedValue: ModelSpeedStore(connectionManager: connectionManager))
         _emergencyChat = StateObject(wrappedValue: EmergencyChatController(connectionManager: connectionManager,
                                                                           statsStore: statsStore))
+        _eventsStore = StateObject(wrappedValue: EventsStore(connectionManager: connectionManager,
+                                                             settings: settings))
     }
 
     var body: some Scene {
@@ -49,6 +54,7 @@ struct NexAIHubApp: App {
                 .environmentObject(commandStore)
                 .environmentObject(modelSpeedStore)
                 .environmentObject(emergencyChat)
+                .environmentObject(eventsStore)
                 .preferredColorScheme(settings.themePreference.colorScheme)
                 .onAppear {
                     ActivityLog.shared.log("app launched (Nex AI \(Versioning.appVersionBuild))",

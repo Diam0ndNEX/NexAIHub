@@ -5,7 +5,8 @@ import UIKit
 
 /// The emergency chat: one conversation straight to the model on 8080
 /// through the bridge's job/streaming code. Multi-turn, streaming, t/s
-/// under each reply, "New chat" button, nothing saved long-term. The
+/// under each reply, "New chat" button. M20: the conversation persists
+/// on the phone and survives app restarts; "New chat" clears it. The
 /// thinking-text handling (collapsible reasoning block) is the one the
 /// old chat had.
 struct EmergencyChatView: View {

@@ -1,6 +1,40 @@
 import SwiftUI
 import Charts
 
+// MARK: - StatsChartSeries (M20)
+
+/// Which history series the Stats chart plots (M20: the chart got a
+/// picker — RAM was the only option before).
+enum StatsChartSeries: String, CaseIterable, Identifiable {
+    case ram, cpu, gpuTemp, vramUsed, battery
+    var id: String { rawValue }
+    var shortLabel: String {
+        switch self {
+        case .ram: "RAM"
+        case .cpu: "CPU"
+        case .gpuTemp: "GPU°"
+        case .vramUsed: "VRAM"
+        case .battery: "Batt"
+        }
+    }
+    var unit: String {
+        switch self {
+        case .ram, .vramUsed: "MB"
+        case .cpu, .battery: "%"
+        case .gpuTemp: "°C"
+        }
+    }
+    func value(for sample: SystemSample) -> Double? {
+        switch self {
+        case .ram: sample.ramAvailableMb
+        case .cpu: sample.cpuPct
+        case .gpuTemp: sample.gpu?.tempC
+        case .vramUsed: sample.gpu?.vramUsedMb
+        case .battery: sample.battery?.percent
+        }
+    }
+}
+
 // MARK: - StatsView (M19)
 
 /// The Stats tab: the important laptop numbers big — available RAM
@@ -17,13 +51,16 @@ struct StatsView: View {
     static let ramWarnMb = 1536.0
     static let ramDangerMb = 1024.0
 
+    /// M20: which series the history chart plots.
+    @State private var chartSeries: StatsChartSeries = .ram
+
     var body: some View {
         NavigationStack {
             ScrollView {
                 VStack(spacing: Spacing.md) {
                     batteryBanner
                     systemTiles
-                    ramHistoryChart
+                    historyChart
                     modelSpeedCard
                     generationHistoryCard
                 }
@@ -225,19 +262,28 @@ struct StatsView: View {
 
     // MARK: Charts
 
-    private var ramHistoryChart: some View {
+    /// M20: one chart, five series (RAM/CPU/GPU temp/VRAM/battery),
+    /// selected with a picker. The data is the same 5-minute window.
+    private var historyChart: some View {
         GlassCard {
             VStack(alignment: .leading, spacing: Spacing.sm) {
-                Label("Available RAM (last 5 min)", systemImage: "chart.xyaxis.line")
-                    .font(.headline)
-                let points = systemMonitor.history
-                    .filter { $0.ramAvailableMb != nil }
-                    .map { (date: Date(timeIntervalSince1970: $0.t ?? 0),
-                            value: $0.ramAvailableMb ?? 0) }
+                HStack(spacing: Spacing.sm) {
+                    Label("History (last 5 min)", systemImage: "chart.xyaxis.line")
+                        .font(.headline)
+                    Spacer(minLength: 0)
+                    Picker("Series", selection: $chartSeries) {
+                        ForEach(StatsChartSeries.allCases) { series in
+                            Text(series.shortLabel).tag(series)
+                        }
+                    }
+                    .pickerStyle(.menu)
+                    .labelsHidden()
+                }
+                let points = chartPoints
                 if points.count >= 2 {
                     Chart(points, id: \.date) { point in
                         LineMark(x: .value("Time", point.date),
-                                 y: .value("MB", point.value))
+                                 y: .value(chartSeries.unit, point.value))
                             .foregroundStyle(Theme.accentCyan)
                     }
                     .chartYAxis { AxisMarks(position: .trailing) }
@@ -248,6 +294,14 @@ struct StatsView: View {
                         .foregroundStyle(.tertiary)
                 }
             }
+        }
+    }
+
+    private var chartPoints: [(date: Date, value: Double)] {
+        systemMonitor.history.compactMap { sample in
+            guard let value = chartSeries.value(for: sample) else { return nil }
+            return (date: Date(timeIntervalSince1970: sample.t ?? 0),
+                    value: value)
         }
     }
 

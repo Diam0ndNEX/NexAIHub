@@ -13,24 +13,30 @@ from __future__ import annotations
 import hmac
 import json
 import os
+import queue
 import re
 import subprocess
 import sys
 import threading
 import time
+from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from . import VERSION
-from .commands import load_commands, run_shell
+from .commands import (_validated_entry, create_command, delete_command,
+                       load_commands, run_shell, update_command)
 from .config import config_path, default_data_dir, load as load_config, save as save_config
 from .engine import make_engine
+from .events import EventHub, Watcher
 from .health import diagnose
 from .jobs import JobManager
 from .keepawake import KeepAwake
 from .modelspeed import SpeedMonitor
 from .netinfo import NetInfo
 from .pin import PinManager
+from .power import cancel_power, run_power, system_uptime_s
 from .ratelimit import RateLimiter
+from .scheduler import Scheduler
 from .services import ServiceConflict, ServiceManager
 from .store import Store
 from .sysinfo import Sampler
@@ -46,6 +52,11 @@ class ApiError(Exception):
 
 
 _BRIDGE_SERVICE_ID = "bridge"
+
+# M20: one server-sent event frame (the events stream, BRIDGE_API.md §15).
+def _sse(event: str, payload: dict) -> str:
+    return "event: %s\ndata: %s\n\n" % (event,
+                                        json.dumps(payload, ensure_ascii=False))
 
 
 class Bridge:
@@ -75,6 +86,18 @@ class Bridge:
         # M19: services, model speed from the Basalt log.
         self.services = ServiceManager(cfg_dir, printer=self._print)
         self.speed = SpeedMonitor(self._speed_log_path)
+        # M20: live events (services watcher + battery thresholds),
+        # laptop power actions, scheduled commands, command run history.
+        self.events = EventHub()
+        self.watcher = Watcher(
+            services_provider=lambda:
+                self.services.list_public().get("services", []),
+            battery_provider=lambda:
+                (self.sampler.latest() or {}).get("battery"),
+            hub=self.events)
+        self.scheduler = Scheduler(self.cfg_dir, hub=self.events,
+                                   printer=self._print)
+        self._command_history: deque = deque(maxlen=50)
         self._pin_timer = None
         self._exiting = False
 
@@ -106,6 +129,8 @@ class Bridge:
         self.netinfo.start()
         self.keepawake.start()
         self.speed.start()
+        self.watcher.start()
+        self.scheduler.start()
         self._pin_timer = threading.Thread(target=self._pin_loop,
                                            name="nex-pin", daemon=True)
         self._pin_timer.start()
@@ -120,6 +145,8 @@ class Bridge:
         self.netinfo.stop()
         self.keepawake.stop()
         self.speed.stop()
+        self.watcher.stop()
+        self.scheduler.stop()
 
     # ------------------------------------------------------------------ pair
 
@@ -268,10 +295,9 @@ class Bridge:
 
     def commands_list(self) -> dict:
         commands, error = load_commands(self.cfg_dir)
-        return {"commands": [{"id": c["id"], "name": c["name"],
-                              "confirm": c["confirm"],
-                              "timeout_s": c["timeout_s"]}
-                             for c in commands],
+        # M20: the public shape now carries command/cwd so the phone can
+        # edit commands (BRIDGE_API.md section 7).
+        return {"commands": [_validated_entry(c) for c in commands],
                 "config_error": error}
 
     def command_run(self, command_id: str, timeout_s=None) -> dict:
@@ -293,7 +319,112 @@ class Bridge:
                        " TIMED OUT" if result["timed_out"] else ""))
         result["name"] = defn["name"]
         result["id"] = defn["id"]
+        # M20: run history (id + exit code + a short output head only —
+        # the full output never leaves the laptop outside the run itself).
+        self._command_history.appendleft({
+            "id": defn["id"], "name": defn["name"], "at": time.time(),
+            "ok": bool(result["ok"]), "exit_code": result["exit_code"],
+            "seconds": result["seconds"],
+            "output_head": (result["output"] or "")[:300]})
         return result
+
+    # ------------------------------------------------------------ M20: power
+
+    def power_info(self) -> dict:
+        return {"system_uptime_s": system_uptime_s(),
+                "supported": os.name == "nt",
+                "actions": ["sleep", "restart", "shutdown"]}
+
+    def power_action(self, body: dict) -> dict:
+        if not isinstance(body, dict):
+            raise ApiError(400, "bad_request", "body must be an object")
+        action = str(body.get("action") or "").strip().lower()
+        if action not in ("sleep", "restart", "shutdown"):
+            raise ApiError(400, "bad_request",
+                           "action must be sleep, restart or shutdown")
+        delay_s = body.get("delay_s")
+        try:
+            delay_s = int(delay_s) if delay_s is not None else 0
+        except (TypeError, ValueError):
+            delay_s = 0
+        return run_power(action, delay_s, dry_run=bool(body.get("dry_run")))
+
+    def power_cancel(self, body: dict) -> dict:
+        if not isinstance(body, dict):
+            body = {}
+        return cancel_power(dry_run=bool(body.get("dry_run")))
+
+    # ------------------------------------------------- M20: command management
+
+    def commands_history(self) -> dict:
+        return {"history": list(self._command_history)}
+
+    def command_create(self, body: dict) -> dict:
+        try:
+            return create_command(self.cfg_dir, body)
+        except ValueError as exc:
+            raise ApiError(400, "bad_request", str(exc))
+
+    def command_update(self, command_id: str, body: dict) -> dict:
+        try:
+            return update_command(self.cfg_dir, command_id, body)
+        except ValueError as exc:
+            raise ApiError(400, "bad_request", str(exc))
+        except KeyError:
+            raise ApiError(404, "not_found",
+                           "no such command: %s" % command_id)
+
+    def command_delete(self, command_id: str) -> dict:
+        try:
+            removed = delete_command(self.cfg_dir, command_id)
+        except ValueError as exc:
+            raise ApiError(400, "bad_request", str(exc))
+        except KeyError:
+            raise ApiError(404, "not_found",
+                           "no such command: %s" % command_id)
+        return {"ok": True, "removed": removed}
+
+    # ----------------------------------------------------- M20: schedules
+
+    def schedules_list(self) -> dict:
+        return self.scheduler.list_schedules()
+
+    def schedules_create(self, body: dict) -> dict:
+        try:
+            return self.scheduler.create(body)
+        except ValueError as exc:
+            raise ApiError(400, "bad_request", str(exc))
+
+    def schedules_toggle(self, schedule_id: str, body: dict) -> dict:
+        if not isinstance(body, dict):
+            body = {}
+        try:
+            return self.scheduler.toggle(schedule_id,
+                                         bool(body.get("enabled")))
+        except KeyError:
+            raise ApiError(404, "not_found",
+                           "no such schedule: %s" % schedule_id)
+        except ValueError as exc:
+            raise ApiError(400, "bad_request", str(exc))
+
+    def schedules_delete(self, schedule_id: str) -> dict:
+        try:
+            removed = self.scheduler.delete(schedule_id)
+        except KeyError:
+            raise ApiError(404, "not_found",
+                           "no such schedule: %s" % schedule_id)
+        return {"ok": True, "removed": removed}
+
+    # ------------------------------------------------------- M20: events
+
+    def events_snapshot(self) -> dict:
+        """The state a fresh /v1/events subscriber needs to prime itself."""
+        services = self.services_list()["services"]
+        sample = self.sampler.latest() or {}
+        return {"services": [{"id": s.get("id"), "name": s.get("name"),
+                              "running": bool(s.get("running")),
+                              "pid": s.get("pid")} for s in services],
+                "battery": sample.get("battery")}
 
     def terminal(self, body: dict) -> dict:
         if not self.cfg.get("terminal_enabled"):
@@ -570,6 +701,42 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json(200, bridge.command_run(
                 path[len("/v1/commands/"):-len("/run")],
                 self.read_body().get("timeout_s")))
+        # ------------------------------------------------ commands (M20)
+        elif method == "GET" and path == "/v1/commands/history":
+            self.send_json(200, bridge.commands_history())
+        elif method == "POST" and path == "/v1/commands":
+            self.send_json(201, {"command": bridge.command_create(self.read_body())})
+        elif method == "PUT" and path.startswith("/v1/commands/") \
+                and not path.endswith("/run"):
+            self.send_json(200, {"command": bridge.command_update(
+                path[len("/v1/commands/"):], self.read_body())})
+        elif method == "DELETE" and path.startswith("/v1/commands/") \
+                and not path.endswith("/run"):
+            self.send_json(200, bridge.command_delete(
+                path[len("/v1/commands/"):]))
+        # -------------------------------------------- power (M20)
+        elif method == "GET" and path == "/v1/power":
+            self.send_json(200, bridge.power_info())
+        elif method == "POST" and path == "/v1/power":
+            self.send_json(200, bridge.power_action(self.read_body()))
+        elif method == "POST" and path == "/v1/power/cancel":
+            self.send_json(200, bridge.power_cancel(self.read_body()))
+        # ------------------------------------------ schedules (M20)
+        elif method == "GET" and path == "/v1/schedules":
+            self.send_json(200, bridge.schedules_list())
+        elif method == "POST" and path == "/v1/schedules":
+            self.send_json(201, {"schedule": bridge.schedules_create(self.read_body())})
+        elif method == "POST" and path.startswith("/v1/schedules/") \
+                and path.endswith("/toggle"):
+            self.send_json(200, {"schedule": bridge.schedules_toggle(
+                path[len("/v1/schedules/"):-len("/toggle")],
+                self.read_body())})
+        elif method == "DELETE" and path.startswith("/v1/schedules/"):
+            self.send_json(200, bridge.schedules_delete(
+                path[len("/v1/schedules/"):]))
+        # -------------------------------------------- events (M20)
+        elif method == "GET" and path == "/v1/events":
+            self._route_events(bridge)
         # -------------------------------------------- terminal (M19)
         elif method == "POST" and path == "/v1/terminal":
             self.send_json(200, bridge.terminal(self.read_body()))
@@ -605,6 +772,39 @@ class Handler(BaseHTTPRequestHandler):
                               "port": exc.target.port})
             return
         self.send_json(200, result)
+
+    def _route_events(self, bridge: Bridge) -> None:
+        """M20: GET /v1/events — the live stream (BRIDGE_API.md §15).
+
+        Sends the snapshot frame immediately (the app needs no extra
+        request to prime its state), then each published event as it
+        arrives. A ``: ping`` comment goes out whenever the queue has
+        been idle for the ping interval, so intermediaries never time
+        the connection out. Ends when the client disconnects.
+        """
+        sub_id, q = bridge.events.subscribe()
+        ping_every = 20.0
+
+        def generate():
+            try:
+                yield _sse("snapshot", bridge.events_snapshot())
+                last_ping = time.time()
+                while True:
+                    try:
+                        item = q.get(timeout=1.0)
+                    except queue.Empty:
+                        item = None
+                    if item is not None:
+                        yield _sse(item["event"], item["data"])
+                        last_ping = time.time()
+                        continue
+                    if time.time() - last_ping >= ping_every:
+                        yield ": ping\n\n"
+                        last_ping = time.time()
+            finally:
+                bridge.events.unsubscribe(sub_id)
+
+        self.send_sse(generate())
 
     def _route_ping(self, bridge: Bridge) -> None:
         self.send_json(200, {"app": "nex-bridge", "version": VERSION,

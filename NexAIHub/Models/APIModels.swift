@@ -175,6 +175,11 @@ struct ServiceActionResult: Codable, Hashable {
 struct CommandInfo: Codable, Hashable, Identifiable {
     var id: String
     var name: String
+    /// M20: the command text (and working directory) travel with the
+    /// list so the phone can edit commands (BRIDGE_API.md section 7).
+    /// Optional so a pre-M20 bridge still decodes.
+    var command: String?
+    var cwd: String?
     var confirm: Bool
     var timeoutS: Int
 }
@@ -345,4 +350,187 @@ struct BridgeErrorResponse: Codable, Hashable {
 
 struct OkResponse: Codable, Hashable {
     var ok: Bool
+}
+
+// MARK: - Command management (M20)
+
+/// Body of POST /v1/commands. `id` is optional (slugified from the
+/// name); duplicate ids get a -2 suffix on the laptop.
+struct CommandCreateRequest: Encodable {
+    var name: String
+    var command: String
+    var id: String?
+    var cwd: String?
+    var timeoutS: Int?
+    var confirm: Bool?
+}
+
+/// Body of PUT /v1/commands/{id}: every field optional, only the
+/// provided ones change.
+struct CommandUpdateRequest: Encodable {
+    var name: String?
+    var command: String?
+    var cwd: String?
+    var timeoutS: Int?
+    var confirm: Bool?
+}
+
+/// {"command": {...}} wrapper of POST/PUT /v1/commands.
+struct CommandResponse: Codable, Hashable {
+    var command: CommandInfo
+}
+
+struct CommandRemovedResponse: Codable, Hashable {
+    var ok: Bool
+    var removed: String
+}
+
+/// One recent saved-command run (GET /v1/commands/history, newest
+/// first, max 50). Only a short output head travels to the phone.
+struct CommandHistoryEntry: Codable, Hashable, Identifiable {
+    var id: String
+    var name: String
+    var at: Double
+    var ok: Bool
+    var exitCode: Int?
+    var seconds: Double?
+    var outputHead: String?
+
+    /// The wire `id` is the command id (not unique); ForEach keys on this.
+    var entryId: String { "\(id)-\(Int(at))" }
+}
+
+struct CommandHistoryResponse: Codable, Hashable {
+    var history: [CommandHistoryEntry]
+}
+
+// MARK: - Laptop power (M20)
+
+struct PowerInfo: Codable, Hashable {
+    var systemUptimeS: Double?
+    var supported: Bool
+    var actions: [String]
+}
+
+struct PowerRequest: Encodable {
+    var action: String
+    var delayS: Int?
+    var dryRun: Bool?
+}
+
+struct PowerCancelRequest: Encodable {
+    var dryRun: Bool
+}
+
+/// Answer of POST /v1/power and /v1/power/cancel. `ok` false carries
+/// the reason in `message` (unknown action, nothing to cancel, ...).
+struct PowerResult: Codable, Hashable {
+    var ok: Bool
+    var dryRun: Bool?
+    var action: String?
+    var command: String?
+    var message: String?
+    var exitCode: Int?
+}
+
+// MARK: - Schedules (M20)
+
+struct ScheduleInfo: Codable, Hashable, Identifiable {
+    var id: String
+    var commandId: String
+    /// Resolved on the laptop; null when the command was deleted.
+    var commandName: String?
+    /// "interval", "daily" or "weekly".
+    var mode: String
+    var everyMinutes: Int?
+    /// 0 (Sunday) .. 6 (Saturday) for weekly schedules.
+    var day: Int?
+    /// "HH:MM" (24 h) for daily/weekly schedules.
+    var at: String?
+    var enabled: Bool
+    var lastRun: Double?
+    var lastOk: Bool?
+    var lastExit: Int?
+    var nextRun: Double?
+    var missingCommand: Bool?
+}
+
+struct ScheduleListResponse: Codable, Hashable {
+    var schedules: [ScheduleInfo]
+    var configError: String?
+}
+
+struct ScheduleCreateRequest: Encodable {
+    var commandId: String
+    var mode: String
+    var everyMinutes: Int?
+    var day: Int?
+    var at: String?
+    var enabled: Bool?
+}
+
+struct ScheduleToggleRequest: Encodable {
+    var enabled: Bool
+}
+
+/// {"schedule": {...}} wrapper of POST /v1/schedules and .../toggle.
+struct ScheduleResponse: Codable, Hashable {
+    var schedule: ScheduleInfo
+}
+
+struct ScheduleRemovedResponse: Codable, Hashable {
+    var ok: Bool
+    var removed: String
+}
+
+// MARK: - Events stream (M20)
+
+/// One service in the /v1/events snapshot (slimmer than ServiceInfo).
+struct EventServiceState: Codable, Hashable {
+    var id: String
+    var name: String
+    var running: Bool
+    var pid: Int?
+}
+
+/// The first frame of GET /v1/events: everything the app needs to
+/// prime its state without extra requests.
+struct EventSnapshot: Codable, Hashable {
+    var services: [EventServiceState]
+    var battery: BatterySample?
+}
+
+/// A watched service changed its running state.
+struct ServiceStateEvent: Codable, Hashable {
+    var id: String
+    var name: String
+    var running: Bool
+    var pid: Int?
+}
+
+/// A battery threshold crossing. `why` is one of "plugged_in",
+/// "on_battery", "low_battery", "charging_resumed".
+struct BatteryEvent: Codable, Hashable {
+    var percent: Double?
+    var charging: Bool?
+    var onAc: Bool?
+    var why: String
+}
+
+/// A scheduled command finished on the laptop.
+struct ScheduleRunEvent: Codable, Hashable {
+    var id: String
+    var commandId: String
+    var commandName: String?
+    var ok: Bool
+    var exitCode: Int?
+    var seconds: Double?
+}
+
+/// One frame of the /v1/events stream (BRIDGE_API.md section 15).
+enum BridgeEvent: Equatable {
+    case snapshot(EventSnapshot)
+    case serviceState(ServiceStateEvent)
+    case battery(BatteryEvent)
+    case scheduleRun(ScheduleRunEvent)
 }
