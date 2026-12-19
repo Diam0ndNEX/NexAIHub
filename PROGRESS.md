@@ -392,6 +392,20 @@ LAN scan finding 0 bridges is accepted as expected behaviour. The only
 connect path is the tailnet address from ops\pin.ps1 (manual connect:
 host legion15ahp10.tail625cd0.ts.net, port 8443, HTTPS on).
 
+**Fix 2.0.2 (2026-12-19, same day):** the owner's first real pairing
+SUCCEEDED on 2.0.1 (the BAD URL fix works: probes/pair reach the
+bridge over tailnet https; LAN scan still 0, expected) — but the app
+never left the onboarding screen. Two bugs: (1) ManualConnectView's
+success path called onDone(), which for the onboarding sheet only
+closed the sheet and never flipped onboarding.done; (2) RootView's
+gate required onboardingDone AND a stored connection. Fixes: manual
+pairing now sets onboarding.done itself, and the gate treats a stored
+connection as onboarding done (connections are only ever created by
+pairing — verified ConnectionManager never seeds one). The owner's
+existing pairing therefore lands straight in the app on 2.0.2. Also
+noted for the user: plain HTTP to the 8443 Tailscale port answers
+400 (the TLS proxy), HTTPS must be on.
+
 ## Known problems / notes
 - CI workflows trigger on push to `main` only; we work on `main` now (user
   allowed commits there), so pushes trigger CI normally.

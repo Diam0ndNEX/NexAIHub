@@ -85,7 +85,11 @@ struct RootView: View {
 
     var body: some View {
         Group {
-            if onboardingDone && !connectionManager.connections.isEmpty {
+            // A stored connection means the user paired at least once —
+            // that IS onboarding done, even if the flag was never flipped
+            // (manual connect on 2.0.1 paired but left the flag false, so
+            // the app never left the onboarding screen).
+            if onboardingDone || !connectionManager.connections.isEmpty {
                 MainTabView()
             } else {
                 OnboardingFlowView(onFinished: { onboardingDone = true })

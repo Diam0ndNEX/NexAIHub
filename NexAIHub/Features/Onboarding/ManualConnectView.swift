@@ -210,6 +210,10 @@ struct ManualConnectView: View {
                                             endpoints: endpoints,
                                             token: finalToken)
             ActivityLog.shared.log("manual connect: SUCCESS — paired as \"\(resolvedName)\"", level: "app")
+            // Manual pairing IS onboarding finishing — without this the
+            // app sat on the onboarding screen forever after a successful
+            // manual connect (the sheet's onDone only closed the sheet).
+            UserDefaults.standard.set(true, forKey: "onboarding.done")
             Haptics.success()
             onDone()
         } catch {

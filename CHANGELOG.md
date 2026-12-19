@@ -4,6 +4,17 @@ Plain lines for you as the user — newest version first. This same file
 is bundled into the app: Settings > What's new shows it, and after an
 update the newest entry is shown once on first launch.
 
+## 2.0.2 - 2026-12-19
+
+- Fixed: after a successful manual connect the app stayed on the
+  onboarding screen ("it said it worked but nothing changed"). Manual
+  pairing now finishes onboarding, and a stored connection is treated
+  as onboarding done — so your existing pairing takes you straight to
+  the Services screen with this build, no re-pairing needed.
+- Note: connect with HTTPS on. Plain HTTP to the Tailscale port
+  (8443) answers "HTTP 400" — that is the Tailscale proxy, not the
+  bridge.
+
 ## 2.0.1 - 2026-12-19
 
 - Fixed: every connection attempt failed with "BAD URL" before reaching
