@@ -244,7 +244,10 @@ struct BridgeClient {
     /// Runs a saved command by id — the command text never leaves the
     /// laptop. The optional timeout overrides the command's own one.
     func runCommand(id: String, timeoutS: Int? = nil) async throws -> ShellResult {
-        let requestBody = try timeoutS.map { body(CommandRunRequest(timeoutS: $0)) }
+        var requestBody: Data?
+        if let timeoutS {
+            requestBody = try body(CommandRunRequest(timeoutS: timeoutS))
+        }
         // The command itself can run up to its timeout (max 600 s); give
         // the HTTP request headroom on top of that.
         let override = TimeInterval((timeoutS ?? 60) + 20)
