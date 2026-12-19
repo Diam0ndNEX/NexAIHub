@@ -357,18 +357,19 @@
     rides the CI run number (CURRENT_PROJECT_VERSION override in both
     workflows), CHANGELOG.md bundled as a resource and parsed in-app.
   - Tests: bridge suite rewritten for M19 — 124 checks ALL GREEN (run
-    twice); Swift parse gate clean over app + tests; old test files for
-    removed features deleted.
+    three times); Swift: 78 tests 0 failures in CI; old test files for
+    removed features deleted. CI green on b7ec0ef (Build IPA + Tests).
   - Safety rule honoured: nothing real was started/stopped/restarted
     (Basalt, llama-server, gateway, saved commands) — all testing used
     fake services on spare ports and --fake-llm.
 
 ## Current milestone / Next step
-M19 code complete; bridge suite green (124 checks). Awaiting the CI
-[test] run on the M19 commit; then the owner tests the real buttons
-(Services start/stop/restart, commands, terminal, emergency chat) and
-the first real pairing with the new app build. Option B (VS Code tunnel
-in a WKWebView) stays deferred per docs/code-section-design.md.
+M19 complete. CI green on b7ec0ef: Build IPA SUCCESS, Tests SUCCESS
+(78 Swift tests, 0 failures; bridge suite 124 checks ALL GREEN, run
+three times). Next: the owner tests the real buttons (Services
+start/stop/restart, commands, terminal, emergency chat) and the first
+real pairing with the new app build. Option B (VS Code tunnel in a
+WKWebView) stays deferred per docs/code-section-design.md.
 
 ## Known problems / notes
 - CI workflows trigger on push to `main` only; we work on `main` now (user
