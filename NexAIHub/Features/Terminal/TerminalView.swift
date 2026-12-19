@@ -147,9 +147,18 @@ struct TerminalView: View {
                             .autocorrectionDisabled()
                             .textInputAutocapitalization(.never)
                             // M21 phase 2: up/down arrow history with a
-                            // hardware keyboard.
+                            // hardware keyboard. (MoveCommandDirection
+                            // cannot be NAMED on iOS, so the movement
+                            // is mapped inside the closure.)
                             .onMoveCommand { movement in
-                                moveHistory(movement)
+                                switch movement {
+                                case .up, .left:
+                                    moveHistory(up: true)
+                                case .down, .right:
+                                    moveHistory(up: false)
+                                @unknown default:
+                                    break
+                                }
                             }
                         HStack {
                             Stepper("Timeout \(timeoutS) s",
@@ -342,14 +351,13 @@ struct TerminalView: View {
         }
     }
 
-    private func moveHistory(_ movement: MoveCommandDirection) {
+    private func moveHistory(up: Bool) {
         guard !history.isEmpty else { return }
-        switch movement {
-        case .up, .left:
+        if up {
             let next = (historyIndex ?? history.count) - 1
             historyIndex = max(0, min(next, history.count - 1))
             command = history[historyIndex!]
-        case .down, .right:
+        } else {
             guard let index = historyIndex else { return }
             if index >= history.count - 1 {
                 historyIndex = nil
@@ -358,8 +366,6 @@ struct TerminalView: View {
                 historyIndex = index + 1
                 command = history[historyIndex]
             }
-        @unknown default:
-            break
         }
     }
 
