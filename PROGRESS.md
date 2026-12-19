@@ -386,10 +386,11 @@ laptop: bridge listens on 127.0.0.1:8765 only; tailscale serve listens
 on 100.102.50.126:8443 (tailnet interface, NOT the 10.0.0.x LAN), so
 the LAN scan finding 0 bridges is expected with the loopback bind —
 the working address is https://legion15ahp10.tail625cd0.ts.net:8443
-(public_url is set in bridge/config.json). Open question for the
-owner: keep loopback+tailnet (strictest, matches "Tailscale only") or
-set bind_host 0.0.0.0 so the LAN scan works at home (still token+PIN,
-LAN-only, may need a Windows Firewall rule for python).
+(public_url is set in bridge/config.json). Decision (owner, 2026-12-19):
+KEEP loopback + tailnet — bind_host stays 127.0.0.1, no 0.0.0.0; the
+LAN scan finding 0 bridges is accepted as expected behaviour. The only
+connect path is the tailnet address from ops\pin.ps1 (manual connect:
+host legion15ahp10.tail625cd0.ts.net, port 8443, HTTPS on).
 
 ## Known problems / notes
 - CI workflows trigger on push to `main` only; we work on `main` now (user
