@@ -406,6 +406,19 @@ existing pairing therefore lands straight in the app on 2.0.2. Also
 noted for the user: plain HTTP to the 8443 Tailscale port answers
 400 (the TLS proxy), HTTPS must be on.
 
+**2.0.2 continued (same day):** the "bridge is outdated" warning was
+legitimate — the running bridge process was from the day before
+(1.0.0, pre-M19; FOUR stale processes had accumulated). Stopped all,
+started fresh via the ops scripts (single PID, reports 2.0.2; M19
+routes verified live: /v1/services 200, /v1/commands 200, terminal
+403-when-off). Bridge VERSION bumped to 2.0.2 to align with the app
+release train; test_bridge.py version checks are now dynamic
+(bridge_version()) so future bumps can't break the suite. Removed the
+redundant "bridge" entry from services.example.json — the bridge
+inserts its own card, so the owner saw two bridge cards. Note:
+services.json/commands.json do not exist yet; the bridge falls back
+to the examples with a config note (by design).
+
 ## Known problems / notes
 - CI workflows trigger on push to `main` only; we work on `main` now (user
   allowed commits there), so pushes trigger CI normally.

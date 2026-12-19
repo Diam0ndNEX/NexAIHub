@@ -17,7 +17,11 @@
     "",
     "Two services with the same port conflict (Basalt and llama-server",
     "both use 8080): starting one while the other runs offers to stop it.",
-    "Give port-sharing services a \"process\" (e.g. basalt vs llama-server): the bridge then checks port AND process name, so a card never claims running just because the other one holds the port."
+    "Give port-sharing services a \"process\" (e.g. basalt vs llama-server): the bridge then checks port AND process name, so a card never claims running just because the other one holds the port.",
+    "",
+    "The bridge's own card (Nex Bridge) is always shown — the bridge",
+    "inserts it itself. Do NOT add an entry with id \"bridge\"; you would",
+    "get two bridge cards."
   ],
   "services": [
     {
@@ -75,10 +79,6 @@
         "command": "net stop Tailscale"
       },
       "stop_warning": "Stopping Tailscale cuts the phone off when you are away from the LAN."
-    },
-    {
-      "id": "bridge",
-      "_note": "The bridge itself is always shown as a card (running, pid, uptime). Stop exits it; Restart spawns a fresh hidden copy."
     }
   ]
 }

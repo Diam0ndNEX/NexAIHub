@@ -14,6 +14,9 @@ update the newest entry is shown once on first launch.
 - Note: connect with HTTPS on. Plain HTTP to the Tailscale port
   (8443) answers "HTTP 400" — that is the Tailscale proxy, not the
   bridge.
+- The bridge now reports the same version as the app (2.0.2), so the
+  "bridge is outdated" warning goes away — the bridge on the laptop
+  had to be restarted once to pick this up (done: ops\start-bridge.ps1).
 
 ## 2.0.1 - 2026-12-19
 

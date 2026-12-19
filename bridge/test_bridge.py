@@ -45,6 +45,15 @@ PORT = free_port()
 BASE = "http://127.0.0.1:%d" % PORT
 
 
+def bridge_version() -> str:
+    """The version the bridge package itself declares — the HTTP checks
+    compare against this instead of hardcoding, so version bumps do not
+    break the suite."""
+    sys.path.insert(0, "bridge")
+    from nexbridge import VERSION
+    return VERSION
+
+
 def unit_tests() -> None:
     """In-process checks for pure bridge logic (no server needed)."""
     sys.path.insert(0, "bridge")
@@ -662,8 +671,8 @@ def main() -> int:
 
         status_code, ping = call("GET", "/ping")
         check("GET /ping", status_code == 200 and ping.get("app") == "nex-bridge")
-        check("/ping reports version 2.0.0",
-              ping.get("version") == "2.0.0", str(ping.get("version")))
+        check("/ping reports the package version",
+              ping.get("version") == bridge_version(), str(ping.get("version")))
 
         status_code, bad = call("GET", "/v1/status")
         check("GET /v1/status without token -> 401",
@@ -684,7 +693,8 @@ def main() -> int:
         # --- status (M19 fields) ----------------------------------------
         status_code, st = call("GET", "/v1/status", token)
         check("GET /v1/status", status_code == 200 and st.get("fake") is True)
-        check("status version is 2.0.0", st.get("version") == "2.0.0",
+        check("status version is the package version",
+              st.get("version") == bridge_version(),
               str(st.get("version")))
         check("status carries terminal_enabled (off)",
               st.get("terminal_enabled") is False, str(st.get("terminal_enabled")))
@@ -975,7 +985,7 @@ def main() -> int:
         check("bridge is back after its self-restart", back)
         status_code, st = call("GET", "/v1/status", token)
         check("token survives the self-restart too",
-              status_code == 200 and st.get("version") == "2.0.0")
+              status_code == 200 and st.get("version") == bridge_version())
         try:
             code, payload = call("GET", "/v1/services", token, timeout=5)
             if code == 200:
