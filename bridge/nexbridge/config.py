@@ -55,12 +55,23 @@ def default_config() -> dict:
         "keep_awake_when_connected": True,
         # M19: the free terminal is off until the owner turns it on.
         "terminal_enabled": False,
+        # M21 bug 1: creating/editing saved commands from the phone
+        # needs the terminal switch OR this dedicated switch (both off
+        # by default). Running EXISTING saved commands stays allowed
+        # either way. Set this to true to allow editing without
+        # opening the free terminal.
+        "commands_editable": False,
         # M19: model key the emergency chat uses when the app does not
         # name one. Empty = the model server's first model.
         "chat_model": "",
         # M19: Basalt log to read model speed (pp/tg/acc) from. Empty =
         # take the log path from services.json (the "basalt" service).
         "basalt_log": "",
+        # M21 bug 8: Basalt's JSON stats endpoint (GET /metrics) is the
+        # primary model-speed source — it works whether the bridge or
+        # the owner's "Start Basalt.bat" started Basalt. Empty = derive
+        # it from llamacpp_url (http://127.0.0.1:8080/v1 -> /metrics).
+        "basalt_metrics_url": "",
     }
 
 

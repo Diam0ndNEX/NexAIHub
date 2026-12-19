@@ -36,6 +36,7 @@ struct CommandsView: View {
                         } label: {
                             Label("New command…", systemImage: "plus")
                         }
+                        .disabled(!commandStore.canEdit)
                         Button {
                             showScheduleEditor = true
                         } label: {
@@ -99,6 +100,18 @@ struct CommandsView: View {
                             .foregroundStyle(Theme.warning)
                     }
                 }
+                if !commandStore.canEdit {
+                    // M21 bug 1: the laptop-side gate, explained.
+                    GlassCard {
+                        Label {
+                            Text("Command editing is off on the laptop. Turning the terminal off also turns command editing off — running saved commands still works. Set \"commands_editable\": true in bridge/config.json (and restart the bridge) to allow editing without the terminal.")
+                                .font(.footnote)
+                        } icon: {
+                            Image(systemName: "lock")
+                        }
+                        .foregroundStyle(Theme.warning)
+                    }
+                }
                 buttonsSection
                 if let result = commandStore.lastResult,
                    let runID = commandStore.lastRunID,
@@ -124,8 +137,10 @@ struct CommandsView: View {
                 EmptyStateView(
                     systemImage: "scroll",
                     title: "No commands yet",
-                    message: "Add commands to commands.json on the laptop (see commands.example.json), or create one from here.",
-                    actionTitle: "New command",
+                    message: commandStore.canEdit
+                        ? "Add commands to commands.json on the laptop (see commands.example.json), or create one from here."
+                        : "Add commands to commands.json on the laptop (see commands.example.json). Command editing is off on the laptop — see the note above.",
+                    actionTitle: commandStore.canEdit ? "New command" : nil,
                     action: { editorDraft = CommandDraft() })
             } else {
                 LazyVStack(spacing: Spacing.sm) {
@@ -139,10 +154,14 @@ struct CommandsView: View {
                                               Task { await commandStore.run(id: command.id) }
                                           }
                                       },
-                                      onEdit: {
+                                      // M21 bug 1: no edit/delete when
+                                      // the laptop gate is off.
+                                      onEdit: commandStore.canEdit ? {
                                           editorDraft = CommandDraft(existing: command)
-                                      },
-                                      onDelete: { deletingCommand = command })
+                                      } : nil,
+                                      onDelete: commandStore.canEdit ? {
+                                          deletingCommand = command
+                                      } : nil)
                     }
                 }
             }

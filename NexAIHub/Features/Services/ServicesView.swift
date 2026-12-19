@@ -108,12 +108,19 @@ struct ServicesView: View {
                                 Task { await serviceStore.perform(id: service.id,
                                                                   action: action) }
                             } else {
+                                let warning = action == "stop"
+                                    ? service.stopWarning
+                                    : service.restartWarning
                                 confirming = ConfirmAction(
                                     serviceID: service.id,
                                     serviceName: service.name,
                                     action: action,
-                                    warning: action == "stop"
-                                        ? service.stopWarning : service.restartWarning)
+                                    // Empty warnings fall back to the
+                                    // default wording (M21: the bridge
+                                    // card has no restart warning of
+                                    // its own).
+                                    warning: (warning?.isEmpty == false)
+                                        ? warning : nil)
                             }
                         })
                 }
@@ -152,11 +159,50 @@ private extension String {
 
 // MARK: - ServiceCardView
 
+/// M21: cards show the real state (stopped / starting / loading /
+/// ready / crashed) with the elapsed time while a service is coming
+/// up, the health details of services that answer a health_url
+/// (Basalt's model + context), a note from the last action, and only
+/// the buttons the bridge says this card allows (status-only cards
+/// like Tailscale get none; the bridge card gets "Restart bridge").
 private struct ServiceCardView: View {
     let service: ServiceInfo
     let busy: Bool
     @Binding var showLog: Bool
     let onAction: (String) -> Void
+
+    private var stateKey: String {
+        service.state ?? (service.running ? "ready" : "stopped")
+    }
+
+    private var statePill: (text: String, systemImage: String, tint: Color) {
+        let elapsed = service.stateElapsedS
+            .map { " \(Self.uptimeString($0))" } ?? ""
+        switch stateKey {
+        case "loading":
+            return ("Loading…\(elapsed)", "hourglass", Theme.info)
+        case "starting":
+            return ("Starting…\(elapsed)", "hourglass", Theme.info)
+        case "crashed":
+            return ("Crashed\(elapsed)", "exclamationmark.triangle.fill",
+                    Theme.danger)
+        case "ready":
+            return service.running
+                ? ("Ready", "checkmark.circle.fill", Theme.success)
+                : ("Ready", "checkmark.circle", Theme.success)
+        default:
+            return ("Stopped", "stop.circle", Color.secondary)
+        }
+    }
+
+    /// M21 bug 7: which buttons this card offers. A pre-M21 bridge
+    /// (no "actions" key) keeps the old controllable behaviour.
+    private func allows(_ name: String) -> Bool {
+        if let actions = service.actions {
+            return actions.contains(name)
+        }
+        return service.controllable
+    }
 
     var body: some View {
         GlassCard {
@@ -166,11 +212,10 @@ private struct ServiceCardView: View {
                         Text(service.name)
                             .font(.headline)
                         HStack(spacing: 6) {
-                            PillBadge(
-                                text: service.running ? "Running" : "Stopped",
-                                systemImage: service.running
-                                    ? "checkmark.circle.fill" : "stop.circle",
-                                tint: service.running ? Theme.success : Color.secondary)
+                            let pill = statePill
+                            PillBadge(text: pill.text,
+                                      systemImage: pill.systemImage,
+                                      tint: pill.tint)
                             if let port = service.port {
                                 PillBadge(text: "port \(port)",
                                           systemImage: "network",
@@ -192,6 +237,24 @@ private struct ServiceCardView: View {
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                         .monospacedDigit()
+                        // M21: health-answer details (Basalt's model +
+                        // context + load progress) when present.
+                        if let details = service.details {
+                            HStack(spacing: 10) {
+                                if let model = details.model {
+                                    Text(model)
+                                }
+                                if let context = details.maxContext {
+                                    Text("\(context) ctx")
+                                }
+                                if let percent = details.percent,
+                                   details.loading == true {
+                                    Text("loading \(Int(percent))%")
+                                }
+                            }
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                        }
                     }
                     Spacer(minLength: 0)
                     if busy {
@@ -201,22 +264,43 @@ private struct ServiceCardView: View {
                 }
 
                 if service.id == "bridge" {
-                    // The bridge cannot start or stop itself from here.
-                    Text("The bridge is this app's connection to the laptop. Stopping it drops this screen until it is back.")
+                    // M21 bug 7: the bridge card restarts, never stops.
+                    Text("The bridge is this app's connection to the laptop. Restarting it drops this screen for a few seconds; the app reconnects by itself.")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                } else if service.statusOnly == true {
+                    Text(service.stopWarning ?? "Status only — this service cannot be started or stopped from the phone.")
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                 }
 
-                HStack(spacing: Spacing.sm) {
-                    actionButton("Start", systemImage: "play.fill",
-                                 disabled: service.running || !service.controllable,
-                                 action: { onAction("start") })
-                    actionButton("Stop", systemImage: "stop.fill",
-                                 disabled: !service.running || !service.controllable,
-                                 action: { onAction("stop") })
-                    actionButton("Restart", systemImage: "arrow.triangle.2.circlepath",
-                                 disabled: !service.controllable,
-                                 action: { onAction("restart") })
+                if let note = service.note, !note.isEmpty {
+                    Label(note, systemImage: "info.circle")
+                        .font(.caption2)
+                        .foregroundStyle(Theme.warning)
+                }
+
+                if allows("start") || allows("stop") || allows("restart") {
+                    HStack(spacing: Spacing.sm) {
+                        if allows("start") {
+                            actionButton("Start", systemImage: "play.fill",
+                                         disabled: service.running,
+                                         action: { onAction("start") })
+                        }
+                        if allows("stop") {
+                            actionButton("Stop", systemImage: "stop.fill",
+                                         disabled: !service.running,
+                                         action: { onAction("stop") })
+                        }
+                        if allows("restart") {
+                            actionButton(
+                                service.id == "bridge"
+                                    ? "Restart bridge" : "Restart",
+                                systemImage: "arrow.triangle.2.circlepath",
+                                disabled: false,
+                                action: { onAction("restart") })
+                        }
+                    }
                 }
 
                 if let tail = service.logTail, !tail.isEmpty {

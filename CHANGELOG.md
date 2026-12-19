@@ -4,6 +4,60 @@ Plain lines for you as the user — newest version first. This same file
 is bundled into the app: Settings > What's new shows it, and after an
 update the newest entry is shown once on first launch.
 
+## 2.2.0 - 2026-12-19
+
+M21 — the giant 3.0.0 update lands in phases; this entry grows with
+each phase and becomes the 3.0.0 entry at the release. Phase 0+1
+(full review + your bug list):
+
+- Full review of the app and bridge: the code matched its docs; the
+  real findings are the fixes below, plus a settle delay after
+  "Restart bridge" so the app does not show a false error while the
+  new bridge copy comes up.
+- Fixed: the command editor ignored the terminal switch. Creating and
+  editing saved commands now needs "terminal_enabled" or the new
+  "commands_editable" switch in bridge/config.json (both off by
+  default). Running existing saved commands still works; the app
+  hides the editor and explains why when the switch is off.
+- Fixed: starting Basalt no longer reports a false "did not come
+  up". Basalt opens its port before the model is loaded and takes
+  20-25 s+ to be ready; the card now shows a Loading state with the
+  elapsed time (the bridge waits up to 2 minutes), plus the model,
+  context and load-progress details from Basalt's health page. Any
+  service with a health_url behaves the same; a service that dies
+  before becoming ready shows Crashed instead of silently stopping.
+- Fixed: the Hermes gateway card counted any hermes.exe (the
+  dashboard and chat windows are hermes.exe too). It now asks the
+  Hermes CLI ("hermes gateway status") and gets Start/Stop/Restart
+  buttons that go through the CLI. The dashboard card keeps checking
+  its port 9119 only.
+- Fixed: model speed works when you start Basalt from your own
+  "Start Basalt.bat" — the bridge reads Basalt's JSON stats endpoint
+  on 8080 (/metrics) whether the bridge or your .bat started it; the
+  log-tail parsing stays as the fallback.
+- New: "Restart bridge" on the bridge's card. The bridge relaunches
+  itself through ops/start-bridge.ps1 (the same hidden start the
+  Startup folder uses) and the app reconnects by itself. Tailscale is
+  now a status-only card: stopping it from the phone used to cut the
+  connection the phone itself uses.
+- New: ops\install-startup-task.ps1 (plus its uninstall script)
+  registers the bridge as a Windows scheduled task that starts
+  at boot, before login — a restart from the phone no longer leaves
+  you at a login screen with nothing running. You run it yourself
+  (it needs admin and asks your Windows password once; Windows stores
+  it inside the task, never in the repo). Settings > Health shows
+  whether this bridge copy was started before or after login, and the
+  restart/shutdown confirmations say so plainly.
+- Fixed: Sleep asks first and says plainly that you can't wake the
+  laptop from the phone (press a key or open the lid). It uses a
+  clean suspend call that does not turn into hibernate when
+  hibernation is enabled, and the confirmation tells you if Windows
+  might still hibernate it after a while.
+- Honest: Settings > Alerts now says that iOS suspends the events
+  stream seconds after the app goes to the background — alerts only
+  arrive while the app is open. Real push for a closed app (ntfy)
+  comes with a later phase of M21.
+
 ## 2.1.0 - 2026-12-19
 
 The big M20 update: the laptop now talks back, and the phone can do

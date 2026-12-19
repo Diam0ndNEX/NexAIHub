@@ -121,11 +121,17 @@ class Watcher:
     def check_services(self) -> None:
         """Publish service_state for every service whose running flag
         changed since the last check. The first check only establishes
-        the baseline (no events — the app gets a snapshot on connect)."""
+        the baseline (no events — the app gets a snapshot on connect).
+
+        M21: the payload also carries the card state (starting /
+        loading / ready / crashed) so the phone can show Basalt's
+        model-load progress without polling.
+        """
         services = self._services() or []
         current: dict[str, bool] = {}
         names: dict[str, str] = {}
         pids: dict[str, int | None] = {}
+        states: dict[str, str | None] = {}
         for svc in services:
             sid = str(svc.get("id") or "")
             if not sid:
@@ -133,13 +139,15 @@ class Watcher:
             current[sid] = bool(svc.get("running"))
             names[sid] = str(svc.get("name") or sid)
             pids[sid] = svc.get("pid")
+            states[sid] = svc.get("state")
         if self._primed:
             for sid, running in current.items():
                 previous = self._last_running.get(sid)
                 if previous is not None and previous != running:
                     self._hub.publish("service_state", {
                         "id": sid, "name": names.get(sid, sid),
-                        "running": running, "pid": pids.get(sid)})
+                        "running": running, "pid": pids.get(sid),
+                        "state": states.get(sid)})
         self._last_running = current
         self._primed = True
 

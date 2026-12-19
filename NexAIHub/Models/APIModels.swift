@@ -84,6 +84,20 @@ struct StatusInfo: Codable, Hashable {
     var issues: [String]?
     // M19: the free terminal is off unless the owner turned it on.
     var terminalEnabled: Bool?
+    // M21 bug 1: creating/editing saved commands needs the terminal
+    // switch or commands_editable (both laptop-side, default off).
+    var commandsEditable: Bool?
+    // M21 bug 3: how this bridge copy was started (before login or
+    // after) and whether the scheduled task is installed.
+    var startup: StartupInfo?
+}
+
+/// M21 bug 3: /v1/status "startup" block.
+struct StartupInfo: Codable, Hashable {
+    /// "scheduled-task", "startup-folder" or "unknown".
+    var mode: String?
+    var taskInstalled: Bool?
+    var description: String?
 }
 
 struct GpuSample: Codable, Hashable {
@@ -118,7 +132,18 @@ struct SystemHistoryResponse: Codable, Hashable {
     var samples: [SystemSample]
 }
 
-// MARK: - Services (M19)
+// MARK: - Services (M19, M21 states)
+
+/// M21: the interesting bits of a service's health answer when it has
+/// one (Basalt's /health carries these).
+struct ServiceHealthDetails: Codable, Hashable {
+    var model: String?
+    var maxContext: Int?
+    var loaded: Bool?
+    var loading: Bool?
+    var percent: Double?
+    var service: String?
+}
 
 struct ServiceInfo: Codable, Hashable, Identifiable {
     var id: String
@@ -133,6 +158,21 @@ struct ServiceInfo: Codable, Hashable, Identifiable {
     var restartWarning: String?
     var stopWarning: String?
     var logTail: [String]?
+    // M21 bug 5: card state — "stopped" / "starting" / "loading" /
+    // "ready" / "crashed" — plus how long the current attempt has been
+    // running (seconds; nil when not applicable). Optional so a
+    // pre-M21 bridge still decodes.
+    var state: String?
+    var stateElapsedS: Double?
+    // M21 bug 7: status-only cards (Tailscale, ...) show no buttons.
+    var statusOnly: Bool?
+    /// Which buttons the app may show: any of "start"/"stop"/"restart".
+    var actions: [String]?
+    /// M21: health-answer details when the service has a health_url.
+    var details: ServiceHealthDetails?
+    /// M21: a plain-word note from the last action (e.g. "started but
+    /// it is not answering yet; the card shows its state").
+    var note: String?
 }
 
 struct ServiceListResponse: Codable, Hashable {
@@ -187,6 +227,9 @@ struct CommandInfo: Codable, Hashable, Identifiable {
 struct CommandListResponse: Codable, Hashable {
     var commands: [CommandInfo]
     var configError: String?
+    /// M21 bug 1: false when both laptop switches are off — the app
+    /// then hides the command editor. Absent on a pre-M21 bridge.
+    var commandsEditable: Bool?
 }
 
 struct CommandRunRequest: Encodable {
@@ -410,6 +453,10 @@ struct PowerInfo: Codable, Hashable {
     var systemUptimeS: Double?
     var supported: Bool
     var actions: [String]
+    /// M21 bug 4: plain words about what "sleep" does on this laptop —
+    /// the phone cannot wake it, and whether Windows might hibernate
+    /// instead. Shown in the confirmation before it happens.
+    var sleepNote: String?
 }
 
 struct PowerRequest: Encodable {
@@ -506,6 +553,9 @@ struct ServiceStateEvent: Codable, Hashable {
     var name: String
     var running: Bool
     var pid: Int?
+    /// M21: the card state at the moment of the change (e.g. "loading"
+    /// when Basalt's port opens before the model is loaded).
+    var state: String?
 }
 
 /// A battery threshold crossing. `why` is one of "plugged_in",

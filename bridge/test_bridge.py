@@ -687,6 +687,151 @@ def m20_unit_tests() -> None:
         shutil.rmtree(td, ignore_errors=True)
 
 
+def m21_unit_tests() -> None:
+    """M21: in-process checks for the new bridge logic (no server)."""
+    # --- M21 bug 8: Basalt /metrics -> speed entries --------------------
+    from nexbridge.modelspeed import parse_metrics_requests
+    seen: set = set()
+    payload = {"requests": [
+        {"id": "r1", "time": 1797684585.0, "prompt_tokens": 1000,
+         "reused": 0, "prompt_ms": 2000, "output_tokens": 50,
+         "decode_tok_s": 40.0, "drafts_offered": 100,
+         "drafts_accepted": 80},
+        {"id": "r2", "time": 1797684600.0, "prompt_tokens": 800,
+         "reused": 800, "prompt_ms": 100, "output_tokens": 10,
+         "decode_tok_s": 30.0, "drafts_offered": 0, "drafts_accepted": 0},
+        {"id": "r3", "prompt_tokens": 500, "reused": 0, "prompt_ms": 0,
+         "output_tokens": 0, "decode_tok_s": None},
+    ]}
+    entries = parse_metrics_requests(payload, seen)
+    check("metrics: two finished requests become entries",
+          len(entries) == 2, str(entries))
+    e1 = entries[0] if entries else {}
+    check("metrics: generation speed is the request's decode_tok_s",
+          e1.get("tg_tps") == 40.0 and e1.get("t") == 1797684585.0,
+          str(e1))
+    check("metrics: prompt speed = fresh tokens / prompt_ms",
+          e1.get("pp_tps") == 500.0, str(e1))  # 1000 fresh / 2.0 s
+    check("metrics: drafts acceptance percent", e1.get("acc_pct") == 80.0,
+          str(e1))
+    e2 = entries[1] if len(entries) > 1 else {}
+    check("metrics: fully cached prompt has no prompt speed",
+          e2.get("pp_tps") is None, str(e2))
+    check("metrics: seen set guards against double recording",
+          parse_metrics_requests(payload, seen) == []
+          and seen == {"r1", "r2"}, str(seen))
+    check("metrics: request without speed is skipped, not marked",
+          "r3" not in seen)
+    payload["requests"][2]["decode_tok_s"] = 25.0
+    payload["requests"][2]["output_tokens"] = 5
+    later = parse_metrics_requests(payload, seen)
+    check("metrics: a skipped request is picked up when it finishes",
+          len(later) == 1 and later[0]["request_id"] == "r3", str(later))
+
+    # --- M21 bug 1: the editing gate ------------------------------------
+    from nexbridge.server import Bridge
+    b = Bridge.__new__(Bridge)
+    b.cfg = {}
+    check("gate: off when both switches are off",
+          b.commands_editable() is False)
+    b.cfg = {"terminal_enabled": True}
+    check("gate: terminal_enabled allows editing",
+          b.commands_editable() is True)
+    b.cfg = {"terminal_enabled": False, "commands_editable": True}
+    check("gate: commands_editable alone allows editing",
+          b.commands_editable() is True)
+
+    # --- config defaults (M21) -------------------------------------------
+    from nexbridge import config as config_mod
+    defaults = config_mod.default_config()
+    check("config: commands_editable defaults to off",
+          defaults["commands_editable"] is False)
+    check("config: basalt_metrics_url defaults to empty",
+          defaults["basalt_metrics_url"] == "")
+
+    # --- M21 bug 6: status_command parsing --------------------------------
+    tmp = tempfile.mkdtemp(prefix="nexai-m21-")
+    from nexbridge.services import ServiceDef, ServiceManager
+    mgr = ServiceManager(tmp)
+    defn = ServiceDef({"id": "gw", "name": "GW",
+                       "status_command": "hermes gateway status"})
+    answers = {"hermes gateway status":
+               "\u2713 Windows login item installed.\n"
+               "\u2713 Gateway process running (PID: 21172)\n"}
+    mgr._run = lambda cmd, timeout=8: answers.get(cmd, "")
+    probe = mgr.status_probe(defn)
+    check("status: 'Gateway process running (PID: N)' -> running + pid",
+          probe == (True, 21172), str(probe))
+    answers["hermes gateway status"] = "Gateway is not running.\n"
+    mgr._status_cache.clear()
+    probe = mgr.status_probe(defn)
+    check("status: stopped output -> not running",
+          probe == (False, None), str(probe))
+    answers["hermes gateway status"] = "Running manually\n"
+    mgr._status_cache.clear()
+    check("status: 'Running manually' counts as running",
+          mgr.status_probe(defn)[0] is True)
+
+    # --- M21 bug 5: the state machine -------------------------------------
+    health_defn = ServiceDef({"id": "basalt", "name": "B", "port": 8080,
+                              "health_url": "http://127.0.0.1:8080/health",
+                              "start": {"command": "x"}})
+    mgr.health = lambda d: {"loaded": False, "loading": True}
+    state, _elapsed = mgr._compute_state(health_defn, True, None)
+    check("state: port open but health not loaded -> loading",
+          state == "loading", state)
+    mgr.health = lambda d: {"loaded": True}
+    state, _elapsed = mgr._compute_state(health_defn, True, None)
+    check("state: health loaded -> ready", state == "ready", state)
+    # A started process that died before becoming ready is crashed:
+    mgr._reached_ready.clear()   # the "ready" check above primed it
+    mgr._spawned["basalt"] = (4242, time.time() - 5.0)
+    mgr.pid_alive = lambda pid: False
+    state, elapsed = mgr._compute_state(health_defn, False,
+                                        mgr._spawned["basalt"])
+    check("state: died before ready -> crashed with elapsed time",
+          state == "crashed" and elapsed is not None and elapsed >= 4.0,
+          "%s %s" % (state, elapsed))
+    # ...but one that became ready and later stopped is stopped:
+    mgr._reached_ready.add("basalt")
+    state, _elapsed = mgr._compute_state(health_defn, False,
+                                         mgr._spawned["basalt"])
+    check("state: ready once, died later -> stopped", state == "stopped",
+          state)
+    # Status-command services never use the pid state machine:
+    gw = ServiceDef({"id": "gw2", "name": "G", "status_command": "x"})
+    state, _elapsed = mgr._compute_state(gw, False, None)
+    check("state: status-command service stopped -> stopped",
+          state == "stopped", state)
+
+    # --- M21 bug 7: which buttons a card offers ----------------------------
+    plain = ServiceDef({"id": "p", "name": "P", "start": {"command": "x"}})
+    status_only = ServiceDef({"id": "s", "name": "S", "status_only": True,
+                              "start": {"command": "x"}})
+    no_start = ServiceDef({"id": "n", "name": "N"})
+    check("buttons: controllable service -> start/stop/restart",
+          ServiceManager._actions_for(plain) == ["start", "stop", "restart"]
+          and plain.controllable is True)
+    check("buttons: status-only -> none",
+          ServiceManager._actions_for(status_only) == []
+          and status_only.controllable is False)
+    check("buttons: no start command -> none",
+          ServiceManager._actions_for(no_start) == [])
+
+    # --- ServiceDef parsing of the M21 fields ------------------------------
+    full = ServiceDef({"id": "x", "name": "X", "status_command": "sc",
+                       "status": {"command": "from-status-dict"},
+                       "restart": {"command": "rc"},
+                       "status_only": True})
+    check("ServiceDef: status_command / restart / status_only parse",
+          full.status_command == "sc" and full.restart_command == "rc"
+          and full.status_only is True)
+    via_dict = ServiceDef({"id": "y", "status": {"command": "dc"}})
+    check("ServiceDef: status.command fallback parses",
+          via_dict.status_command == "dc")
+    shutil.rmtree(tmp, ignore_errors=True)
+
+
 def call(method: str, path: str, token: str | None = None, body=None, timeout=60):
     headers = {}
     if token:
@@ -808,6 +953,7 @@ def main() -> int:
     unit_tests()
     m17_unit_tests()
     m20_unit_tests()
+    m21_unit_tests()
 
     # Fresh, ISOLATED data dir. It must NOT be bridge/data: that is the
     # real bridge's store dir, and its pairings.json holds the phone's
@@ -852,6 +998,11 @@ def main() -> int:
          "stop_warning": "fake two stop"},
         {"id": "basalt", "name": "Basalt (test)", "port": None,
          "log": basalt_log},
+        # M21: a status-only card (no buttons) whose running state comes
+        # from a status_command, not from a pid or a port.
+        {"id": "statusonly", "name": "Status Only",
+         "status_command": 'cmd /c echo gateway is not running',
+         "status_only": True},
     ]}
     with open(os.path.join(data_dir, "services.json"), "w",
               encoding="utf-8") as fh:
@@ -867,7 +1018,14 @@ def main() -> int:
         ]}, fh)
     with open(os.path.join(data_dir, "config.json"), "w",
               encoding="utf-8") as fh:
-        json.dump({"terminal_enabled": False}, fh)
+        # llamacpp_url points at a DEAD port on purpose: the M21
+        # model-speed monitor derives Basalt's /metrics URL from it,
+        # and the real Basalt on 8080 would answer and mask the
+        # fixture log this test reads. The /metrics parsing itself is
+        # covered by m21_unit_tests().
+        json.dump({"terminal_enabled": False,
+                   "llamacpp_url": "http://127.0.0.1:%d/v1" % free_port()},
+                  fh)
 
     proc = start_bridge(["--fake-llm", "--port", str(PORT),
                          "--data-dir", data_dir])
@@ -970,6 +1128,28 @@ def main() -> int:
               bridge_card.get("running") is True
               and isinstance(bridge_card.get("pid"), int)
               and bridge_card.get("uptime_s") is not None, str(bridge_card))
+        # M21 bug 7: the bridge card is restart-only, and every card
+        # carries its state + the buttons the app may show.
+        check("bridge card: restart-only, state ready (M21 bug 7)",
+              bridge_card.get("actions") == ["restart"]
+              and bridge_card.get("state") == "ready"
+              and bridge_card.get("status_only") is False,
+              str(bridge_card))
+        statusonly_card = next((s for s in svcs.get("services", [])
+                                if s["id"] == "statusonly"), {})
+        check("status-only card: no buttons, stopped (M21 bug 7)",
+              statusonly_card.get("status_only") is True
+              and statusonly_card.get("actions") == []
+              and statusonly_card.get("running") is False
+              and statusonly_card.get("state") == "stopped",
+              str(statusonly_card))
+        fake1_card = next((s for s in svcs.get("services", [])
+                           if s["id"] == "fake1"), {})
+        check("regular card: start/stop/restart buttons + state field",
+              fake1_card.get("actions") == ["start", "stop", "restart"]
+              and fake1_card.get("state") == "stopped"
+              and fake1_card.get("status_only") is False,
+              str(fake1_card))
 
         status_code, start1 = call("POST", "/v1/services/fake1/start", token, {})
         check("start fake1 (hidden detached fake service)",
@@ -1035,6 +1215,52 @@ def main() -> int:
               and by_id["hello"].get("command") == "echo hello-world-marker"
               and "cwd" in by_id["hello"],
               str(cmds)[:200])
+        # --- M21 bug 1: command editing is gated ---------------------------
+        check("GET /v1/commands reports commands_editable (off)",
+              cmds.get("commands_editable") is False,
+              str(cmds.get("commands_editable")))
+        status_code, gated = call("POST", "/v1/commands", token,
+                                  {"name": "Gated", "command": "echo gated"})
+        check("command create with editing off -> 403 (M21 bug 1)",
+              status_code == 403 and gated.get("error") == "forbidden"
+              and "commands_editable" in gated.get("message", ""),
+              str(gated)[:200])
+        status_code, gated = call("PUT", "/v1/commands/hello", token,
+                                  {"name": "Gated Edit"})
+        check("command update with editing off -> 403", status_code == 403)
+        status_code, gated = call("DELETE", "/v1/commands/hello", token)
+        check("command delete with editing off -> 403", status_code == 403)
+        # Running existing saved commands stays allowed either way
+        # (checked just below with "hello").
+
+        # Turn the dedicated switch on and restart; editing must work.
+        with open(os.path.join(data_dir, "config.json"), "r",
+                  encoding="utf-8") as fh:
+            cfg_now = json.load(fh)
+        cfg_now["commands_editable"] = True
+        with open(os.path.join(data_dir, "config.json"), "w",
+                  encoding="utf-8") as fh:
+            json.dump(cfg_now, fh)
+        proc.terminate()
+        try:
+            proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+        lines = queue.Queue()
+        proc = start_bridge(["--fake-llm", "--port", str(PORT),
+                             "--data-dir", data_dir])
+        threading.Thread(target=_pump, daemon=True, args=(proc, lines)).start()
+        ready = wait_ping(proc, None, timeout=30) is not None
+        check("bridge restarted with commands_editable on", ready)
+        status_code, st = call("GET", "/v1/status", token)
+        check("status reports commands_editable on + startup info (M21)",
+              status_code == 200 and st.get("commands_editable") is True
+              and isinstance(st.get("startup"), dict)
+              and isinstance(st["startup"].get("description"), str),
+              str(st)[:240])
+        status_code, cmds2 = call("GET", "/v1/commands", token)
+        check("GET /v1/commands reports commands_editable (on)",
+              status_code == 200 and cmds2.get("commands_editable") is True)
 
         status_code, run = call("POST", "/v1/commands/hello/run", token, {})
         check("run saved command by id -> output",

@@ -25,7 +25,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from . import VERSION
 from .commands import (_validated_entry, create_command, delete_command,
                        load_commands, run_shell, update_command)
-from .config import config_path, default_data_dir, load as load_config, save as save_config
+from .config import (config_path, default_data_dir, project_root,
+                     load as load_config, save as save_config)
 from .engine import make_engine
 from .events import EventHub, Watcher
 from .health import diagnose
@@ -34,7 +35,7 @@ from .keepawake import KeepAwake
 from .modelspeed import SpeedMonitor
 from .netinfo import NetInfo
 from .pin import PinManager
-from .power import cancel_power, run_power, system_uptime_s
+from .power import cancel_power, run_power, sleep_note, system_uptime_s
 from .ratelimit import RateLimiter
 from .scheduler import Scheduler
 from .services import ServiceConflict, ServiceManager
@@ -85,7 +86,15 @@ class Bridge:
         self.jobs.keepawake = self.keepawake
         # M19: services, model speed from the Basalt log.
         self.services = ServiceManager(cfg_dir, printer=self._print)
-        self.speed = SpeedMonitor(self._speed_log_path)
+        # M21 bug 8: Basalt's own /metrics JSON is the primary speed
+        # source - it works whether the bridge or the owner's
+        # "Start Basalt.bat" started Basalt. The log tail stays as the
+        # fallback for servers without /metrics.
+        self.speed = SpeedMonitor(self._speed_log_path,
+                                  metrics_url_provider=self._speed_metrics_url)
+        # M21 bug 3: whether the before-login scheduled task exists is
+        # checked with schtasks and cached (it changes rarely).
+        self._startup_task_cache: tuple[float, bool] | None = None
         # M20: live events (services watcher + battery thresholds),
         # laptop power actions, scheduled commands, command run history.
         self.events = EventHub()
@@ -123,6 +132,102 @@ class Bridge:
         if configured:
             return configured
         return self.services.log_path_for("basalt")
+
+    def _speed_metrics_url(self) -> str | None:
+        """M21 bug 8: Basalt's JSON stats endpoint on the same port.
+
+        Config key ``basalt_metrics_url`` first; otherwise derived from
+        the engine URL (http://127.0.0.1:8080/v1 -> /metrics).
+        """
+        configured = str(self.cfg.get("basalt_metrics_url") or "").strip()
+        if configured:
+            return configured
+        base = str(self.cfg.get("llamacpp_url") or "").strip()
+        if not base:
+            return None
+        from urllib.parse import urlsplit
+        try:
+            parts = urlsplit(base)
+            if not parts.netloc:
+                return None
+            return "%s://%s/metrics" % (parts.scheme or "http", parts.netloc)
+        except ValueError:
+            return None
+
+    # ------------------------------------------------- M21: startup mode
+
+    def _startup_task_installed(self) -> bool:
+        """Does the before-login scheduled task exist? (M21 bug 3.)
+
+        ``schtasks /Query`` answers 0 when the task is registered.
+        Cached 5 minutes: the app polls /v1/status regularly and the
+        task is installed/uninstalled by hand, rarely.
+        """
+        now = time.time()
+        if (self._startup_task_cache is not None
+                and now - self._startup_task_cache[0] < 300.0):
+            return self._startup_task_cache[1]
+        installed = False
+        if os.name == "nt":
+            try:
+                kwargs: dict = {"capture_output": True, "text": True,
+                                "timeout": 10,
+                                "creationflags": 0x08000000}
+                out = subprocess.run(["schtasks", "/Query", "/TN", "NexBridge",
+                                      "/NH"], **kwargs)
+                installed = out.returncode == 0
+            except (OSError, subprocess.SubprocessError):
+                installed = False
+        self._startup_task_cache = (now, installed)
+        return installed
+
+    def startup_info(self) -> dict:
+        """M21 bug 3: how THIS bridge copy was started, and whether the
+        before-login task exists.
+
+        ops/install-startup-task.ps1 sets NEX_BRIDGE_STARTUP=scheduled-task
+        for the task's copy and rewrites the Startup-folder shortcut to
+        set startup-folder; the bridge reports what it inherits.
+        """
+        mode = str(os.environ.get("NEX_BRIDGE_STARTUP") or "").strip()
+        task_installed = self._startup_task_installed()
+        if mode == "scheduled-task":
+            description = ("starts before login (Windows scheduled task "
+                           "\"NexBridge\")")
+        elif mode == "startup-folder":
+            description = ("starts after login from the Startup folder - "
+                           "run ops\\install-startup-task.ps1 to start the "
+                           "bridge before login")
+        elif task_installed:
+            description = ("this copy was started outside the scheduled "
+                           "task; the task is installed and starts the "
+                           "bridge before login")
+        else:
+            description = ("starts after login from the Startup folder - "
+                           "run ops\\install-startup-task.ps1 to start the "
+                           "bridge before login")
+        return {"mode": mode or "unknown",
+                "task_installed": task_installed,
+                "description": description}
+
+    # ------------------------------------------------ M21: command editing
+
+    def commands_editable(self) -> bool:
+        """M21 bug 1: creating/editing saved commands needs the terminal
+        switch or the dedicated commands_editable switch (both off by
+        default). Running EXISTING saved commands stays allowed either
+        way - the owner's complaint was that the editor bypassed the
+        terminal switch entirely."""
+        return (bool(self.cfg.get("terminal_enabled"))
+                or bool(self.cfg.get("commands_editable")))
+
+    def _require_commands_editable(self) -> None:
+        if not self.commands_editable():
+            raise ApiError(
+                403, "forbidden",
+                "Command editing is off. Set \"terminal_enabled\" or "
+                "\"commands_editable\" to true in bridge/config.json and "
+                "restart the bridge. Running saved commands still works.")
 
     def start(self) -> None:
         self.sampler.start()
@@ -202,6 +307,11 @@ class Bridge:
             "issues": self.issues(),
             # M19: the free terminal is off unless the owner turned it on.
             "terminal_enabled": bool(self.cfg.get("terminal_enabled")),
+            # M21 bug 1: command create/edit needs the terminal switch
+            # or commands_editable; the app hides the editor otherwise.
+            "commands_editable": self.commands_editable(),
+            # M21 bug 3: whether this bridge copy starts before login.
+            "startup": self.startup_info(),
         }
 
     def system(self) -> dict:
@@ -219,19 +329,31 @@ class Bridge:
     def services_list(self) -> dict:
         result = self.services.list_public()
         # The bridge itself is a service card (M19): always running.
+        # M21 bug 7: the bridge card is restart-only — stopping the
+        # bridge from the phone cuts the app off and nothing can turn
+        # it back on, so the card offers "Restart bridge" instead: a
+        # new hidden copy is spawned via ops/start-bridge.ps1 and the
+        # app reconnects by itself.
         bridge_log = os.path.join(self.data_dir, "bridge.log")
         result["services"].insert(0, {
             "id": _BRIDGE_SERVICE_ID,
             "name": "Nex Bridge (this app)",
             "running": True,
+            "state": "ready",
+            "state_elapsed_s": None,
             "port": int(self.cfg.get("port", 8765)),
             "pid": os.getpid(),
             "uptime_s": round(time.time() - self.started_at, 1),
             "started_by": "bridge",
             "controllable": True,
+            "status_only": False,
+            "actions": ["restart"],
+            "details": None,
             "restart_warning": "",
             "stop_warning": "Stopping the bridge drops the app connection "
                             "until it is started again.",
+            "note": "Restarting the bridge drops the app connection for a "
+                    "few seconds; the app reconnects by itself.",
             "log_tail": (ServiceManager.log_tail(bridge_log)
                          if os.path.isfile(bridge_log) else []),
         })
@@ -261,25 +383,59 @@ class Bridge:
             return {"ok": True, "was_running": True, "service": {},
                     "message": "the bridge is stopping"}
         if action == "restart":
-            # Spawn a detached copy; it retries the bind until this
-            # process is gone (run() binds with retries).
+            # M21 bug 7: relaunch through ops/start-bridge.ps1 — the
+            # same hidden, detached, log-redirected start the Startup
+            # folder and the scheduled task use — instead of re-execing
+            # sys.argv. The script pings the port first, so the new copy
+            # waits 2 s for this one to exit before it checks. Port,
+            # data dir and extra flags (tests run with --fake-llm on a
+            # spare port) are passed through explicitly.
+            ops_script = os.path.join(project_root(), "ops",
+                                      "start-bridge.ps1")
+            extra: list[str] = []
+            skip_next = False
+            for arg in sys.argv[1:]:
+                if skip_next:
+                    skip_next = False
+                    continue
+                if arg in ("--port", "--data-dir"):
+                    skip_next = True
+                    continue
+                if arg == "--print-token":
+                    continue
+                extra.append(arg)
+            ps_parts = ["-Port", str(int(self.cfg.get("port", 8765)))]
+            if self.data_dir:
+                ps_parts += ["-DataDir",
+                             "'%s'" % self.data_dir.replace("'", "''")]
+            if extra:
+                ps_parts += ["-ExtraArgs",
+                             "'%s'" % " ".join(extra).replace("'", "''")]
+            command = "Start-Sleep -Seconds 2; & '%s' %s" % (
+                ops_script.replace("'", "''"), " ".join(ps_parts))
+            if os.name == "nt" and os.path.isfile(ops_script):
+                spawn_argv = ["powershell", "-NoProfile",
+                              "-ExecutionPolicy", "Bypass", "-Command",
+                              command]
+            else:
+                spawn_argv = [sys.executable] + [
+                    arg for arg in sys.argv[1:] if arg != "--print-token"]
             kwargs: dict = {"stdout": subprocess.DEVNULL,
                             "stderr": subprocess.STDOUT}
             try:
-                if os.path.isfile(log_path):
-                    kwargs["stdout"] = open(log_path, "ab")
                 if os.name == "nt":
                     kwargs["creationflags"] = 0x00000200
                 else:
                     kwargs["start_new_session"] = True
-                subprocess.Popen(argv, **kwargs)
+                subprocess.Popen(spawn_argv, **kwargs)
             except OSError as exc:
                 raise ApiError(502, "internal",
                                "could not relaunch the bridge: %s" % exc)
-            self._self_exit(delay=0.8, relaunch=False, argv=argv,
+            self._self_exit(delay=0.8, relaunch=False, argv=spawn_argv,
                             log_path=log_path)
             return {"ok": True, "restarted": True, "service": {},
-                    "message": "the bridge is restarting"}
+                    "message": "the bridge is restarting — the app "
+                               "reconnects in a few seconds"}
         raise ApiError(400, "bad_request", "unknown action")
 
     def _self_exit(self, delay: float, relaunch: bool, argv: list,
@@ -297,8 +453,12 @@ class Bridge:
         commands, error = load_commands(self.cfg_dir)
         # M20: the public shape now carries command/cwd so the phone can
         # edit commands (BRIDGE_API.md section 7).
+        # M21 bug 1: the app also learns whether editing is allowed at
+        # all (terminal_enabled or commands_editable) and hides the
+        # editor otherwise; the routes enforce it anyway.
         return {"commands": [_validated_entry(c) for c in commands],
-                "config_error": error}
+                "config_error": error,
+                "commands_editable": self.commands_editable()}
 
     def command_run(self, command_id: str, timeout_s=None) -> dict:
         commands, _ = load_commands(self.cfg_dir)
@@ -333,7 +493,11 @@ class Bridge:
     def power_info(self) -> dict:
         return {"system_uptime_s": system_uptime_s(),
                 "supported": os.name == "nt",
-                "actions": ["sleep", "restart", "shutdown"]}
+                "actions": ["sleep", "restart", "shutdown"],
+                # M21 bug 4: honest words about what "sleep" does here —
+                # the phone cannot wake it, and whether Windows might
+                # hibernate instead.
+                "sleep_note": sleep_note()}
 
     def power_action(self, body: dict) -> dict:
         if not isinstance(body, dict):
@@ -360,12 +524,14 @@ class Bridge:
         return {"history": list(self._command_history)}
 
     def command_create(self, body: dict) -> dict:
+        self._require_commands_editable()   # M21 bug 1
         try:
             return create_command(self.cfg_dir, body)
         except ValueError as exc:
             raise ApiError(400, "bad_request", str(exc))
 
     def command_update(self, command_id: str, body: dict) -> dict:
+        self._require_commands_editable()   # M21 bug 1
         try:
             return update_command(self.cfg_dir, command_id, body)
         except ValueError as exc:
@@ -375,6 +541,7 @@ class Bridge:
                            "no such command: %s" % command_id)
 
     def command_delete(self, command_id: str) -> dict:
+        self._require_commands_editable()   # M21 bug 1
         try:
             removed = delete_command(self.cfg_dir, command_id)
         except ValueError as exc:

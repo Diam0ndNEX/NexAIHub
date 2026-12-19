@@ -62,17 +62,66 @@ almost identical — the wrong one once sent the phone to the dashboard.
   detached (survives agent restarts); never a second copy (probes
   `/ping` first); console output including the PIN boxes goes to
   `bridge\data\bridge.log`; fixes a stale/missing `"engine"` key.
+  M21: takes optional `-Port <n>`, `-DataDir <path>` and
+  `-ExtraArgs <s>` parameters — the bridge's own "Restart bridge"
+  action relaunches through this script (bug 7).
 - `ops\stop-bridge.ps1` — stops only the bridge process.
 - `ops\pin.ps1` — prints the public address + the current PIN; says so
   when the bridge isn't running.
 - `bridge\install_autostart.bat` — puts a hidden-startup shortcut in
   the Startup folder (no administrator rights). Run it once; the bridge
   then starts at sign-in.
+- `ops\install-startup-task.ps1` — M21 bug 3: registers the bridge as
+  a Windows scheduled task that runs at **startup, before login** (see
+  below). Run it yourself from an elevated PowerShell; it needs admin
+  and asks for your Windows password once (Windows stores it inside
+  the task — it is never written to the repo, printed or logged).
+- `ops\uninstall-startup-task.ps1` — removes the task again; the
+  Startup-folder shortcut stays as the after-login fallback.
 
 These scripts may run the real bridge — the exception to the
 `--fake-llm` only rule (AGENTS.md §7). Everything else about
 llama-server, ports 8080/1234, the gateway and the dashboard stays as
 it was.
+
+## Bridge startup: before login (M21 bug 3)
+
+Restarting or shutting down the laptop from the phone used to leave it
+at the login screen with nothing running: the bridge started from the
+Startup folder, i.e. only **after** login, so the app could not come
+back until someone typed a password.
+
+`ops\install-startup-task.ps1` fixes that. It registers a scheduled
+task named **NexBridge** with an AtStartup trigger that runs
+`ops\start-bridge.ps1` — the bridge is up before anyone logs in, and
+the phone can reconnect on its own after a restart.
+
+What you do (once, yourself):
+
+1. Open an **elevated** PowerShell (Start → type PowerShell → right
+   click → Run as administrator).
+2. `cd C:\Users\dimon\Documents\Projects\NexAIHub`
+3. `powershell -NoProfile -ExecutionPolicy Bypass -File ops\install-startup-task.ps1`
+4. Enter your Windows password when asked. Windows stores it inside
+   the task definition; nothing else keeps a copy.
+
+Verify: `schtasks /Query /TN NexBridge /V /FO LIST` — State should be
+"Ready", "Run as user" your account. Test for real: restart the
+laptop, do **not** log in, wait a minute, open the Nex AI app — it
+should reconnect. The app also tells you, under Settings > Health,
+whether the bridge it talks to was started before login (task) or
+after (Startup folder): the task's copy sets
+`NEX_BRIDGE_STARTUP=scheduled-task`, the shortcut's copy sets
+`startup-folder`, and the bridge reports what it inherited.
+
+Undo: `ops\uninstall-startup-task.ps1` (elevated). The Startup-folder
+shortcut stays — the bridge keeps starting after login, exactly like
+before.
+
+Note: Basalt and the Hermes gateway still start only after login
+(they are not part of this task). If you want them reachable before
+login too, log in once after a restart, or add them to Task Scheduler
+yourself the same way.
 
 ## The "connect me" flow (AGENTS.md §9)
 
@@ -85,7 +134,8 @@ it was.
 
 | Symptom | Cause | Fix |
 |---|---|---|
-| App: "Your laptop did not answer the ping." | bridge off | `ops\start-bridge.ps1` (or sign in — autostart) |
+| App: "Your laptop did not answer the ping." | bridge off | `ops\start-bridge.ps1` (or sign in — autostart; or the scheduled task, M21) |
+| After a restart the app cannot reconnect until you log in | no before-login task installed | `ops\install-startup-task.ps1` (elevated, once) |
 | App: "Something answered, but it isn't the Nex Bridge…" | wrong address — e.g. the Hermes dashboard on 443/9119 answered | use `https://legion15ahp10.tail625cd0.ts.net:8443` |
 | Pairing: 403 wrong PIN | PIN rotated since you read it | `ops\pin.ps1` → newest PIN |
 | Pairing: 429 after several wrong tries | 5 wrong tries rotated the PIN; ~60 s cooldown | wait, then `ops\pin.ps1` |

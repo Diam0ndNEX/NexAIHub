@@ -1,4 +1,5 @@
-"""Services screen backend (M19): start/stop/restart the laptop's services.
+"""Services screen backend (M19, M21 rework): start/stop/restart the
+laptop's services.
 
 The service list lives in a config file on the laptop
 (``services.json`` next to the bridge config, ``services.example.json``
@@ -6,14 +7,34 @@ committed as the template), so paths and commands can change without a
 new app build. Each entry may define:
 
     id, name, port, process, log, health_url,
-    start: {command, cwd}, stop: {command},
+    status_command, status_only,
+    start: {command, cwd}, stop: {command}, restart: {command},
     restart_warning, stop_warning
 
 Running/stopped detection: port services are probed with a TCP connect,
-process services with tasklist/pgrep. PIDs of services the bridge
-started itself are tracked; others are found via netstat (Windows) or
-lsof. Services the bridge starts run hidden and detached with stdout
-appended to the log file, so they survive a bridge restart.
+process services with tasklist/pgrep, and services with a
+``status_command`` ask that command (M21 bug 6: the Hermes gateway uses
+``hermes gateway status`` — counting any hermes.exe was wrong, the
+dashboard and chat windows are hermes.exe too). PIDs of services the
+bridge started itself are tracked; others are found via netstat
+(Windows) or lsof. Services the bridge starts run hidden and detached
+with stdout appended to the log file, so they survive a bridge restart.
+
+M21 bug 5 — states: every card now carries ``state`` (stopped /
+starting / loading / ready / crashed), ``state_elapsed_s`` and, when
+the service answers its ``health_url``, ``details`` (Basalt's /health
+carries model, context and the loaded flag). Basalt opens its port
+BEFORE the model is in memory and takes 20-25 s+ to be ready; the old
+20 s port wait called that "did not come up". A service with a
+health_url now keeps a "loading" state (with the elapsed time on the
+card) until its health answer says ``loaded`` — the bridge waits up to
+2 minutes before anything is called a failure, and a started service
+whose process died before becoming ready is "crashed", not a silent
+"stopped".
+
+M21 bug 7 — status-only cards: ``status_only: true`` (Tailscale, and
+the bridge's own card) hides the start/stop buttons: stopping it from
+the phone cuts the connection the phone itself uses.
 
 Two services sharing a port conflict (Basalt vs llama-server on 8080):
 starting one while the other runs answers 409 with the conflict, unless
@@ -29,6 +50,8 @@ import socket
 import subprocess
 import threading
 import time
+import urllib.error
+import urllib.request
 
 _CREATE_NO_WINDOW = 0x08000000
 _NEW_GROUP = 0x00000200         # NOT DETACHED_PROCESS: it breaks stdout
@@ -37,6 +60,17 @@ _LOG_TAIL_BYTES = 65536
 _LOG_TAIL_LINES = 40
 _PORT_PROBE_TIMEOUT = 0.4
 _PROC_TABLE_TTL = 2.0           # seconds the full-tasklist cache lives
+# M21 bug 5: the synchronous wait inside a start action is short (the
+# HTTP call must answer); the real waiting happens in the state machine,
+# which keeps a started service "loading" for up to this long before
+# anything is called a failure. Basalt needs 20-25 s+ to load a model.
+_START_PORT_WAIT_S = 10.0
+_HEALTH_WAIT_S = 120.0
+_STATUS_CMD_TTL = 8.0           # status_command answers are cached
+_HEALTH_TTL = 5.0               # health_url answers are cached
+_GATEWAY_RUNNING_RE = re.compile(r"gateway process running|running manually",
+                                 re.IGNORECASE)
+_PID_RE = re.compile(r"PID:?\s*(\d+)")
 
 
 def _read_json_list(path: str) -> tuple[list | None, str | None]:
@@ -92,18 +126,27 @@ class ServiceDef:
         log = raw.get("log")
         self.log = str(log).strip() if log else None
         self.health_url = str(raw.get("health_url") or "").strip()
+        # M21 bug 6/7: a command whose output decides "running" (the
+        # Hermes CLI for the gateway), and a status-only card.
+        status = raw.get("status")
+        status = status if isinstance(status, dict) else {}
+        self.status_command = str(raw.get("status_command")
+                                  or status.get("command") or "").strip() or None
+        self.status_only = bool(raw.get("status_only"))
         start = raw.get("start") or {}
         self.start_command = str(start.get("command") or "").strip() or None
         self.start_cwd = str(start.get("cwd") or "").strip() or None
         stop = raw.get("stop") or {}
         self.stop_command = str(stop.get("command") or "").strip() or None
+        restart = raw.get("restart") or {}
+        self.restart_command = str(restart.get("command") or "").strip() or None
         self.restart_warning = str(raw.get("restart_warning") or "").strip()
         self.stop_warning = str(raw.get("stop_warning") or "").strip()
 
     @property
     def controllable(self) -> bool:
         """Can the bridge start/stop it at all?"""
-        return bool(self.start_command)
+        return bool(self.start_command) and not self.status_only
 
 
 def parse_definitions(items: list) -> tuple[list[ServiceDef], list[str]]:
@@ -160,6 +203,14 @@ class ServiceManager:
         # id -> first time it was seen running (uptime estimate for
         # services started outside the bridge).
         self._first_seen: dict[str, float] = {}
+        # M21: ids that became ready at least once - a started service
+        # that later dies is then "stopped", not "crashed".
+        self._reached_ready: set[str] = set()
+        # M21: short caches for health_url / status_command answers so
+        # the watcher's 10 s cycle never spawns Basalt's /health or the
+        # Hermes CLI more than a few times per minute.
+        self._health_cache: dict[str, tuple[float, dict | None]] = {}
+        self._status_cache: dict[str, tuple[float, tuple[bool, int | None]]] = {}
         self._action_lock = threading.Lock()  # one action at a time
         # Brief cache of the full tasklist table (see _process_table):
         # one tasklist call per detection cycle instead of one per
@@ -284,7 +335,67 @@ class ServiceManager:
         except (OSError, ProcessLookupError):
             return False
 
+    def health(self, defn: ServiceDef) -> dict | None:
+        """Cached JSON GET of the service's health_url (M21 bug 5).
+
+        None when there is no health_url or it does not answer.
+        Basalt's /health carries {"loaded": true/false, "loading": ...,
+        "model": ..., "max_context": ...}; other servers may answer a
+        plain 200 without a "loaded" field.
+        """
+        if not defn.health_url:
+            return None
+        now = time.time()
+        cached = self._health_cache.get(defn.id)
+        if cached is not None and now - cached[0] < _HEALTH_TTL:
+            return cached[1]
+        result = None
+        try:
+            request = urllib.request.Request(
+                defn.health_url, headers={"Accept": "application/json"})
+            with urllib.request.urlopen(request, timeout=2.5) as response:
+                if 200 <= int(response.status) < 300:
+                    data = json.loads(response.read().decode("utf-8",
+                                                             "replace"))
+                    if isinstance(data, dict):
+                        result = data
+        except (OSError, ValueError, urllib.error.URLError):
+            result = None
+        self._health_cache[defn.id] = (now, result)
+        return result
+
+    def status_probe(self, defn: ServiceDef) -> tuple[bool, int | None] | None:
+        """(running, pid) from the service's status_command (M21 bug 6).
+
+        The Hermes CLI is the authority for the gateway: ``hermes
+        gateway status`` prints "Gateway process running (PID: N)" or
+        "Running manually" when up. Counting any hermes.exe was wrong -
+        the dashboard and chat windows are hermes.exe too. Cached
+        briefly so the watcher's cycle never spawns the CLI constantly.
+        """
+        if not defn.status_command:
+            return None
+        now = time.time()
+        cached = self._status_cache.get(defn.id)
+        if cached is not None and now - cached[0] < _STATUS_CMD_TTL:
+            return cached[1]
+        out = self._run(defn.status_command, timeout=15)
+        running = bool(_GATEWAY_RUNNING_RE.search(out))
+        pid = None
+        match = _PID_RE.search(out)
+        if match:
+            try:
+                pid = int(match.group(1))
+            except ValueError:
+                pid = None
+        result: tuple[bool, int | None] = (running, pid)
+        self._status_cache[defn.id] = (now, result)
+        return result
+
     def _running(self, defn: ServiceDef) -> bool:
+        if defn.status_command:
+            probe = self.status_probe(defn)
+            return bool(probe and probe[0])
         if defn.port:
             if not self.port_open(defn.port):
                 return False
@@ -306,6 +417,66 @@ class ServiceManager:
 
     # ------------------------------------------------------------- state
 
+    def _compute_state(self, defn: ServiceDef, running: bool,
+                       spawned: tuple[int, float] | None) -> tuple[str, float | None]:
+        """M21 bug 5: (state, elapsed_s) — stopped / starting / loading /
+        ready / crashed.
+
+        A service with a health_url is "loading" while its health answer
+        does not say loaded (Basalt opens its port before the model is
+        in memory). A started service whose process died before becoming
+        ready is "crashed"; one that became ready and later stopped is
+        "stopped" again, not a crash.
+        """
+        now = time.time()
+        if defn.status_command:
+            return ("ready" if running else "stopped"), None
+        if running:
+            health = self.health(defn)
+            if health is not None and "loaded" in health:
+                if health.get("loaded") is True:
+                    self._reached_ready.add(defn.id)
+                    return "ready", None
+                elapsed = (now - spawned[1]) if spawned else None
+                return "loading", elapsed
+            self._reached_ready.add(defn.id)
+            return "ready", None
+        if not spawned:
+            return "stopped", None
+        elapsed = now - spawned[1]
+        if not self.pid_alive(spawned[0]):
+            if defn.id in self._reached_ready:
+                # It ran for a while, then stopped: a stop, not a crash.
+                self._reached_ready.discard(defn.id)
+                return "stopped", None
+            return "crashed", elapsed
+        health = self.health(defn)
+        if defn.health_url and (health is None
+                                or health.get("loaded") is not True):
+            return "loading", elapsed
+        return "starting", elapsed
+
+    def _details_for(self, defn: ServiceDef) -> dict | None:
+        """The interesting bits of a service's health answer (M21:
+        Basalt's model / context / loaded flag on the card)."""
+        health = self.health(defn)
+        if not health:
+            return None
+        details: dict = {}
+        for key in ("model", "max_context", "loaded", "loading",
+                    "percent", "service"):
+            if key in health:
+                details[key] = health[key]
+        return details or None
+
+    @staticmethod
+    def _actions_for(defn: ServiceDef) -> list[str]:
+        """Which buttons the app may show for this card (M21 bug 7:
+        status-only cards get none)."""
+        if defn.status_only or not defn.start_command:
+            return []
+        return ["start", "stop", "restart"]
+
     def public_state(self, defn: ServiceDef, with_log: bool = True) -> dict:
         spawned = self._spawned.get(defn.id)
         running = self._running(defn)
@@ -313,7 +484,11 @@ class ServiceManager:
         uptime = None
         source = None
         if running:
-            if spawned and self.pid_alive(spawned[0]):
+            if defn.status_command:
+                probe = self.status_probe(defn)
+                pid = probe[1] if probe else None
+                source = "external"
+            elif spawned and self.pid_alive(spawned[0]):
                 pid, source = spawned[0], "bridge"
                 uptime = max(0.0, time.time() - spawned[1])
             else:
@@ -322,23 +497,35 @@ class ServiceManager:
                     pids = self.process_pids(defn.process)
                     pid = pids[0] if pids else None
                 source = "external"
-                first = self._first_seen.get(defn.id)
-                if first is None:
-                    first = time.time()
-                    self._first_seen[defn.id] = first
+            first = self._first_seen.get(defn.id)
+            if first is None:
+                first = time.time()
+                self._first_seen[defn.id] = first
+            if uptime is None:
                 uptime = max(0.0, time.time() - first)
         else:
             self._first_seen.pop(defn.id, None)
+        state, elapsed = self._compute_state(defn, running, spawned)
+        if not running and state == "stopped":
+            # A clean stop clears the spawn record (a "crashed" record
+            # stays so the card keeps showing what happened until the
+            # next start or stop).
             self._spawned.pop(defn.id, None)
+            self._reached_ready.discard(defn.id)
         return {
             "id": defn.id,
             "name": defn.name,
             "running": running,
+            "state": state,
+            "state_elapsed_s": round(elapsed, 1) if elapsed is not None else None,
             "port": defn.port,
             "pid": pid,
             "uptime_s": round(uptime, 1) if uptime is not None else None,
             "started_by": source,
             "controllable": defn.controllable,
+            "status_only": defn.status_only,
+            "actions": self._actions_for(defn),
+            "details": self._details_for(defn),
             "restart_warning": defn.restart_warning,
             "stop_warning": defn.stop_warning,
             "log_tail": self.log_tail(defn.log) if (with_log and defn.log) else [],
@@ -410,6 +597,21 @@ class ServiceManager:
                                                    self.cfg_dir,
                                                    "services.json")),
                     "service": self.public_state(defn)}
+        # M21 bug 6: services whose lifecycle a CLI owns (the Hermes
+        # gateway) are started THROUGH that command; there is no pid to
+        # track, the status_command decides when it is up.
+        if defn.status_command:
+            self._printer("[services] start %s via its start command"
+                          % defn.id)
+            self._run(defn.start_command, timeout=60)
+            self._status_cache.pop(defn.id, None)
+            came_up = self._wait_until(lambda: self._running(defn), 30.0)
+            state = self.public_state(defn)
+            if not came_up:
+                state["note"] = ("%s is not reporting running yet after "
+                                 "its start command - check it in a moment"
+                                 % defn.name)
+            return {"ok": True, "already": False, "service": state}
         log_handle = None
         try:
             if defn.log:
@@ -442,15 +644,19 @@ class ServiceManager:
                 except OSError:
                     pass
         self._spawned[defn.id] = (proc.pid, time.time())
+        self._reached_ready.discard(defn.id)
         self._proc_table = None  # the fresh process must show up at once
         self._netstat_cache = None  # ...and its listener must be found
+        self._health_cache.pop(defn.id, None)
         self._printer("[services] start %s (pid %d)%s"
                       % (defn.id, proc.pid,
                          " (stop_conflicts)" if conflicts else ""))
-        # Wait for the port (or the process) to come up, then report.
+        # M21 bug 5: wait briefly for the port (or the process); a
+        # service that is still loading keeps its "loading" state on
+        # the card with the elapsed time instead of a false failure.
         if defn.port:
             came_up = self._wait_until(lambda: self.port_open(defn.port),
-                                       20.0)
+                                       _START_PORT_WAIT_S)
             # shell=True records the shell's pid; the socket belongs to
             # the real listener - re-resolve so port attribution works.
             if came_up:
@@ -465,12 +671,36 @@ class ServiceManager:
             came_up = True
         state = self.public_state(defn)
         if not came_up:
+            if state.get("state") in ("starting", "loading"):
+                state["note"] = ("started (pid %d) - it is not answering "
+                                 "yet; the card shows its state" % proc.pid)
+                return {"ok": True, "already": False, "service": state}
             state["note"] = ("started (pid %d) but it did not come up within "
                              "the wait - check its log" % proc.pid)
-        return {"ok": came_up, "already": False, "service": state}
+            return {"ok": False, "already": False, "service": state}
+        return {"ok": True, "already": False, "service": state}
 
     def _kill(self, defn: ServiceDef, quiet: bool = False) -> bool:
         """Stop one service. Returns True when it is gone afterwards."""
+        if defn.status_command:
+            # M21 bug 6: the CLI owns the lifecycle - stop through its
+            # stop command, never by killing a pid we do not track.
+            gone = False
+            if defn.stop_command:
+                self._printer("[services] stop %s via its stop command"
+                              % defn.id)
+                self._run(defn.stop_command, timeout=30)
+                self._status_cache.pop(defn.id, None)
+                gone = self._wait_until(lambda: not self._running(defn),
+                                        20.0)
+            else:
+                gone = not self._running(defn)
+            self._spawned.pop(defn.id, None)
+            self._first_seen.pop(defn.id, None)
+            if not quiet:
+                self._printer("[services] stop %s (%s)"
+                              % (defn.id, "gone" if gone else "still up"))
+            return gone
         spawned = self._spawned.get(defn.id)
         pid = spawned[0] if spawned and self.pid_alive(spawned[0]) else None
         if pid is None and defn.port:
@@ -498,6 +728,7 @@ class ServiceManager:
             gone = True
         self._spawned.pop(defn.id, None)
         self._first_seen.pop(defn.id, None)
+        self._reached_ready.discard(defn.id)
         if not quiet:
             self._printer("[services] stop %s (%s)"
                           % (defn.id, "gone" if gone else "still up"))
@@ -513,6 +744,20 @@ class ServiceManager:
     def restart(self, service_id: str,
                 stop_conflicts: bool = False) -> dict:
         defn = self._find(service_id)
+        if defn.status_command and defn.restart_command:
+            # M21 bug 6: one CLI call does the whole restart.
+            self._printer("[services] restart %s via its restart command"
+                          % defn.id)
+            self._run(defn.restart_command, timeout=60)
+            self._status_cache.pop(defn.id, None)
+            came_up = self._wait_until(lambda: self._running(defn), 30.0)
+            result = {"ok": came_up, "restarted": True,
+                      "service": self.public_state(defn)}
+            if not came_up:
+                result["service"]["note"] = ("%s is not reporting running "
+                                             "yet after its restart"
+                                             % defn.name)
+            return result
         self._kill(defn, quiet=True)
         result = self.start(service_id, stop_conflicts=stop_conflicts)
         result["restarted"] = True

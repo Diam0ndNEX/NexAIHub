@@ -10,9 +10,23 @@
     "  name          what the card shows",
     "  port          optional; the bridge probes it to detect running",
     "  process       optional; process name to detect running (no port)",
+    "  health_url    optional; JSON GET whose \"loaded\" flag decides the",
+    "                loading/ready state (M21: Basalt opens its port",
+    "                before the model is loaded - the card then shows a",
+    "                \"loading\" state with the elapsed time instead of a",
+    "                false failure)",
     "  log           optional; file whose last lines the card shows",
+    "  status_command  optional; a command whose output decides running",
+    "                (M21: the Hermes gateway uses \"hermes gateway",
+    "                status\" - counting any hermes.exe was wrong, the",
+    "                dashboard and chat windows are hermes.exe too)",
+    "  status_only   true; the card shows no buttons (M21: Tailscale and",
+    "                the bridge - stopping them from the phone cuts the",
+    "                app off and nothing can turn them back on)",
     "  start         {command, cwd}; runs hidden + detached, output to log",
     "  stop          {command}; optional, default is to kill the pid",
+    "  restart       {command}; optional; one command that does the whole",
+    "                restart (used with status_command services)",
     "  restart_warning / stop_warning   shown in the app's confirmation",
     "",
     "Two services with the same port conflict (Basalt and llama-server",
@@ -63,22 +77,26 @@
     {
       "id": "hermes-gateway",
       "name": "Hermes gateway",
-      "_note": "The gateway runs inside the Hermes process (the dashboard serves /api/ws). Adjust process or start to match your setup.",
-      "process": "hermes.exe",
+      "_note": "M21: the Hermes CLI owns the gateway lifecycle. hermes.exe counting was wrong - the dashboard and chat windows are hermes.exe too. \"hermes gateway status\" decides running; start/stop/restart go through the CLI.",
+      "status_command": "hermes gateway status",
+      "start": {
+        "command": "hermes gateway start"
+      },
+      "stop": {
+        "command": "hermes gateway stop"
+      },
+      "restart": {
+        "command": "hermes gateway restart"
+      },
       "restart_warning": "Restarting the gateway drops live agent sessions."
     },
     {
       "id": "tailscale",
       "name": "Tailscale",
+      "_note": "M21: status-only. Stopping Tailscale from the phone cuts the connection the phone itself uses, and the app could not turn it back on.",
       "process": "tailscaled.exe",
-      "start": {
-        "command": "net start Tailscale",
-        "cwd": ""
-      },
-      "stop": {
-        "command": "net stop Tailscale"
-      },
-      "stop_warning": "Stopping Tailscale cuts the phone off when you are away from the LAN."
+      "status_only": true,
+      "stop_warning": "Status-only on purpose: stopping Tailscale cuts the phone off when you are away from the LAN, and the app cannot start it back up. Use the Start menu or `net start Tailscale` in a terminal on the laptop."
     }
   ]
 }

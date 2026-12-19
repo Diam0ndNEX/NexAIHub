@@ -100,7 +100,11 @@ struct SettingsRootView: View {
                     if let last = eventsStore.recentEvents.first {
                         LabeledContent("Last laptop event", value: last.text)
                     }
-                    Text("The laptop pushes these events over a live stream while Nex AI is connected. Notifications arrive while the app is running.")
+                    // M21 bug 2: be honest — iOS suspends the events
+                    // stream seconds after the app goes to the
+                    // background, so "notifications" only arrive while
+                    // the app is open.
+                    Text("The laptop pushes these events over a live stream while Nex AI is connected. iOS suspends the stream a few seconds after the app goes to the background — alerts only arrive while the app is open. Events that happen while the app is closed are missed; the next time you open the app it shows the current state.")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }
@@ -113,6 +117,19 @@ struct SettingsRootView: View {
                         LabeledContent("Terminal",
                                        value: (status.terminalEnabled ?? false)
                                        ? "on" : "off")
+                        // M21 bug 1: the laptop-side gate for the
+                        // command editor, shown where the owner can
+                        // see it.
+                        LabeledContent("Command editing",
+                                       value: (status.commandsEditable ?? true)
+                                       ? "on" : "off")
+                        // M21 bug 3: how this bridge copy was started.
+                        if let startup = status.startup,
+                           let description = startup.description {
+                            Label(description, systemImage: "power")
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                        }
                         if let issues = status.issues, !issues.isEmpty {
                             ForEach(issues, id: \.self) { issue in
                                 Label(issue, systemImage: "exclamationmark.triangle")
@@ -158,10 +175,10 @@ struct SettingsRootView: View {
                             .foregroundStyle(.secondary)
                     }
                     let powerOn = powerInfo?.supported == true
-                    Button("Sleep") {
-                        Task { await runPower(action: "sleep", delayS: nil) }
-                    }
-                    .disabled(!powerOn)
+                    // M21 bug 4: sleep asks first — the phone cannot
+                    // wake the laptop, and the confirmation says so.
+                    Button("Sleep…") { powerAction = "sleep" }
+                        .disabled(!powerOn)
                     Button("Restart…") { powerAction = "restart" }
                         .disabled(!powerOn)
                     Button("Shut down…") { powerAction = "shutdown" }
@@ -233,6 +250,10 @@ struct SettingsRootView: View {
             }
             // M20: restart/shutdown ask first — the laptop really goes
             // down; "Cancel pending" undoes it before the timer expires.
+            // M21 bugs 3+4: the confirmations now say what really
+            // happens — the login screen after a restart (the bridge
+            // starts before login only with the scheduled task), and
+            // that the phone cannot wake the laptop from sleep.
             .alert("Restart the laptop?",
                    isPresented: Binding(get: { powerAction == "restart" },
                                         set: { if !$0 { powerAction = nil } })) {
@@ -241,7 +262,7 @@ struct SettingsRootView: View {
                 }
                 Button("Cancel", role: .cancel) { powerAction = nil }
             } message: {
-                Text("The laptop restarts in 10 seconds. You can cancel it from this screen before that happens.")
+                Text("The laptop restarts in 10 seconds. After it comes back it sits at the LOGIN screen: the bridge starts before login only if the scheduled task is installed (Settings > Health shows how this copy starts); Basalt and the Hermes gateway start after you log in. You can cancel from this screen before that happens.")
             }
             .alert("Shut the laptop down?",
                    isPresented: Binding(get: { powerAction == "shutdown" },
@@ -251,7 +272,19 @@ struct SettingsRootView: View {
                 }
                 Button("Cancel", role: .cancel) { powerAction = nil }
             } message: {
-                Text("The laptop shuts down in 5 seconds. You can cancel it from this screen before that happens.")
+                Text("The laptop shuts down in 5 seconds and will not come back on its own — press its power button. When it is on again, the bridge starts before login only if the scheduled task is installed; Basalt and the Hermes gateway start after you log in.")
+            }
+            .alert("Sleep the laptop?",
+                   isPresented: Binding(get: { powerAction == "sleep" },
+                                        set: { if !$0 { powerAction = nil } })) {
+                Button("Sleep", role: .destructive) {
+                    Task { await runPower(action: "sleep", delayS: nil) }
+                }
+                Button("Cancel", role: .cancel) { powerAction = nil }
+            } message: {
+                Text((powerInfo?.sleepNote
+                      ?? "You can't wake the laptop from the phone.")
+                     + " Press a key or open the lid to wake it.")
             }
             .onAppear {
                 Task { await loadHealth() }

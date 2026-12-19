@@ -14,11 +14,88 @@ from __future__ import annotations
 
 import ctypes
 import os
+import re
 import subprocess
+import threading
+import time
 
 _CREATE_NO_WINDOW = 0x08000000
 _ACTIONS = ("sleep", "restart", "shutdown")
 _MAX_DELAY_S = 600
+_CAPS_TTL = 600.0               # powercfg answers are cached 10 minutes
+_caps_cache: tuple[float, dict] | None = None
+_caps_lock = threading.Lock()
+
+
+def _power_capabilities() -> dict:
+    """What THIS laptop's power policy does with "sleep" (M21 bug 4).
+
+    Cached: ``powercfg /a`` and the hibernate-after idle setting do not
+    change while the bridge runs. Keys: hibernation_available (bool),
+    hibernate_after_s (int | None, 0 = never).
+    """
+    global _caps_cache
+    with _caps_lock:
+        now = time.time()
+        if _caps_cache and now - _caps_cache[0] < _CAPS_TTL:
+            return _caps_cache[1]
+        result = {"hibernation_available": False, "hibernate_after_s": None}
+        if os.name == "nt":
+            kwargs: dict = {"capture_output": True, "text": True,
+                            "timeout": 10, "creationflags": _CREATE_NO_WINDOW}
+            try:
+                out = subprocess.run(["powercfg", "/a"], **kwargs).stdout or ""
+                # The available list comes before the "not available"
+                # section; a bare "Hibernate" line there means S4 is on.
+                available = out.split("not available", 1)[0]
+                result["hibernation_available"] = bool(
+                    re.search(r"(?mi)^\s*Hibernate\s*$", available))
+                query = subprocess.run(
+                    ["powercfg", "/query", "SCHEME_CURRENT", "SUB_SLEEP",
+                     "HIBERNATEIDLE"], **kwargs).stdout or ""
+                match = re.search(r"Current AC Power Index:\s*0x([0-9a-fA-F]+)",
+                                  query)
+                if match:
+                    result["hibernate_after_s"] = int(match.group(1), 16)
+            except (OSError, subprocess.SubprocessError):
+                pass
+        _caps_cache = (now, result)
+        return result
+
+
+def sleep_note() -> str:
+    """Plain words about what "sleep" does on THIS laptop (M21 bug 4):
+    the phone cannot wake it, and whether hibernation can take over."""
+    if os.name != "nt":
+        return "You can't wake the laptop from the phone."
+    caps = _power_capabilities()
+    parts = ["You can't wake the laptop from the phone."]
+    if caps.get("hibernation_available"):
+        parts.append("Hibernation is also available here: if the laptop "
+                     "comes back fully off, Windows hibernated it instead "
+                     "of sleeping.")
+    after = caps.get("hibernate_after_s")
+    if after:
+        parts.append("Windows hibernates after %d minute(s) of sleep."
+                     % max(1, after // 60))
+    return " ".join(parts)
+
+
+def _sleep_now() -> bool:
+    """Suspend (not hibernate) via powrprof's SetSuspendState with clean
+    booleans: Hibernate=FALSE, ForceCritical=TRUE,
+    DisableHibernateEvent=FALSE (M21 bug 4).
+
+    The old ``rundll32.exe powrprof.dll,SetSuspendState 0,1,0`` passed
+    its arguments through a string that the export parsed with leftover
+    register garbage; on some machines that came out as hibernate
+    instead of sleep. SetSuspendState blocks until the machine wakes,
+    so callers run it on their own thread.
+    """
+    try:
+        return bool(ctypes.windll.powrprof.SetSuspendState(0, 1, 0))
+    except OSError:
+        return False
 
 
 def system_uptime_s() -> float | None:
@@ -103,6 +180,14 @@ def run_power(action: str, delay_s: int = 0,
         return {"ok": True, "dry_run": True, "action": action,
                 "command": " ".join(argv),
                 "message": "dry run — nothing was executed"}
+    if action == "sleep":
+        # M21 bug 4: a clean SetSuspendState(FALSE, TRUE, FALSE) on its
+        # own thread — the call blocks until the machine wakes, and the
+        # HTTP answer must not wait for that.
+        threading.Thread(target=_sleep_now, name="nex-sleep",
+                         daemon=True).start()
+        return {"ok": True, "action": "sleep", "exit_code": 0,
+                "message": "going to sleep — %s" % sleep_note()}
     try:
         out = _run(argv)
     except (OSError, subprocess.SubprocessError) as exc:

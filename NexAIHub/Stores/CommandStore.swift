@@ -17,6 +17,12 @@ final class CommandStore: ObservableObject {
     /// Output of the last run, shown under the buttons.
     @Published private(set) var lastResult: ShellResult?
     @Published private(set) var lastRunID: String?
+    /// M21 bug 1: whether the laptop allows creating/editing saved
+    /// commands at all (terminal_enabled or commands_editable, both
+    /// laptop-side, default off). Running existing commands is always
+    /// allowed. Defaults to true so a pre-M21 bridge keeps its M20
+    /// behaviour; the bridge enforces the gate anyway (403).
+    @Published private(set) var canEdit = true
 
     private let connectionManager: ConnectionManager
 
@@ -35,6 +41,8 @@ final class CommandStore: ObservableObject {
             let response = try await client.commands()
             commands = response.commands
             configError = response.configError
+            // M21 bug 1: the laptop decides; absent = pre-M21 bridge.
+            canEdit = response.commandsEditable ?? true
             error = nil
         } catch let err as BridgeError {
             error = err.errorDescription ?? err.localizedDescription

@@ -108,6 +108,14 @@ final class ServiceStore: ObservableObject {
             if let message = result.message, result.ok == false {
                 error = message
             }
+            if id == "bridge" && action == "restart" {
+                // M21 bug 7: the bridge relaunches itself through
+                // ops/start-bridge.ps1 (a few seconds); refreshing
+                // right away would only show a false "can't reach the
+                // bridge". Give the new copy time to come up, then
+                // refresh (the 5 s polling loop covers the rest).
+                try? await Task.sleep(nanoseconds: 6_000_000_000)
+            }
             await refresh()
             return result.ok ?? true
         } catch let err as BridgeError {
