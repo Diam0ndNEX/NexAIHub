@@ -135,9 +135,9 @@ struct ServicesView: View {
     private func defaultWarning(_ action: String) -> String {
         switch action {
         case "stop":
-            "Whatever is using this service stops right now."
+            return "Whatever is using this service stops right now."
         case "restart":
-            "The service stops and starts again. Anything using it at this moment is interrupted."
+            return "The service stops and starts again. Anything using it at this moment is interrupted."
         default:
             return "Start this service?"
         }
