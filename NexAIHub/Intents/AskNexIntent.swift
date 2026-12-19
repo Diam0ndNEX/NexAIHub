@@ -59,8 +59,7 @@ struct NexShortcuts: AppShortcutsProvider {
             intent: LaptopStatusIntent(),
             phrases: [
                 "What is the \(.applicationName) laptop status",
-                "\(.applicationName) laptop status",
-                "Laptop status"
+                "\(.applicationName) laptop status"
             ],
             shortTitle: "Laptop status",
             systemImageName: "laptopcomputer"),
@@ -68,8 +67,7 @@ struct NexShortcuts: AppShortcutsProvider {
             intent: RestartBasaltIntent(),
             phrases: [
                 "Restart Basalt with \(.applicationName)",
-                "\(.applicationName) restart Basalt",
-                "Restart Basalt"
+                "\(.applicationName) restart Basalt"
             ],
             shortTitle: "Restart Basalt",
             systemImageName: "arrow.clockwise"),
@@ -77,8 +75,7 @@ struct NexShortcuts: AppShortcutsProvider {
             intent: RestartGatewayIntent(),
             phrases: [
                 "Restart the Hermes gateway with \(.applicationName)",
-                "\(.applicationName) restart gateway",
-                "Restart Hermes gateway"
+                "\(.applicationName) restart gateway"
             ],
             shortTitle: "Restart gateway",
             systemImageName: "arrow.clockwise.circle"),
@@ -86,8 +83,7 @@ struct NexShortcuts: AppShortcutsProvider {
             intent: RunSpeedTestIntent(),
             phrases: [
                 "Run a speed test with \(.applicationName)",
-                "\(.applicationName) speed test",
-                "Run speed test"
+                "\(.applicationName) speed test"
             ],
             shortTitle: "Speed test",
             systemImageName: "speedometer"),
