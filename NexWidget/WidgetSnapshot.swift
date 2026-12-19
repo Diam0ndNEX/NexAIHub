@@ -1,4 +1,5 @@
 import Foundation
+import WidgetKit
 
 // MARK: - WidgetSnapshot (M21 phase 3 item 9)
 
