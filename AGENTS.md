@@ -7,24 +7,31 @@ Replaces `.clinerules` (kept for history). Read this, then `PROGRESS.md`, then
 ## 1. Project goal
 
 **Nex AI Hub** — a native iOS/iPadOS app (SwiftUI, one IPA for iPhone + iPad,
-app name "Nex AI") plus a laptop bridge. The app lets the owner use AI models
-running in **LM Studio on a Windows laptop** (RTX 5060 8 GB, 32 GB RAM) from
-iPhone/iPad over Wi-Fi or Tailscale.
+app name "Nex AI") plus a laptop bridge. It started as a way to chat with the
+laptop's models from the phone. Since M19 its job is different: the owner uses
+the official Hermes iOS app for chat and agent work, and Nex AI is the **remote
+control and status screen for the laptop's AI setup** (services on/off/restart,
+stats, logs, saved commands, an optional terminal) plus a small emergency chat
+for when Hermes is down.
 
 ```
-iPhone/iPad ──(LAN or Tailscale)──> nex_bridge.py :8765 ──> LM Studio :1234
-                                                          └──> lms CLI, files
+iPhone/iPad ──(Tailscale / LAN)──> nex_bridge.py :8765 ──> Basalt :8080 (the model)
+                                                         ├─> Hermes gateway / dashboard :9119
+                                                         └─> services, stats, commands
 ```
+
+The laptop: Lenovo Legion, RTX 5060 Laptop 8 GB, 32 GB RAM, Windows 11. The
+model server is **Basalt** serving Qwen4-35B-A3B on `127.0.0.1:8080`
+(OpenAI-compatible API, plus `GET /health`), 262k context. llama-server
+(`C:\llama\start.ps1`) is the fallback on the same port; only one runs at a
+time. LM Studio is no longer used.
 
 Two parts in one repo:
-1. `bridge/` — Python 3.10+ **stdlib only** server (port 8765). Proxies chat as
-   resumable jobs with SSE streaming, reports system stats, loads/unloads models
-   via `lms` CLI, browses files, syncs conversations, keeps the laptop awake.
-2. `NexAIHub/` — the SwiftUI app. Chat with streaming, Models, Dashboard,
-   Files, Stats/Benchmark, Settings. Zero dependencies (Apple frameworks only).
+1. `bridge/` — Python 3.10+ **stdlib only** server (port 8765).
+2. `NexAIHub/` — the SwiftUI app. Zero dependencies (Apple frameworks only).
 
-The app only talks to the bridge (one port, one bearer token). LM Studio stays
-on `127.0.0.1:1234` and is never exposed.
+The app only talks to the bridge (one port, one bearer token). The model server
+stays on `127.0.0.1` and is never exposed.
 
 Fixed facts (do not change): bundle ID `com.diam0ndnex.nexaihub`, deployment
 target **iOS 18.0** (runner SDK 18.5 — **no iOS 26 APIs**), Swift 5 mode,
@@ -102,90 +109,94 @@ the bridge runs locally.
 - A milestone is DONE only when its "Done when" in TASK.md is true and the
   relevant CI run is green.
 
-## 4. Coding conventions
+## 4. How you work here
 
-- Complete files, no placeholders, no `// implement later`, no fake data in the
-  app (fake data lives only in bridge `--fake-llm` mode).
-- Write files up to ~800 lines in one tool call; split only when bigger or when
-  the parts are logically separate modules. Views may be split into subviews
-  when a `body` gets too big for the type-checker.
-- Follow `docs/BRIDGE_API.md` exactly on both sides; change the doc first.
-- Re-check `docs/SWIFT_PITFALLS.md` before writing Swift and on build failures.
-  Key traps: no invented APIs (iOS 18 SDK only, no `.glassEffect`);
-  `import SwiftUI`/`Charts`/`PhotosUI`/`Speech` etc. per file; no `fatalError`,
-  `try!`, or force unwraps on network/disk data; `@MainActor` stores;
-  `Task.detached` captures locals, not main-actor state; exhaustive switches.
+You run on a fast local model with a large context (Basalt, ~80 t/s, 262k
+tokens, Hermes compresses history at about 196k). That changes how to work
+compared with the Cline days:
+
+- Read as much as you need. Whole files, several docs, the whole bridge — that
+  is fine and usually faster than guessing. Read `PROGRESS.md` first.
+- Write whole files or whole features in one go when that is clearer. There is
+  no line limit; split files when the parts are separate ideas or when a
+  SwiftUI `body` gets too big for the type-checker, not to stay under a number.
+- Plan briefly, then build complete features. Run the bridge tests and push
+  for CI after a feature, not after every line.
+- Decide things yourself when one option is clearly simplest and fits; record
+  the decision in PROGRESS.md "Decisions". Ask the owner when a choice is
+  genuinely open, costly, or changes what the app does.
+- If the same approach fails several times, step back and try a simpler one
+  instead of repeating it. If a nice-to-have keeps breaking the build, drop it
+  and note it under "Dropped" in PROGRESS.md.
+
+Quality bar (this is what makes the app good, keep it):
+- Complete code: no placeholders, no `// implement later`, no fake data in the
+  app (fake data lives only in the bridge's `--fake-llm` mode and in tests).
+- Every visible control works; every screen has loading, empty, error and
+  offline states.
+- Follow `docs/BRIDGE_API.md` on both sides; change the doc first.
+- Check `docs/SWIFT_PITFALLS.md` before writing Swift and on build failures:
+  iOS 18 SDK only (no `.glassEffect`, no invented APIs), imports per file, no
+  `fatalError` / `try!` / force unwraps on network or disk data, `@MainActor`
+  stores, exhaustive switches.
 - Networking: `BridgeClient` async/await, snake_case JSON, `secondsSince1970`
-  dates, typed `BridgeError`. Streaming via `session.bytes` + `SSEParser`;
-  resume jobs with `from=<deltas received>`.
-- Persistence: JSON files in Application Support (atomic writes, debounced);
-  token in Keychain only, never in UserDefaults or logs.
-- Quality bar: every visible control works; every screen has loading, empty,
-  error and offline states. Unit tests cover pure logic only (no network).
-- Shell here is **git-bash** (POSIX syntax: `&&`, `$HOME`, `/c/Users/...`);
-  pass forward-slash native paths to native tools. Python: `python`.
-- Git identity is already configured (Diam0ndNEX / noreply email).
+  dates, typed `BridgeError`; streaming via `session.bytes` + `SSEParser`.
+- Persistence: JSON in Application Support (atomic writes); the token lives in
+  the Keychain only, never in UserDefaults or logs.
+- Unit tests cover pure logic (parsers, encoders, decisions); bridge tests
+  cover every route.
+- Shell is **git-bash** (`&&`, `$HOME`, `/c/Users/...`); Python is `python`.
+  Git identity is already configured.
 
-## 5. Milestone status
+## 5. Milestones and git
 
-**`PROGRESS.md` is the single source of truth** for milestone status (done /
-in progress / next / known problems / decisions); it is updated at the end of
-each milestone. Do not copy status into this file — it goes stale.
+- **`PROGRESS.md` is the single source of truth** for milestone status
+  (done / in progress / next / known problems / decisions). Keep it short and
+  update it at the end of each milestone. Do not copy status into this file.
+- Work on **`main`**: commit each working milestone (or a clean part of one)
+  with a clear message and push. CI runs on those pushes. Never force-push.
+- A milestone is done when its goal works, the bridge tests pass and CI is
+  green.
 
-Root-level leftovers from Cline's debugging: `ci-fail.log`, `fail2.log`,
-`fail3.log`, `test_fail.log`, `testlog.txt`, `_gitstatus.txt`, `runs.json`
-(`*.log` and `runs.json` are git-ignored; `_gitstatus.txt` is committed).
-Ask before deleting.
+## 6. Safety (these protect the owner's laptop — keep them)
 
-## 6. Working rules (new)
+- **You run on Basalt yourself.** Stopping or restarting Basalt, llama-server
+  or the Hermes gateway would cut you off mid-task, so don't do that for real.
+  Build and test those features against small fake services and the bridge's
+  `--fake-llm` mode; the owner presses the real buttons. Short test requests
+  to the model on port 8080 are fine (e.g. to check the emergency chat works);
+  don't run long load tests against it.
+- **Stay inside this project folder** for reading and writing. Paths outside
+  it (like `C:\Ai Model\...` or `C:\llama\...`) may appear in config files
+  and example configs; you don't need to open them.
+- Run the bridge with `--fake-llm` for testing. The real bridge is started
+  only through the `ops\` scripts (see §8); one copy already runs hidden at
+  login.
+- **Nothing is exposed to the internet.** Access goes through Tailscale (or
+  the LAN). Never use `tailscale funnel` or open router ports. Any remote
+  access beyond that would need HTTPS and a strong login first.
+- **No secrets** (tokens, PINs, passwords) in code, commits, logs or chat. The
+  real token lives in `bridge/config.json` on the laptop and in the app's
+  Keychain; both stay out of git (`config.json`, `bridge/data/`, `*.log` are
+  git-ignored).
+- Features that run commands on the laptop (saved commands, the terminal)
+  stay behind the bearer token; the terminal is off unless the owner enables
+  it in the laptop config.
+- Ask the owner before deleting files outside what a milestone clearly
+  replaces, installing anything system-wide, changing Windows settings, or
+  anything else that is hard to undo.
 
-- Plan briefly, then work in whole features. Run bridge tests / CI after each
-  feature, not after each line.
-- Keep `PROGRESS.md` short (done / in progress / next / known problems); update
-  it at the end of each milestone and commit it with the milestone.
-- Commit on **`main`** after each working milestone with a clear message, then
-  **push to `main`** — CI runs on those pushes (build.yml always; test.yml when
-  the message contains `[test]`). Never force-push. (`hermes-work` is retired;
-  it existed from the era when the agent could not touch `main`.)
-- One milestone at a time, in order. Read only the docs the milestone needs.
-- Stop rules (kept, they prevent real mistakes): same error 3 times → rewrite
-  that piece simpler; a nice-to-have blocks >5 builds → drop it and note under
-  "Dropped" in PROGRESS.md; 12 failed builds in one milestone → note BLOCKED
-  and move on.
-- The user is present: ask when a decision is genuinely ambiguous or costly;
-  otherwise choose the simplest option that fits TASK.md and record it in
-  PROGRESS.md "Decisions".
+## 7. Background (why some things are the way they are)
 
-## 7. Safety rules (hard)
+- iOS builds and tests only run in GitHub Actions (no Xcode on the laptop),
+  which is why every iOS change goes through a push to `main`.
+- macOS runner capacity is tight; a run that "failed" with zero steps is a
+  GitHub capacity issue — re-dispatch it (§3).
+- Older parts of the code and docs mention LM Studio and the `lms` CLI; that
+  was the setup before Basalt. M19 removes the parts the new app no longer
+  needs.
 
-- **Stay inside this project folder**; never read or write outside it.
-- The agent runs on the SAME LM Studio as the project. Never run `lms load`,
-  `lms unload`, `lms server stop`; never restart/stop llama-server; never send
-  requests to port **1234** (LM Studio) or **8080** (the model this agent runs
-  on). Allowed: `lms --help`, `lms <cmd> --help`, `lms ls --json`,
-  `lms ps --json`, `lms version`.
-- Start the bridge only with **`--fake-llm`**.
-- Nothing is exposed to the internet. Any remote access needs HTTPS and strong
-  login first.
-- No secrets, tokens or passwords in files, logs or chat. Token: Keychain on
-  the app, `bridge/config.json` on the laptop — both git-ignored
-  (`config.json`, `bridge/data/`, `*.log`, `runs.json`, `*.xcodeproj/`,
-  `build/`, `__pycache__/`).
-- Ask before: deleting files, installing system-wide software, changing system
-  settings, anything hard to undo. No auto-approve-everything.
-
-## 8. Dropped from .clinerules (weak-model workarounds)
-
-Removed: ~15000-char editor limit and split-just-because rules; "keep files
-under ~400 lines"; forced tiny steps / "batch 300–800 lines per build";
-non-blocking build-loop choreography as a rigid ritual (kept only the
-check-run-while-working idea); PowerShell-specific advice (`;` chaining,
-`gh.exe` full path — `gh` is on PATH and the shell is git-bash now); "never ask
-the user questions" (user is present); context-percentage handoff + `new_task`
-ritual (PROGRESS.md + this file replace it); `[test]`-in-last-commit-per-
-milestone cadence tied to pushing (CI now triggered per §3).
-
-## 9. "Connect me" (M17)
+## 8. "Connect me" (M17)
 
 When the user asks to be connected (pair the phone):
 
@@ -196,7 +207,7 @@ When the user asks to be connected (pair the phone):
 2. Fix what the scripts allow: if the bridge is off, run
    `ops\start-bridge.ps1` (hidden, detached, never a second copy; it
    also fixes a stale/missing `engine` key). These scripts may run the
-   REAL bridge — the exception to §7's `--fake-llm` rule.
+   REAL bridge — the exception to §6's `--fake-llm` rule.
 3. Run `ops\pin.ps1` and answer with the public address
    (`https://legion15ahp10.tail625cd0.ts.net:8443`), the 6-digit PIN,
    and the note that the PIN is valid for about 10 minutes.
