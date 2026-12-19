@@ -9,15 +9,18 @@ on spare ports - never the real Basalt on 8080.
 
 from __future__ import annotations
 
+import atexit
 import faulthandler
 import io
 import json
 import os
 import queue
 import re
+import shutil
 import socket
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import urllib.error
@@ -579,8 +582,15 @@ def main() -> int:
     unit_tests()
     m17_unit_tests()
 
-    # Fresh data dir so the default config applies deterministically.
-    data_dir = os.path.join("bridge", "data")
+    # Fresh, ISOLATED data dir. It must NOT be bridge/data: that is the
+    # real bridge's store dir, and its pairings.json holds the phone's
+    # paired token. A test run that wiped it logged the phone out with
+    # 401 "token rejected" (and the failed-token rate limiter then
+    # answered 429 for a while). Everything the suite writes — config,
+    # fixtures, pairings — stays in the temp dir; the real data dir is
+    # never touched.
+    data_dir = tempfile.mkdtemp(prefix="nexai-test-")
+    atexit.register(shutil.rmtree, data_dir, True)
     for name in ("config.json", "pairings.json", "settings.json",
                  "services.json", "commands.json", "smoke_trace.txt",
                  "test_out.txt", "test_err.txt", "basalt-test.log"):

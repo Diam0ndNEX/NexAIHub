@@ -419,6 +419,18 @@ inserts its own card, so the owner saw two bridge cards. Note:
 services.json/commands.json do not exist yet; the bridge falls back
 to the examples with a config note (by design).
 
+**2.0.3 (same day):** the phone then got 401 "token rejected" (+ a
+429 burst from the failed-token rate limiter). Root cause: the bridge
+test suite used bridge/data as ITS data dir and deletes pairings.json
+on every run — the 07:51 test run wiped the phone's pairing (only the
+test's own "tester" entry remained). Real bridge and tests share the
+store dir (default_data_dir = bridge/data). Fix: the suite now uses a
+temp dir (tempfile.mkdtemp + atexit rmtree); verified pairings.json
+survives a test run. Also added Settings > "Pair or re-pair a laptop"
+(ManualConnectView sheet) — re-pairing was onboarding-only before;
+addConnection() updates the same host:port in place, so re-pairing
+the same laptop refreshes its token. User must re-pair once (new PIN).
+
 ## Known problems / notes
 - CI workflows trigger on push to `main` only; we work on `main` now (user
   allowed commits there), so pushes trigger CI normally.

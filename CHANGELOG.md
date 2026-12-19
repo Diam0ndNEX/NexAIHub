@@ -4,6 +4,18 @@ Plain lines for you as the user — newest version first. This same file
 is bundled into the app: Settings > What's new shows it, and after an
 update the newest entry is shown once on first launch.
 
+## 2.0.3 - 2026-12-19
+
+- Added: Settings > "Pair or re-pair a laptop". Re-pairing no longer
+  needs onboarding or deleting the app — if the bridge ever rejects
+  your stored token, re-pairing the same laptop refreshes it in place.
+- If your phone currently shows "token rejected" (401) everywhere:
+  that is the bug below. Update to this build, then re-pair once from
+  Settings (you will get a fresh PIN from the laptop).
+- Fixed (behind the scenes): the bridge's test suite shared the real
+  data folder and one test run wiped the phone's pairing. Tests now
+  run in a temporary folder; the real pairings survive every run.
+
 ## 2.0.2 - 2026-12-19
 
 - Fixed: after a successful manual connect the app stayed on the

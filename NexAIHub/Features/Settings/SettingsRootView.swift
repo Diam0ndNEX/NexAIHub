@@ -9,6 +9,7 @@ struct SettingsRootView: View {
     @EnvironmentObject private var connectionManager: ConnectionManager
     @State private var showConnections = false
     @State private var showActivityLog = false
+    @State private var showPair = false
     /// M17: /v1/status health — engine + plain-word issues.
     @State private var healthStatus: StatusInfo?
     @State private var healthError: String?
@@ -25,6 +26,24 @@ struct SettingsRootView: View {
                                 .foregroundStyle(.primary)
                             Spacer()
                             ConnectionBadge()
+                        }
+                    }
+                    // Re-pairing is not onboarding-only: if the bridge
+                    // ever rejects the stored token (pairings file lost,
+                    // token expired), this is the only way back without
+                    // deleting the app. addConnection() updates the
+                    // existing connection in place for the same
+                    // host:port, so re-pairing the same laptop just
+                    // refreshes its token.
+                    Button {
+                        showPair = true
+                    } label: {
+                        HStack {
+                            Text("Pair or re-pair a laptop")
+                                .foregroundStyle(.primary)
+                            Spacer()
+                            Image(systemName: "plus.circle")
+                                .foregroundStyle(.secondary)
                         }
                     }
                 }
@@ -134,6 +153,9 @@ struct SettingsRootView: View {
             }
             .sheet(isPresented: $showActivityLog) {
                 ActivityLogView()
+            }
+            .sheet(isPresented: $showPair) {
+                ManualConnectView { showPair = false }
             }
             .onAppear { Task { await loadHealth() } }
         }
