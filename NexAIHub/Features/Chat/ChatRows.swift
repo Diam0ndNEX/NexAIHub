@@ -89,6 +89,8 @@ enum ReplyCache {
             && (entry.finished || message.state == .streaming)
     }
 
+    static func clear() { entries = [:] }
+
     /// Nil: a long reply that still has to be prepared.
     static func reply(for message: ChatMessage) -> PreparedReply? {
         if isFresh(message) { return entries[message.id]?.reply }

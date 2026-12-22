@@ -32,6 +32,15 @@ final class LaptopStore: ObservableObject {
             }
     }
 
+    func restore(_ seen: LastSeen) {
+        stack = seen.stack
+        timeline = seen.timeline
+        usage = seen.usage
+        checks = seen.checks
+        status = seen.status
+        updates = seen.updates
+    }
+
     var problems: [CheckItem] {
         (checks ?? []).filter { $0.level != "ok" }
     }

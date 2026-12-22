@@ -14,6 +14,7 @@ struct ChatListView: View {
     @State private var renaming: Conversation?
     @State private var newTitle = ""
     @State private var preparedDraft: String?
+    @SceneStorage("chat") private var savedChat = ""
 
     private var shown: [Conversation] {
         let all = chat.conversations.filter { !$0.messages.isEmpty }
@@ -79,6 +80,12 @@ struct ChatListView: View {
                 try? await Task.sleep(nanoseconds: 20_000_000_000)
             }
         }
+        .onAppear {
+            if selected == nil, let id = UUID(uuidString: savedChat), chat.conversation(id) != nil {
+                selected = id
+            }
+        }
+        .onChange(of: selected) { _, id in savedChat = id?.uuidString ?? "" }
         .onChange(of: askNex.pending?.id, initial: true) { _, _ in takeShortcutRequest() }
         .alert("Rename chat", isPresented: Binding(
             get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {

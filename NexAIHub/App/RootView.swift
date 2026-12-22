@@ -100,6 +100,8 @@ struct AppShell: View {
     @EnvironmentObject private var settings: SettingsStore
     @AppStorage("changelog.lastSeenVersion") private var lastSeenVersion = ""
     @State private var showNews = false
+    /// iOS brings these back after it closed the app in the background.
+    @SceneStorage("tab") private var savedTab = ""
 
     var body: some View {
         TabView(selection: $router.tab) {
@@ -122,7 +124,11 @@ struct AppShell: View {
         .tabViewStyle(.sidebarAdaptable)
         .background { shortcuts }
         .modifier(AskNexHandoff())
+        .onChange(of: router.tab) { _, tab in savedTab = tab.rawValue }
         .onAppear {
+            if let tab = AppTab(rawValue: savedTab), AskNexRequestStore.shared.pending == nil {
+                router.tab = tab
+            }
             guard let latest = Changelog.latest, latest.version != lastSeenVersion else { return }
             lastSeenVersion = latest.version
             showNews = true

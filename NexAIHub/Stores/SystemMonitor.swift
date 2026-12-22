@@ -24,6 +24,11 @@ final class SystemMonitor: ObservableObject {
         self.connectionManager = connectionManager
     }
     
+    func restore(_ seen: LastSeen) {
+        latest = seen.sample
+        history = seen.history
+    }
+
     // MARK: - Consumer lifecycle
     
     func addConsumer() {

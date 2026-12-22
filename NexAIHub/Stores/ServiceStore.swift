@@ -37,6 +37,8 @@ final class ServiceStore: ObservableObject {
         self.connectionManager = connectionManager
     }
 
+    func restore(_ seen: LastSeen) { services = seen.services }
+
     // MARK: - Consumer lifecycle (same pattern as SystemMonitor)
 
     func addConsumer() {

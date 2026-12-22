@@ -26,6 +26,8 @@ final class CommandStore: ObservableObject {
 
     private let connectionManager: ConnectionManager
 
+    func restore(_ seen: LastSeen) { commands = seen.commands }
+
     init(connectionManager: ConnectionManager) {
         self.connectionManager = connectionManager
     }
@@ -237,6 +239,11 @@ final class ModelSpeedStore: ObservableObject {
     private let connectionManager: ConnectionManager
     private var pollTask: Task<Void, Never>?
     private var consumerCount = 0
+
+    func restore(_ seen: LastSeen) {
+        latest = seen.speed
+        history = seen.speeds
+    }
 
     init(connectionManager: ConnectionManager) {
         self.connectionManager = connectionManager

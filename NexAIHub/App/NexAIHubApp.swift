@@ -26,7 +26,10 @@ struct NexAIHubApp: App {
                             await stores.laptop.refreshAll()
                         }
                     }
-                    if phase == .background { stores.writeWidgetSnapshot() }
+                    if phase == .background {
+                        stores.writeWidgetSnapshot()
+                        stores.remember()
+                    }
                 }
         }
     }
@@ -66,6 +69,26 @@ final class AppStores: ObservableObject {
         chat = ChatStore(connectionManager: connection)
         events = EventsStore(connectionManager: connection, settings: settings)
         settingsSync = SettingsSync(settings: settings, chat: chat, connection: connection)
+        if !connection.connections.isEmpty, let seen = LastSeen.read() {
+            services.restore(seen)
+            system.restore(seen)
+            commands.restore(seen)
+            speed.restore(seen)
+            laptop.restore(seen)
+        }
+    }
+
+    /// Called when the app leaves the screen: keep what is shown, and use
+    /// little memory so that iOS has less reason to close the app.
+    func remember() {
+        LastSeen(services: services.services, sample: system.latest,
+                 history: Array(system.history.suffix(900)), commands: commands.commands,
+                 speed: speed.latest, speeds: speed.history, stack: laptop.stack,
+                 timeline: laptop.timeline, usage: laptop.usage, checks: laptop.checks,
+                 status: laptop.status, updates: laptop.updates).write()
+        ReplyCache.clear()
+        CodeColors.clear()
+        URLCache.shared.removeAllCachedResponses()
     }
 
     /// The home-screen widget shows whatever was written last.

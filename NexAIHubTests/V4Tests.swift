@@ -85,6 +85,25 @@ final class V4Tests: XCTestCase {
         XCTAssertEqual(copy.steps, message.steps)
     }
 
+    func testAppComesBackAsItWas() throws {
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: "back-\(UUID().uuidString)"))
+        let first = ConnectionManager(defaults: defaults)
+        first.addConnection(name: "Laptop", endpoints: [Endpoint(kind: .lan, host: "10.0.0.10", port: 8765)],
+                            token: "t")
+        XCTAssertFalse(ConnectionManager(defaults: defaults).linkState.isConnected,
+                       "it never answered, so nothing may be assumed")
+
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        LastSeen(sample: SystemSample(t: 5, cpuPct: 12),
+                 usage: [UsageDay(day: "2026-12-22", requests: 1, promptTokens: 2, outputTokens: 3,
+                                  gpuWh: 4)]).write(to: file)
+        let seen = try XCTUnwrap(LastSeen.read(from: file))
+        XCTAssertEqual(seen.sample?.cpuPct, 12)
+        XCTAssertEqual(seen.usage.first?.gpuWh, 4)
+        LastSeen(saved: Date(timeIntervalSinceNow: -2 * LastSeen.maxAge)).write(to: file)
+        XCTAssertNil(LastSeen.read(from: file))
+    }
+
     func testReadAloudSkipsCode() {
         XCTAssertEqual(ReadAloud.plain("# Hi\n\n**You** and `me`\n\n```swift\nlet a = 1\n```\n- one"),
                        "Hi\nYou and me\none")

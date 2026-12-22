@@ -153,6 +153,8 @@ enum CodeColors {
 
     private static var cache: [Key: NSAttributedString] = [:]
 
+    static func clear() { cache = [:] }
+
     static func ready(_ code: String, language: String?, size: CGFloat) -> NSAttributedString? {
         cache[Key(code: code, language: language, size: size)]
     }

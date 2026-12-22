@@ -19,6 +19,8 @@ update the newest entry is shown once on first launch.
   aloud, saved prompts, instructions for one chat, drafts that stay, and how
   full the model's memory is.
 - Code blocks can be saved as a file.
+- Coming back after a while no longer starts over: the app opens where you were
+  and shows the last values until the new ones arrive.
 
 ## 4.2.0 - 2026-12-22
 

@@ -127,6 +127,15 @@ final class ConnectionManager: ObservableObject {
     private let defaults: UserDefaults
     static let connectionsKey = "connections.list"
     static let activeKey = "connections.active"
+    static let lastKey = "connections.last"
+
+    private struct LastEndpoint: Codable {
+        var connection: UUID?
+        var endpoint: Endpoint
+        var latencyMs: Int
+        var at: Date
+    }
+
     private let pathMonitor = NWPathMonitor()
     private var monitorStarted = false
     private var probing = false
@@ -147,6 +156,15 @@ final class ConnectionManager: ObservableObject {
                 .flatMap(UUID.init(uuidString:))
             activeConnectionID = list.contains { $0.id == saved }
                 ? saved : list.first?.id
+            // Where the laptop answered last. Start from there, so the app
+            // comes back without a loading screen; the check follows at once.
+            if let data = defaults.data(forKey: Self.lastKey),
+               let last = try? JSONDecoder().decode(LastEndpoint.self, from: data),
+               last.connection == activeConnectionID,
+               Date().timeIntervalSince(last.at) < 6 * 3600,
+               activeConnection?.endpoints.contains(last.endpoint) == true {
+                linkState = .connected(endpoint: last.endpoint, latencyMs: last.latencyMs)
+            }
         }
     }
 
@@ -303,6 +321,9 @@ final class ConnectionManager: ObservableObject {
             ActivityLog.shared.log("probe: CONNECTED via \(best.endpoint.host):\(best.endpoint.port) (\(latency) ms)", level: "app")
             linkState = .connected(endpoint: best.endpoint, latencyMs: latency)
             bridgeVersion = best.version
+            let last = LastEndpoint(connection: connectionID, endpoint: best.endpoint,
+                                    latencyMs: latency, at: Date())
+            defaults.set(try? JSONEncoder().encode(last), forKey: Self.lastKey)
         } else {
             let message = offlineMessage(results: results)
             ActivityLog.shared.log("probe: OFFLINE — \(message) ["
@@ -310,6 +331,7 @@ final class ConnectionManager: ObservableObject {
                     .joined(separator: ", ") + "]", level: "app")
             linkState = .offline(message)
             bridgeVersion = nil
+            defaults.removeObject(forKey: Self.lastKey)
         }
     }
 
