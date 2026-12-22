@@ -338,17 +338,18 @@ class Updates:
 
     @staticmethod
     def basalt_version(root: str) -> str | None:
-        try:
-            with open(os.path.join(root, "pyproject.toml"), "r",
-                      encoding="utf-8") as handle:
-                match = re.search(r'(?m)^version\s*=\s*"([^"]+)"',
-                                  handle.read())
-            if match:
-                return match.group(1)
-        except OSError:
-            pass
+        """From the folder name (basalt-v0.10.0-windows-x64), or when the
+        folder was renamed from the newest page of the changelog it ships.
+        Its pyproject.toml always says "0"."""
         match = _VERSION_RE.search(os.path.basename(root))
-        return match.group(1) if match else None
+        if match:
+            return match.group(1)
+        try:
+            pages = os.listdir(os.path.join(root, "docs", "changelog"))
+        except OSError:
+            return None
+        versions = [m.group(1) for m in map(_VERSION_RE.search, pages) if m]
+        return max(versions, key=version_tuple, default=None)
 
     def _repo(self) -> str:
         return str(self.cfg.get("basalt_repo") or "jesdga95/basalt")

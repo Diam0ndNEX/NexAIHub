@@ -1606,17 +1606,27 @@ class H(BaseHTTPRequestHandler):
 HTTPServer(("127.0.0.1", int(sys.argv[1])), H).serve_forever()
 '''
 
-    def folder(name, mode, version):
+    def folder(name, mode):
         root = os.path.join(tmp, name)
         os.makedirs(os.path.join(root, "bin"))
         with open(os.path.join(root, "bin", "basalt.exe"), "w") as fh:
             fh.write(engine % mode)
         with open(os.path.join(root, "pyproject.toml"), "w") as fh:
-            fh.write('[project]\nname = "basalt"\nversion = "%s"\n' % version)
+            # What the real one says in every release.
+            fh.write('[project]\nname = "basalt"\nversion = "0"   # never\n')
         with open(os.path.join(root, "uv.lock"), "w") as fh:
             fh.write("")
         return root
-    old = folder("basalt-v0.9.0-windows-x64", "v9", "0.9.0")
+    old = folder("basalt-v0.9.0-windows-x64", "v9")
+    renamed = os.path.join(tmp, "my engine")
+    os.makedirs(os.path.join(renamed, "docs", "changelog"))
+    check("updates: no version found is not version 0",
+          Updates.basalt_version(renamed) is None)
+    for page in ("0.9.0.md", "0.10.0.md", "README.md"):
+        open(os.path.join(renamed, "docs", "changelog", page), "w").close()
+    check("updates: a renamed Basalt folder still has its version",
+          Updates.basalt_version(renamed) == "0.10.0"
+          and Updates.basalt_version(old) == "0.9.0")
     with open(os.path.join(old, "bin", "cublas64_13.dll"), "w") as fh:
         fh.write("dll")
     exe = os.path.join(old, "bin", "basalt.exe")
@@ -1633,7 +1643,7 @@ HTTPServer(("127.0.0.1", int(sys.argv[1])), H).serve_forever()
 
     def publish(version, mode, damaged=False, nested=True):
         name = "basalt-v%s-windows-x64" % version
-        source = folder("src-" + version, mode, version)
+        source = folder("src-" + version, mode)
         blob_path = os.path.join(tmp, name + ".zip")
         with zipfile.ZipFile(blob_path, "w") as bundle:
             for base, _, names in os.walk(source):

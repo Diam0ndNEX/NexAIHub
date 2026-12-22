@@ -10,6 +10,8 @@ update the newest entry is shown once on first launch.
   graph, and Usage counts it into the energy per day.
 - Thinking now has levels: Off, Low, High and Extra high. Before, "on" always
   meant High. Low gives you some thinking without the long wait.
+- Fixed: Updates showed Basalt as version 0 and kept offering the version you
+  already have.
 
 ## 4.0.0 - 2026-12-22
 
