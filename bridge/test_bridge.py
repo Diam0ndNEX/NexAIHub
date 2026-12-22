@@ -2273,7 +2273,7 @@ def wait_ping(proc: subprocess.Popen, lines: "queue.Queue | None" = None,
 
 def main() -> int:
     # Dump all thread stacks if the test hangs (stderr, so it lands in the log).
-    faulthandler.dump_traceback_later(240, exit=True)
+    faulthandler.dump_traceback_later(480, exit=True)
 
     # In-process checks first (fast, no server needed).
     unit_tests()

@@ -13,7 +13,7 @@ the old app. It started as a way to chat with the
 laptop's models from the phone. Since M19 its job is different: the owner uses
 the official Hermes iOS app for chat and agent work, and NexCore is the **remote
 control and status screen for the laptop's AI setup** (services on/off/restart,
-stats, logs, saved commands, an optional terminal) plus a small emergency chat
+stats, logs, saved commands, an optional terminal) plus a full chat that can make files
 for when Hermes is down.
 
 ```
