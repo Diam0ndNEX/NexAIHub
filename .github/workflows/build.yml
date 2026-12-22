@@ -45,6 +45,7 @@ jobs:
       - name: Start Everything.bat and Stop Everything.bat
         if: runner.os == 'Windows'
         shell: pwsh
+        timeout-minutes: 8
         run: ./ops/test-windows.ps1
 
   swift-syntax:

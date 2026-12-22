@@ -24,8 +24,15 @@ $utf8 = New-Object Text.UTF8Encoding($false)
 [IO.File]::WriteAllText("$Root\bridge\services.json", ($services | ConvertTo-Json -Depth 6), $utf8)
 
 function Run-Bat($name, $answer) {
-    # cmd itself, like a double-click. The answer goes to "choice".
-    $out = cmd /c "echo $answer| `"$Root\$name`" 2>&1" | Out-String
+    # Output goes to a file: the bridge and the services outlive the script
+    # and would keep a pipe open forever.
+    $dir = $env:RUNNER_TEMP
+    Set-Content "$dir\answer.txt" $answer -Encoding ascii
+    $p = Start-Process cmd -ArgumentList "/c `"`"$Root\$name`"`"" -PassThru -NoNewWindow `
+        -RedirectStandardInput "$dir\answer.txt" `
+        -RedirectStandardOutput "$dir\bat.txt" -RedirectStandardError "$dir\bat-err.txt"
+    if (-not $p.WaitForExit(180000)) { $p.Kill(); Write-Host "$name did not finish" }
+    $out = (Get-Content "$dir\bat.txt", "$dir\bat-err.txt" | Out-String)
     Write-Host $out
     return $out
 }
