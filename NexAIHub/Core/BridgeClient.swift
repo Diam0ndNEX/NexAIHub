@@ -603,6 +603,12 @@ struct BridgeClient {
                        path: "/v1/timeline?limit=\(limit)")
     }
 
+    /// 4.2: the same chats on every device.
+    func syncChats(_ request: ChatSyncRequest) async throws -> ChatSyncResponse {
+        try await send(ChatSyncResponse.self, method: "POST", path: "/v1/chats/sync",
+                       requestBody: try body(request), timeoutOverride: 60)
+    }
+
     func clearTimeline() async throws -> OkResponse {
         try await send(OkResponse.self, method: "DELETE", path: "/v1/timeline")
     }

@@ -28,6 +28,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from . import VERSION
 from .commands import (_validated_entry, create_command, delete_command,
                        load_commands, run_shell, update_command)
+from .chats import ChatStore
 from .config import (config_path, default_data_dir, project_root,
                      load as load_config, save as save_config)
 from .engine import make_engine
@@ -90,6 +91,7 @@ class Bridge:
         self.last_client_seen = 0.0
         self.engine = make_engine(cfg, fake=fake)
         self.timeline = Timeline(os.path.join(data_dir, "timeline.json"))
+        self.chats = ChatStore(os.path.join(data_dir, "chats"))
         self.usage = Usage(os.path.join(data_dir, "usage.json"))
         self.sampler = Sampler(on_sample=self.usage.add_sample)
         self.netinfo = NetInfo()
@@ -1505,6 +1507,11 @@ class Handler(BaseHTTPRequestHandler):
         elif method == "DELETE" and path == "/v1/timeline":
             bridge.timeline.clear()
             self.send_json(200, {"ok": True})
+        elif method == "POST" and path == "/v1/chats/sync":
+            try:
+                self.send_json(200, bridge.chats.sync(self.read_body()))
+            except ValueError as exc:
+                raise ApiError(400, "bad_request", str(exc))
         elif method == "GET" and path == "/v1/usage":
             self.send_json(200, bridge.usage.public())
         elif method == "GET" and path == "/v1/checkup":

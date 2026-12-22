@@ -677,6 +677,17 @@ running and before the first run.
   "fix"}]}`, worst first. `level`: bad, warn, ok. `fix` is null,
   `{"kind": "service", "id", "action"}` or `{"kind": "stack"}`.
 
+### Chats on every device (4.2)
+
+`POST /v1/chats/sync {"have": {id: updated}, "skip": [id], "deleted": {id: t},
+"put": [{"id", "updated", "base", "chat"}]}` ->
+`{"t", "newer": [{"id", "updated", "deleted", "chat"}], "wanted": [id],
+"conflicts": [...], "more"}`. Times are seconds. `chat` is the app's own
+`Conversation`; the bridge stores it unread in `data/chats/`. The app repeats
+the call until `newer`, `wanted` and `conflicts` are empty. A `put` whose
+`base` is older than the bridge's copy is not saved and comes back in
+`conflicts`; the app merges and sends it again.
+
 ### Updates: bridge, Basalt, Hermes
 
 - `GET /v1/updates` -> `{"checking", "checked_at", "components": [{"id",

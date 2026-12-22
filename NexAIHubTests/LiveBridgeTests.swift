@@ -177,6 +177,105 @@ final class LiveBridgeTests: XCTestCase {
         }
     }
 
+    /// 4.2: two devices, one laptop.
+    func testChatsAreTheSameOnTwoDevices() async throws {
+        func device() -> ChatStore {
+            ChatStore(connectionManager: stores.connection,
+                      fileURL: FileManager.default.temporaryDirectory
+                        .appendingPathComponent("chats-\(UUID().uuidString).json"))
+        }
+        let phone = device(), tablet = device()
+        let id = phone.newChat()
+        XCTAssertTrue(phone.send("Hello from the phone", in: id))
+        try await wait("reply") { phone.activeID == nil }
+        await phone.sync()
+        await tablet.sync()
+        XCTAssertEqual(tablet.conversation(id)?.messages.map(\.content),
+                       phone.conversation(id)?.messages.map(\.content), tablet.syncNote ?? "")
+        XCTAssertEqual(tablet.conversation(id)?.messages.count, 2)
+
+        tablet.rename(id, to: "Renamed")
+        await tablet.sync()
+        await phone.sync()
+        XCTAssertEqual(phone.conversation(id)?.title, "Renamed")
+
+        // Both change it before either has seen the other's change.
+        XCTAssertTrue(tablet.send("Second question", in: id))
+        try await wait("second reply") { tablet.activeID == nil }
+        phone.togglePin(id)
+        await tablet.sync()
+        await phone.sync()
+        await tablet.sync()
+        for store in [phone, tablet] {
+            XCTAssertEqual(store.conversation(id)?.messages.count, 4)
+            XCTAssertEqual(store.conversation(id)?.pinned, true)
+        }
+
+        phone.delete(id)
+        await phone.sync()
+        await tablet.sync()
+        XCTAssertNil(tablet.conversation(id))
+        await tablet.sync()
+        await phone.sync()
+        XCTAssertNil(phone.conversation(id))
+    }
+
+    /// 4.2: a reply of about 29,000 tokens took seconds to open.
+    func testLongReplyOpensQuickly() async throws {
+        let part = "## Part\n\nSome **bold** text with `code` and a [link](https://example.com), "
+            + String(repeating: "and a few more words ", count: 12)
+            + "\n\n- one\n- two\n\n```swift\n"
+            + String(repeating: "let value = compute(\"text\", 42) // note\n", count: 12) + "```\n\n"
+        let text = String(repeating: part, count: 120)
+        XCTAssertGreaterThan(text.count, 100_000)
+        let file = FileManager.default.temporaryDirectory
+            .appendingPathComponent("chats-\(UUID().uuidString).json")
+        let saved = Conversation(title: "Long", messages: [
+            ChatMessage(role: .user, content: "Write a lot"),
+            ChatMessage(role: .assistant, content: text, reasoning: text)])
+        try BridgeJSON.encoder.encode([saved]).write(to: file)
+        let chat = ChatStore(connectionManager: stores.connection, fileURL: file)
+        let size = CGSize(width: 402, height: 874)
+
+        func open(_ view: some View) throws -> (seconds: Double, window: UIWindow) {
+            let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.first as? UIWindowScene)
+            let window = UIWindow(windowScene: scene)
+            window.frame = CGRect(origin: .zero, size: size)
+            let start = Date()
+            window.rootViewController = UIHostingController(rootView: view
+                .environmentObject(chat).nexStores(stores).environmentObject(AppRouter()))
+            window.makeKeyAndVisible()
+            window.layoutIfNeeded()
+            return (Date().timeIntervalSince(start), window)
+        }
+        let (new, window) = try open(NavigationStack {
+            ChatScreen(id: saved.id, preparedDraft: .constant(nil))
+        })
+        let start = Date()
+        while ReplyCache.needsPreparing(saved.messages[1]) {
+            XCTAssertLessThan(Date().timeIntervalSince(start), 20)
+            try await Task.sleep(nanoseconds: 20_000_000)
+        }
+        let ready = Date().timeIntervalSince(start)
+        try await Task.sleep(nanoseconds: 1_500_000_000)
+        let image = UIGraphicsImageRenderer(size: size).image { _ in
+            window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+        }
+        let folder = URL(fileURLWithPath: "/tmp/nex-shots")
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try? image.pngData()?.write(to: folder.appendingPathComponent("chat-long.png"))
+        window.isHidden = true
+        window.rootViewController = nil
+        // How 4.1 did it: the whole reply as one view.
+        let (old, oldWindow) = try open(ScrollView {
+            MarkdownView(blocks: MarkdownParser.parse(text))
+        })
+        oldWindow.isHidden = true
+        oldWindow.rootViewController = nil
+        print("LONG CHAT: error: none, frozen \(new) s, ready after \(ready) s, 4.1 frozen \(old) s")
+        XCTAssertLessThan(new, old / 2)
+    }
+
     private func draw(_ view: AnyView, named name: String, size: CGSize, dark: Bool,
                       router: AppRouter) async throws {
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.first as? UIWindowScene)

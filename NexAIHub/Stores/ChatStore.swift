@@ -52,8 +52,24 @@ final class ChatStore: ObservableObject {
         didSet { defaults.set(maxTokens, forKey: "chat.maxTokens") }
     }
 
-    var isForeground = true
+    /// Keep the chats the same on every paired device.
+    @Published var syncsChats: Bool {
+        didSet {
+            defaults.set(syncsChats, forKey: "chat.sync")
+            if syncsChats { syncSoon() } else { syncNote = nil }
+        }
+    }
+    /// How the last sync went, for Settings.
+    @Published private(set) var syncNote: String?
 
+    var isForeground = true {
+        didSet { if isForeground && !oldValue { syncSoon() } }
+    }
+
+    private var syncState = ChatSyncState()
+    private var syncing: Task<Void, Never>?
+    private var waitingSync: Task<Void, Never>?
+    private var linkWatcher: AnyCancellable?
     private let connection: ConnectionManager
     private let defaults: UserDefaults
     private let fileURL: URL
@@ -66,12 +82,17 @@ final class ChatStore: ObservableObject {
         systemPrompt = defaults.string(forKey: "chat.systemPrompt") ?? ""
         thinking = ThinkingLevel.saved(in: defaults)
         maxTokens = defaults.integer(forKey: "chat.maxTokens")
+        syncsChats = defaults.object(forKey: "chat.sync") as? Bool ?? true
         let base = FileManager.default
             .urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? FileManager.default.temporaryDirectory
         self.fileURL = fileURL ?? base.appendingPathComponent("chats.json")
         load()
         resumePending()
+        linkWatcher = connection.$linkState.map(\.isConnected).removeDuplicates()
+            .sink { [weak self] connected in
+                if connected { self?.syncSoon() }
+            }
     }
 
     // MARK: Chats
@@ -92,8 +113,13 @@ final class ChatStore: ObservableObject {
 
     func delete(_ id: UUID) {
         if activeID == id { stop() }
+        if let chat = conversation(id), !chat.messages.isEmpty {
+            syncState.deleted[id.uuidString] = Date().timeIntervalSince1970
+        }
+        syncState.base[id.uuidString] = nil
         conversations.removeAll { $0.id == id }
         save()
+        syncSoon()
     }
 
     func rename(_ id: UUID, to title: String) {
@@ -101,12 +127,14 @@ final class ChatStore: ObservableObject {
         guard !trimmed.isEmpty else { return }
         edit(id) { $0.title = trimmed }
         save()
+        syncSoon()
     }
 
     func togglePin(_ id: UUID) {
         edit(id) { $0.pinned.toggle() }
         sort()
         save()
+        syncSoon()
     }
 
     static func title(for text: String) -> String {
@@ -115,7 +143,7 @@ final class ChatStore: ObservableObject {
         return trimmed.count > 48 ? String(trimmed.prefix(48)) + "…" : trimmed
     }
 
-    static func markdown(_ chat: Conversation) -> String {
+    nonisolated static func markdown(_ chat: Conversation) -> String {
         "# \(chat.title)\n\n" + chat.messages.map { message in
             "**\(message.role == .user ? "You" : "Model")**\n\n\(message.content)"
         }.joined(separator: "\n\n")
@@ -284,12 +312,12 @@ final class ChatStore: ObservableObject {
 
     private func end(message: UUID, in id: UUID, state: ChatMessage.State) {
         editMessage(message, in: id) { $0.state = state }
-        MarkdownCache.clear(id: message)
         activeID = nil
         task = nil
         reconnecting = false
         liveSpeed = nil
         save()
+        syncSoon()
     }
 
     func stop() {
@@ -319,6 +347,124 @@ final class ChatStore: ObservableObject {
         }
     }
 
+    // MARK: Same chats on every device
+
+    /// Shortly after a change, so a few changes in a row are one sync.
+    func syncSoon() {
+        guard syncsChats else { return }
+        waitingSync?.cancel()
+        waitingSync = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 700_000_000)
+            guard !Task.isCancelled else { return }
+            await self?.sync()
+        }
+    }
+
+    /// Runs on its own, so a screen that closes doesn't cut it off.
+    func sync() async {
+        if let syncing { return await syncing.value }
+        guard syncsChats, connection.linkState.isConnected else { return }
+        let run = Task { await exchange() }
+        syncing = run
+        await run.value
+        syncing = nil
+    }
+
+    private func exchange() async {
+        var put: [ChatRecord] = []
+        var unreadable: Set<String> = []
+        do {
+            // Every round settles something; the limit is only a safety net.
+            for _ in 0..<60 {
+                let ready = conversations.filter { !$0.messages.isEmpty && !isBeingWritten($0) }
+                let deleted = syncState.deleted
+                let request = ChatSyncRequest(
+                    have: Dictionary(uniqueKeysWithValues: ready.map {
+                        ($0.id.uuidString, $0.updatedAt.timeIntervalSince1970)
+                    }),
+                    skip: conversations.filter(isBeingWritten).map(\.id.uuidString)
+                        + unreadable,
+                    deleted: deleted, put: put)
+                let answer = try await connection.call { try await $0.syncChats(request) }
+                let refused = Set(answer.conflicts.map(\.id))
+                for record in put where !refused.contains(record.id) {
+                    syncState.base[record.id] = record.updated
+                }
+                for (id, when) in deleted where syncState.deleted[id] == when {
+                    syncState.deleted[id] = nil
+                }
+                for record in answer.newer + answer.conflicts where !take(record) {
+                    unreadable.insert(record.id)
+                }
+                put = records(for: answer.wanted)
+                if put.isEmpty && answer.newer.isEmpty && answer.conflicts.isEmpty { break }
+            }
+            sort()
+            save()
+            syncNote = "Synced at \(Date().formatted(date: .omitted, time: .shortened))."
+        } catch BridgeError.httpStatus(404), BridgeError.server(code: "not_found", message: _) {
+            syncNote = "Update the bridge first: Settings > Updates."
+        } catch {
+            save()
+            syncNote = "Not synced: \(error.localizedDescription)"
+        }
+    }
+
+    private func isBeingWritten(_ chat: Conversation) -> Bool {
+        chat.id == activeID || chat.messages.contains { $0.state == .streaming }
+    }
+
+    /// The chats the laptop asked for, at most a few megabytes at a time.
+    private func records(for ids: [String]) -> [ChatRecord] {
+        var result: [ChatRecord] = []
+        var size = 0
+        for id in ids {
+            guard let chat = conversation(UUID(uuidString: id)), !isBeingWritten(chat) else { continue }
+            size += chat.messages.reduce(500) { total, message in
+                total + message.content.utf8.count + (message.reasoning?.utf8.count ?? 0)
+                    + message.attachments.reduce(300) { $0 + ($1.text?.utf8.count ?? 0) }
+            }
+            if size > 5_000_000 && !result.isEmpty { break }
+            result.append(ChatRecord(id: id, updated: chat.updatedAt.timeIntervalSince1970,
+                                     base: syncState.base[id], chat: chat))
+        }
+        return result
+    }
+
+    /// Takes over the laptop's version of a chat. False when this app can't
+    /// read it.
+    private func take(_ record: ChatRecord) -> Bool {
+        guard let id = UUID(uuidString: record.id) else { return false }
+        let mine = conversations.firstIndex { $0.id == id }
+        if record.deleted == true {
+            if let mine, !isBeingWritten(conversations[mine]),
+               record.updated > conversations[mine].updatedAt.timeIntervalSince1970 {
+                conversations.remove(at: mine)
+            }
+            syncState.base[record.id] = nil
+            return true
+        }
+        guard var chat = record.chat, chat.id == id else { return false }
+        // Deleted here while the answer was on its way.
+        guard syncState.deleted[record.id] == nil else { return true }
+        chat.updatedAt = Date(timeIntervalSince1970: record.updated)
+        if let mine {
+            let local = conversations[mine]
+            guard !isBeingWritten(local) else { return true }
+            let changedHere = ChatSyncState.isLater(local.updatedAt.timeIntervalSince1970,
+                                                    than: syncState.base[record.id] ?? 0)
+            if changedHere {
+                chat = ChatMerge.merge(local, chat)
+                chat.updatedAt = max(Date(), chat.updatedAt.addingTimeInterval(1))
+            }
+            conversations[mine] = chat
+        } else {
+            conversations.append(chat)
+        }
+        syncState.base[record.id] = record.updated
+        return true
+    }
+
     // MARK: Storage
 
     private func edit(_ id: UUID, _ change: (inout Conversation) -> Void) {
@@ -344,9 +490,18 @@ final class ChatStore: ObservableObject {
         let kept = conversations.filter { !$0.messages.isEmpty }
         guard let data = try? BridgeJSON.encoder.encode(kept) else { return }
         try? data.write(to: fileURL, options: .atomic)
+        try? JSONEncoder().encode(syncState).write(to: syncURL, options: .atomic)
+    }
+
+    private var syncURL: URL {
+        fileURL.deletingPathExtension().appendingPathExtension("sync.json")
     }
 
     private func load() {
+        if let data = try? Data(contentsOf: syncURL),
+           let saved = try? JSONDecoder().decode(ChatSyncState.self, from: data) {
+            syncState = saved
+        }
         if let data = try? Data(contentsOf: fileURL),
            let saved = try? BridgeJSON.decoder.decode([Conversation].self, from: data) {
             conversations = saved

@@ -52,6 +52,33 @@ final class V4Tests: XCTestCase {
         XCTAssertNil(old.cpuPowerW)
     }
 
+    // MARK: 4.2
+
+    func testMergeKeepsEveryMessage() {
+        let first = ChatMessage(role: .user, content: "1", createdAt: Date(timeIntervalSince1970: 1))
+        let second = ChatMessage(role: .assistant, content: "2", createdAt: Date(timeIntervalSince1970: 2))
+        let third = ChatMessage(role: .user, content: "3", createdAt: Date(timeIntervalSince1970: 3))
+        let id = UUID()
+        let one = Conversation(id: id, title: "Old", updatedAt: Date(timeIntervalSince1970: 10),
+                               messages: [first, second])
+        let two = Conversation(id: id, title: "New", updatedAt: Date(timeIntervalSince1970: 20),
+                               messages: [first, third])
+        for merged in [ChatMerge.merge(one, two), ChatMerge.merge(two, one)] {
+            XCTAssertEqual(merged.messages.map(\.content), ["1", "2", "3"])
+            XCTAssertEqual(merged.title, "New")
+        }
+    }
+
+    func testLongThoughtsAreSplitWithoutLosingText() {
+        let text = (0..<500).map { "Line \($0) of the thoughts" }.joined(separator: "\n")
+        let pieces = PreparedReply.pieces(of: text)
+        XCTAssertGreaterThan(pieces.count, 5)
+        XCTAssertEqual(pieces.joined(separator: "\n"), text)
+        let reply = PreparedReply.make(content: "<think>a</think>\n# Hi", reasoning: nil)
+        XCTAssertEqual(reply.thoughts, ["a"])
+        XCTAssertEqual(reply.content, "# Hi")
+    }
+
     // MARK: Pairing
 
     func testInviteKeepsHttps() throws {

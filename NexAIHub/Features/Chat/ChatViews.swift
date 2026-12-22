@@ -70,6 +70,13 @@ struct ChatListView: View {
                 }
             }
         }
+        .task {
+            // Another device may be writing: look again while this is open.
+            while !Task.isCancelled {
+                await chat.sync()
+                try? await Task.sleep(nanoseconds: 20_000_000_000)
+            }
+        }
         .onChange(of: askNex.pending?.id, initial: true) { _, _ in takeShortcutRequest() }
         .alert("Rename chat", isPresented: Binding(
             get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
@@ -93,7 +100,7 @@ struct ChatListView: View {
                     }
                     Text(item.title).font(.body.weight(.medium)).lineLimit(1)
                 }
-                Text(item.lastMessage?.content.replacingOccurrences(of: "\n", with: " ") ?? "")
+                Text((item.lastMessage?.content.prefix(200) ?? "").replacingOccurrences(of: "\n", with: " "))
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
@@ -121,7 +128,7 @@ struct ChatListView: View {
                 newTitle = item.title
                 renaming = item
             }
-            ShareLink(item: ChatStore.markdown(item))
+            ShareLink(item: ChatExport(chat: item), preview: SharePreview(item.title))
             Button("Delete", systemImage: "trash", role: .destructive) { remove(item) }
         }
     }
@@ -152,7 +159,16 @@ struct ChatListView: View {
     }
 }
 
-private struct ChatScreen: View {
+/// Written out only when it is really shared.
+struct ChatExport: Transferable {
+    let chat: Conversation
+
+    static var transferRepresentation: some TransferRepresentation {
+        ProxyRepresentation { ChatStore.markdown($0.chat) }
+    }
+}
+
+struct ChatScreen: View {
     let id: UUID
     @Binding var preparedDraft: String?
 
@@ -164,10 +180,16 @@ private struct ChatScreen: View {
     @State private var files: [Attachment] = []
     @State private var picking = false
     @State private var atBottom = true
+    @State private var openThoughts: Set<UUID> = []
+    /// Goes up when a long reply is ready to be drawn.
+    @State private var prepared = 0
     @FocusState private var focused: Bool
 
     private var conversation: Conversation? { chat.conversation(id) }
     private var writing: Bool { chat.activeID == id }
+    private var unprepared: [ChatMessage] {
+        (conversation?.messages ?? []).filter(ReplyCache.needsPreparing)
+    }
     private var canSend: Bool {
         !(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && files.isEmpty)
             && chat.activeID == nil && connection.linkState.isConnected
@@ -176,13 +198,13 @@ private struct ChatScreen: View {
     var body: some View {
         ScrollViewReader { proxy in
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: Spacing.lg) {
-                    if let messages = conversation?.messages, !messages.isEmpty {
-                        ForEach(messages) { message in
-                            MessageView(message: message,
-                                        speed: writing ? chat.liveSpeed : nil,
-                                        onRegenerate: message.id == messages.last?.id && !writing
-                                            ? { chat.regenerate(in: id) } : nil)
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    if let messages = conversation?.messages, !messages.isEmpty, prepared >= 0 {
+                        ForEach(ChatRow.rows(for: messages, openThoughts: openThoughts)) { row in
+                            ChatRowView(row: row, speed: writing ? chat.liveSpeed : nil,
+                                        onThoughts: { toggleThoughts(row.message.id) },
+                                        onRegenerate: writing ? nil : { chat.regenerate(in: id) })
+                                .padding(.top, row.starts ? Spacing.lg : Spacing.sm)
                         }
                     } else {
                         starters
@@ -202,7 +224,7 @@ private struct ChatScreen: View {
                 atBottom = value
             }
             // Follow the reply only while the reader is at the end.
-            .onChange(of: conversation?.messages.last?.content) { _, _ in
+            .onChange(of: conversation?.messages.last?.content.utf8.count) { _, _ in
                 if atBottom { proxy.scrollTo("end", anchor: .bottom) }
             }
             .onChange(of: conversation?.messages.count) { _, _ in
@@ -223,6 +245,13 @@ private struct ChatScreen: View {
                 }
             }
         }
+        .task(id: unprepared.map(\.id)) {
+            // Newest first: that is where the screen opens.
+            for message in unprepared.reversed() {
+                await ReplyCache.prepare(message)
+                prepared += 1
+            }
+        }
         .safeAreaInset(edge: .bottom) { composer }
         .nexCanvas()
         .navigationTitle(conversation?.title ?? "Chat")
@@ -235,7 +264,8 @@ private struct ChatScreen: View {
                 }
                 .pickerStyle(.menu)
                 if let conversation, !conversation.messages.isEmpty {
-                    ShareLink(item: ChatStore.markdown(conversation))
+                    ShareLink(item: ChatExport(chat: conversation),
+                              preview: SharePreview(conversation.title))
                 }
             } label: {
                 Label("Chat options", systemImage: "ellipsis")
@@ -247,6 +277,12 @@ private struct ChatScreen: View {
             guard let text else { return }
             draft = text
             preparedDraft = nil
+        }
+    }
+
+    private func toggleThoughts(_ message: UUID) {
+        withAnimation(Motion.snappy) {
+            if openThoughts.remove(message) == nil { openThoughts.insert(message) }
         }
     }
 
@@ -382,14 +418,41 @@ enum TextFile {
     }
 }
 
-private struct MessageView: View {
-    let message: ChatMessage
+private struct ChatRowView: View {
+    let row: ChatRow
     let speed: Double?
+    let onThoughts: () -> Void
     let onRegenerate: (() -> Void)?
     @EnvironmentObject private var settings: SettingsStore
 
+    private var message: ChatMessage { row.message }
+
     var body: some View {
-        if message.role == .user { question } else { answer }
+        switch row.kind {
+        case .question:
+            question
+        case .thoughtsHeader(let open, let live):
+            thoughtsHeader(open: open, live: live)
+        case .thoughts(let text):
+            Text(text)
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .textSelection(.enabled)
+                .padding(.leading, Spacing.sm)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .overlay(alignment: .leading) {
+                    Capsule().fill(Theme.cardStroke).frame(width: 2)
+                }
+        case .block(let block, let streaming):
+            MarkdownView(blocks: [block], streaming: streaming,
+                         bodyFontSize: settings.chatTextSize.bodyFontSize,
+                         codeFontSize: settings.codeFontSize)
+                .contextMenu { copyButton }
+        case .preparing:
+            ProgressView().frame(maxWidth: .infinity, minHeight: 80)
+        case .footer(let content, let last):
+            footer(content: content, last: last)
+        }
     }
 
     private var question: some View {
@@ -413,25 +476,24 @@ private struct MessageView: View {
         .contextMenu { copyButton }
     }
 
-    private var streaming: Bool { message.state == .streaming }
+    private func thoughtsHeader(open: Bool, live: Bool) -> some View {
+        Button(action: onThoughts) {
+            HStack(spacing: 6) {
+                if live { TypingDotsView(color: Theme.accent) }
+                Text(live ? "Thinking" : "Thoughts")
+                Image(systemName: open ? "chevron.up" : "chevron.down").font(.caption2)
+            }
+            .font(.subheadline.weight(.medium))
+            .foregroundStyle(.secondary)
+            .frame(minHeight: 36)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
 
-    private var answer: some View {
-        // Some models write their thoughts into the text itself.
-        let split = ThinkSplitter.split(message.content)
-        let thoughts = [message.reasoning, split.reasoning.isEmpty ? nil : split.reasoning]
-            .compactMap { $0 }.joined(separator: "\n\n")
-        return VStack(alignment: .leading, spacing: Spacing.sm) {
-            if !thoughts.isEmpty {
-                ThoughtsView(text: thoughts, live: streaming && split.content.isEmpty)
-            }
-            if !split.content.isEmpty {
-                MarkdownView(blocks: MarkdownCache.blocks(for: message.id, content: split.content,
-                                                          streaming: streaming),
-                             streaming: streaming,
-                             bodyFontSize: settings.chatTextSize.bodyFontSize,
-                             codeFontSize: settings.codeFontSize)
-            }
-            if streaming {
+    private func footer(content: String, last: Bool) -> some View {
+        VStack(alignment: .leading, spacing: Spacing.sm) {
+            if message.state == .streaming {
                 HStack(spacing: Spacing.xs) {
                     StreamingCaretView()
                     if let speed, speed > 0 {
@@ -443,19 +505,19 @@ private struct MessageView: View {
                 }
             }
             if let error = message.state.errorMessage { Notice(level: "bad", text: error) }
-            if message.state == .done && split.content.isEmpty {
+            if message.state == .done && content.isEmpty {
                 Notice(text: "The reply is empty. With thinking on, a low length limit can be used up before the answer starts.")
             }
-            if !streaming {
+            if message.state != .streaming {
                 HStack(spacing: Spacing.md) {
-                    if !split.content.isEmpty {
+                    if !content.isEmpty {
                         Button {
-                            UIPasteboard.general.string = split.content
+                            UIPasteboard.general.string = content
                             Haptics.success()
                         } label: { Image(systemName: "doc.on.doc").frame(width: 32, height: 44) }
                             .accessibilityLabel("Copy")
                     }
-                    if let onRegenerate {
+                    if last, let onRegenerate {
                         Button(action: onRegenerate) {
                             Image(systemName: "arrow.clockwise").frame(width: 32, height: 44)
                         }
@@ -474,45 +536,11 @@ private struct MessageView: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .contextMenu { copyButton }
     }
 
     private var copyButton: some View {
         Button("Copy", systemImage: "doc.on.doc") {
             UIPasteboard.general.string = message.content
-        }
-    }
-}
-
-private struct ThoughtsView: View {
-    let text: String
-    let live: Bool
-    @State private var open = false
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: Spacing.xs) {
-            Button { withAnimation(Motion.snappy) { open.toggle() } } label: {
-                HStack(spacing: 6) {
-                    if live { TypingDotsView(color: Theme.accent) }
-                    Text(live ? "Thinking" : "Thoughts")
-                    Image(systemName: open ? "chevron.up" : "chevron.down").font(.caption2)
-                }
-                .font(.subheadline.weight(.medium))
-                .foregroundStyle(.secondary)
-                .frame(minHeight: 36)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            if open {
-                Text(text)
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                    .textSelection(.enabled)
-                    .padding(.leading, Spacing.sm)
-                    .overlay(alignment: .leading) {
-                        Capsule().fill(Theme.cardStroke).frame(width: 2)
-                    }
-            }
         }
     }
 }

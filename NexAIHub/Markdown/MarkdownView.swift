@@ -1,62 +1,5 @@
 import SwiftUI
 
-// MARK: - Parse cache (ARCHITECTURE.md section 6)
-
-/// Caches `[MDBlock]` per message id + content so finished messages are
-/// parsed once. Streaming messages re-parse only through `blocks(for:streaming:)`,
-/// which rate-limits to ~10 parses/s. Main-actor only (used from views).
-enum MarkdownCache {
-    private struct Entry {
-        var hash: Int
-        var blocks: [MDBlock]
-    }
-
-    private static var cache: [UUID: Entry] = [:]
-    private static var streamingTimestamps: [UUID: Date] = [:]
-    private static let maxEntries = 300
-
-    static func blocks(for id: UUID, content: String) -> [MDBlock] {
-        let hash = content.hashValue
-        if let entry = cache[id], entry.hash == hash { return entry.blocks }
-        let blocks = MarkdownParser.parse(content)
-        store(id: id, hash: hash, blocks: blocks)
-        return blocks
-    }
-
-    /// Rate-limited parse for a message that is still streaming.
-    static func blocks(for id: UUID, content: String, streaming: Bool) -> [MDBlock] {
-        guard streaming else { return blocks(for: id, content: content) }
-        let hash = content.hashValue
-        let now = Date()
-        if let entry = cache[id], entry.hash == hash { return entry.blocks }
-        if let last = streamingTimestamps[id], now.timeIntervalSince(last) < 0.1 {
-            // Re-parse later, but render the previous parse until then.
-            return cache[id]?.blocks ?? MarkdownParser.parse(content)
-        }
-        streamingTimestamps[id] = now
-        let blocks = MarkdownParser.parse(content)
-        store(id: id, hash: hash, blocks: blocks)
-        return blocks
-    }
-
-    static func clear(id: UUID) {
-        cache[id] = nil
-        streamingTimestamps[id] = nil
-    }
-
-    static func clearAll() {
-        cache.removeAll()
-        streamingTimestamps.removeAll()
-    }
-
-    private static func store(id: UUID, hash: Int, blocks: [MDBlock]) {
-        if cache.count >= maxEntries, let oldest = cache.keys.first {
-            cache[oldest] = nil
-        }
-        cache[id] = Entry(hash: hash, blocks: blocks)
-    }
-}
-
 // MARK: - Inline rendering (AttributedString runs)
 
 /// Converts `[MDInline]` spans into one AttributedString. Runs keep fonts,
@@ -142,7 +85,7 @@ enum MDInlineRenderer {
 struct MarkdownView: View {
     let blocks: [MDBlock]
     /// True while the message is still streaming: code renders unhighlighted
-    /// and the parse is rate-limited by the caller (MarkdownCache).
+    /// and the parse is rate-limited by the caller (ReplyCache).
     var streaming = false
     var bodyFontSize: CGFloat = 16
     var codeFontSize: CGFloat = 13

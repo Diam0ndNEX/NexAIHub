@@ -213,6 +213,13 @@ private struct ChatSettings: View {
     var body: some View {
         List {
             Section {
+                Toggle("Same chats on every device", isOn: $chat.syncsChats)
+            } footer: {
+                Text(["Your laptop keeps a copy, and every device you paired shows it. Deleting a chat deletes it everywhere.",
+                      chat.syncNote].compactMap { $0 }.joined(separator: " "))
+            }
+            .listRowBackground(Theme.surface)
+            Section {
                 TextField("Instructions", text: $chat.systemPrompt, axis: .vertical)
                     .lineLimit(3...10)
             } header: {

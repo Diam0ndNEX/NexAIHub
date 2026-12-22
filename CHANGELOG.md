@@ -4,6 +4,14 @@ Plain lines for you as the user — newest version first. This same file
 is bundled into the app: Settings > What's new shows it, and after an
 update the newest entry is shown once on first launch.
 
+## 4.2.0 - 2026-12-22
+
+- Your chats are now the same on iPhone and iPad. The laptop keeps a copy, and
+  each device matches it when it is connected. Update the bridge for this. You
+  can turn it off in Settings > Chat.
+- Very long replies open much faster and scroll smoothly. Long code starts
+  with its first 80 lines, with a button for the rest.
+
 ## 4.1.0 - 2026-12-22
 
 - CPU power: Monitor shows how many watts the processor uses, with its own

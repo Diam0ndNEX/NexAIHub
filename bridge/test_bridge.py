@@ -1838,6 +1838,52 @@ def v4_http_tests(token: str) -> None:
     code, _ = call("POST", "/v1/stack/stop", token, {}, timeout=20)
     done = settle()
     check("stack stop takes it down", done["ok"] is True, str(done["steps"]))
+    # --- chats on every device (4.2) --------------------------------------
+    one = "11111111-2222-3333-4444-55555555555A"
+    two = "11111111-2222-3333-4444-55555555555B"
+
+    def sync(**body):
+        return call("POST", "/v1/chats/sync", token, body)[1]
+    check("chats: the bridge asks for what it lacks",
+          sync(have={one: 100.5})["wanted"] == [one])
+    done = sync(have={one: 100.5}, put=[
+        {"id": one, "updated": 100.5, "chat": {"title": "Ünï"}}])
+    check("chats: after sending there is nothing left to do",
+          not (done["wanted"] or done["newer"] or done["conflicts"]),
+          str(done))
+    fresh = sync(have={})["newer"]
+    check("chats: another device gets it", [
+        (c["id"], c["updated"], c["chat"]["title"]) for c in fresh]
+        == [(one, 100.5, "Ünï")], str(fresh))
+    sync(put=[{"id": one, "updated": 200, "base": 100.5,
+               "chat": {"title": "B"}}], have={one: 200})
+    clash = sync(put=[{"id": one, "updated": 300, "base": 100.5,
+                       "chat": {"title": "A"}}], have={one: 300})
+    check("chats: a change the sender has not seen is never overwritten",
+          clash["conflicts"][0]["chat"]["title"] == "B"
+          and not clash["newer"] and not clash["wanted"]
+          and sync(have={})["newer"][0]["chat"]["title"] == "B", str(clash))
+    check("chats: a chat being written is left alone",
+          not sync(have={}, skip=[one])["newer"])
+    check("chats: an old deletion loses against a newer change",
+          sync(have={}, deleted={one: 150})["newer"][0]["id"] == one)
+    sync(have={}, deleted={one: 400})
+    gone = sync(have={one: 200})
+    check("chats: a deletion reaches the other device",
+          gone["newer"] == [{"id": one, "updated": 400, "deleted": True}]
+          and not sync(have={})["newer"], str(gone))
+    code, _ = call("POST", "/v1/chats/sync", token,
+                   {"put": [{"id": "../../x", "updated": 1, "chat": {"a": 1}}]})
+    check("chats: ids can't leave the folder", code == 400)
+    big = {"text": "x" * 4_000_000}
+    for chat_id, when in ((one, 500), (two, 501)):
+        sync(put=[{"id": chat_id, "updated": when, "chat": big}])
+    check("chats: everything arrives, also in several answers",
+          {c["id"] for c in sync(have={})["newer"]} == {one, two})
+    sync(deleted={one: 600, two: 600})
+    code, _ = call("POST", "/v1/chats/sync", "wrong-token", {"have": {}})
+    check("chats: not without the token", code == 401)
+
     code, line = call("GET", "/v1/timeline", token)
     check("GET /v1/timeline has the stack run", code == 200 and any(
         "everything" in e["text"] for e in line["events"]),
