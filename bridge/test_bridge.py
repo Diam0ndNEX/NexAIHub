@@ -1144,34 +1144,34 @@ def m21_p3_unit_tests() -> None:
                        {"name": "Basalt", "running": False})
     check("ntfy forwarder: service stopped -> short alert",
           holder.ntfy.sent
-          and holder.ntfy.sent[0][0] == "Nex AI: service"
+          and holder.ntfy.sent[0][0] == "NexCore: service"
           and holder.ntfy.sent[0][1] == "Basalt stopped.",
           str(holder.ntfy.sent))
     Bridge._ntfy_alert(holder, "battery",
                        {"why": "low_battery", "percent": 12})
     check("ntfy forwarder: low battery -> high priority",
-          holder.ntfy.sent[-1] == ("Nex AI: battery low",
+          holder.ntfy.sent[-1] == ("NexCore: battery low",
                                    "Battery is at 12%.", "high"),
           str(holder.ntfy.sent[-1]))
     Bridge._ntfy_alert(holder, "schedule_run",
                        {"command_name": "Backup", "ok": True,
                         "exit_code": 0})
     check("ntfy forwarder: schedule result -> alert",
-          holder.ntfy.sent[-1][0] == "Nex AI: schedule"
+          holder.ntfy.sent[-1][0] == "NexCore: schedule"
           and "Backup finished (ok)" in holder.ntfy.sent[-1][1],
           str(holder.ntfy.sent[-1]))
     Bridge._ntfy_alert(holder, "watchdog", {"message": "basalt restarted"})
     check("ntfy forwarder: watchdog event -> alert",
-          holder.ntfy.sent[-1][0] == "Nex AI watchdog")
+          holder.ntfy.sent[-1][0] == "NexCore watchdog")
     Bridge._ntfy_alert(holder, "ram_low",
                        {"ram_available_mb": 512.0, "threshold_mb": 1024})
     check("ntfy forwarder: RAM low -> alert",
-          holder.ntfy.sent[-1][0] == "Nex AI: RAM is low"
+          holder.ntfy.sent[-1][0] == "NexCore: RAM is low"
           and "0.5 GB" in holder.ntfy.sent[-1][1],
           str(holder.ntfy.sent[-1]))
     Bridge._ntfy_alert(holder, "unrelated_event", {"x": 1})
     check("ntfy forwarder: unknown events are ignored",
-          holder.ntfy.sent[-1][0] == "Nex AI: RAM is low")
+          holder.ntfy.sent[-1][0] == "NexCore: RAM is low")
 
 
 def call(method: str, path: str, token: str | None = None, body=None, timeout=60):

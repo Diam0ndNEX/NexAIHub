@@ -77,7 +77,7 @@ private struct LockScreen: View {
             Image(systemName: "lock.fill")
                 .font(.system(size: 34, weight: .medium))
                 .foregroundStyle(Theme.accent)
-            Text("Nex AI is locked").font(NexFont.heading)
+            Text("NexCore is locked").font(NexFont.heading)
             Button("Unlock", action: unlock)
                 .buttonStyle(.nexPrimary)
                 .frame(maxWidth: 220)
@@ -89,7 +89,7 @@ private struct LockScreen: View {
 
     private func unlock() {
         Task {
-            if await BiometricGate.authenticate("Open Nex AI") { onUnlock() }
+            if await BiometricGate.authenticate("Open NexCore") { onUnlock() }
         }
     }
 }
@@ -158,7 +158,7 @@ struct AppShell: View {
     }
 }
 
-/// "Ask Nex AI" from Shortcuts opens a new chat with the prompt.
+/// "Ask NexCore" from Shortcuts opens a new chat with the prompt.
 private struct AskNexHandoff: ViewModifier {
     @ObservedObject private var request = AskNexRequestStore.shared
     @EnvironmentObject private var router: AppRouter

@@ -481,6 +481,9 @@
     a self-signed app group.
 
 ## Current milestone / Next step
+- **4.3.2 (22 Dec 2026):** the app is called NexCore, with a new icon (docs/icon.svg).
+- **4.3.1 (22 Dec 2026):** with "Make files" off nothing is created on the laptop; code
+  blocks are saved on the phone (FileName, FileFormat in ChatFiles.swift).
 - **4.3.0 (22 Dec 2026):** the chat makes files: chattools.py (model tools, approved
   scripts), chatfiles.py (one folder per chat, download folders), FileViews.swift.
   Not verified here: tool calls with the real Basalt and Qwen4.

@@ -286,7 +286,7 @@ class SpeedTester:
         baseline = median_tps(self._history[:-1])
         warn = slowdown(entry["gen_tps"], baseline)
         if warn and self.ntfy is not None:
-            self.ntfy.send("Nex AI: model is slowing down",
+            self.ntfy.send("NexCore: model is slowing down",
                            warn["message"], priority="high",
                            tags="turtle,warning")
         return entry

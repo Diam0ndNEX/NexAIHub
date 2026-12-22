@@ -1,4 +1,4 @@
-# AGENTS.md — Nex AI Hub
+# AGENTS.md — NexCore
 
 Working rules for the agent (Hermes) that continues this project after Cline.
 Replaces `.clinerules` (kept for history). Read this, then `PROGRESS.md`, then
@@ -6,10 +6,12 @@ Replaces `.clinerules` (kept for history). Read this, then `PROGRESS.md`, then
 
 ## 1. Project goal
 
-**Nex AI Hub** — a native iOS/iPadOS app (SwiftUI, one IPA for iPhone + iPad,
-app name "Nex AI") plus a laptop bridge. It started as a way to chat with the
+**NexCore** — a native iOS/iPadOS app (SwiftUI, one IPA for iPhone + iPad,
+app name "NexCore", up to 4.3.1 "Nex AI") plus a laptop bridge. The repo, the
+Xcode target and the bundle ID keep the old name, so that updates install over
+the old app. It started as a way to chat with the
 laptop's models from the phone. Since M19 its job is different: the owner uses
-the official Hermes iOS app for chat and agent work, and Nex AI is the **remote
+the official Hermes iOS app for chat and agent work, and NexCore is the **remote
 control and status screen for the laptop's AI setup** (services on/off/restart,
 stats, logs, saved commands, an optional terminal) plus a small emergency chat
 for when Hermes is down.

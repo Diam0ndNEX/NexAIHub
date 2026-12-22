@@ -29,7 +29,7 @@ struct HomeView: View {
                 }
                 RecentCard()
             }
-            .navigationTitle(connection.activeConnection?.name ?? "Nex AI")
+            .navigationTitle(connection.activeConnection?.name ?? "NexCore")
             .modifier(RootToolbar())
             .refreshable {
                 await connection.probe()

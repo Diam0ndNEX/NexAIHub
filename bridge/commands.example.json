@@ -1,6 +1,6 @@
 {
   "_readme": [
-    "Saved commands for the Nex AI app. Copy to commands.json (same",
+    "Saved commands for the NexCore app. Copy to commands.json (same",
     "folder) and edit - the bridge re-reads it on every request.",
     "commands.json is git-ignored; this example is committed.",
     "",

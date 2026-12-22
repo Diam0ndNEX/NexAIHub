@@ -1,6 +1,10 @@
-# Nex AI
+<img src="docs/icon.png" width="96" alt="">
+
+# NexCore
 
 Start, watch and talk to the AI on your own laptop, from your iPhone or iPad.
+It chats, makes files, shows what the laptop is doing and keeps everything up
+to date. (Called Nex AI before 4.3.2.)
 
 ```
 iPhone/iPad ──(Tailscale or Wi-Fi)──> bridge :8765 ──> Basalt :8080

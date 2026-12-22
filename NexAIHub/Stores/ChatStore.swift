@@ -331,7 +331,7 @@ final class ChatStore: ObservableObject {
                             }
                             if delta.e?.state == "waiting", !isForeground {
                                 NotificationService.notify(
-                                    title: conversation(id)?.title ?? "Nex AI",
+                                    title: conversation(id)?.title ?? "NexCore",
                                     body: "A script is waiting for your OK.")
                             }
                         case .stats(let stats):
@@ -393,7 +393,7 @@ final class ChatStore: ObservableObject {
         end(message: message, in: id, state: .done)
         Haptics.success()
         if !isForeground {
-            NotificationService.notify(title: conversation(id)?.title ?? "Nex AI",
+            NotificationService.notify(title: conversation(id)?.title ?? "NexCore",
                                        body: "Your reply is ready.")
         }
     }

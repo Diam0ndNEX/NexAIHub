@@ -529,7 +529,7 @@ private struct InviteSheet: View {
                                                                       style: .continuous))
                         .accessibilityLabel("QR code for the other device")
                 }
-                Text("Scan it with the other device's camera. Nex AI has to be installed there. Whoever scans this code can control your laptop.")
+                Text("Scan it with the other device's camera. NexCore has to be installed there. Whoever scans this code can control your laptop.")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
@@ -595,7 +595,7 @@ private struct BackupSettings: View {
                 let data = try TextFile.data(try result.get())
                 guard let file = try? JSONDecoder().decode(BackupFile.self, from: data),
                       file.kind == "nexai-backup" else {
-                    throw BridgeError.server(code: "file", message: "This is not a Nex AI backup")
+                    throw BridgeError.server(code: "file", message: "This is not a NexCore backup")
                 }
                 pending = file
             }

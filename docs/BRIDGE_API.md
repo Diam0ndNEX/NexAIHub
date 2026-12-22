@@ -3,7 +3,7 @@
 Both the bridge (`bridge/nexbridge/`) and the app (`BridgeClient`) follow this
 exactly. If you must change something, change this file first, then both sides.
 
-M19 redefined the bridge: Nex AI is now the **control panel for the laptop**.
+M19 redefined the bridge: NexCore is now the **control panel for the laptop**.
 The chat is demoted to an emergency fallback, the model server is Basalt
 (llama-server is the fallback, same port 8080), and the bridge gained service
 control, saved commands, a gated free terminal and model-speed reading from

@@ -1,6 +1,6 @@
 """Nex Bridge entry point.
 
-Runs the HTTP server that proxies LM Studio for the Nex AI app.
+Runs the HTTP server that proxies LM Studio for the NexCore app.
 See docs/BRIDGE_API.md for the contract. Usage:
 
     python bridge/nex_bridge.py [--port N] [--data-dir PATH]

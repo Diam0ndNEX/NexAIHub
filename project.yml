@@ -6,7 +6,7 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "4.3.1"
+    MARKETING_VERSION: "4.3.2"
     CURRENT_PROJECT_VERSION: "1"
     CODE_SIGNING_ALLOWED: "NO"
     CODE_SIGNING_REQUIRED: "NO"
@@ -28,7 +28,7 @@ targets:
     info:
       path: NexAIHub/Info.plist
       properties:
-        CFBundleDisplayName: Nex AI
+        CFBundleDisplayName: NexCore
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         UILaunchScreen:
@@ -48,7 +48,7 @@ targets:
           - UIInterfaceOrientationLandscapeRight
         NSAppTransportSecurity:
           NSAllowsArbitraryLoads: true
-        NSLocalNetworkUsageDescription: Nex AI connects to your laptop on this network.
+        NSLocalNetworkUsageDescription: NexCore connects to your laptop on this network.
         # Without this text iOS silently asks for the passcode instead.
         NSFaceIDUsageDescription: Face ID confirms risky actions on your laptop and can lock the app.
         NSMicrophoneUsageDescription: Used for voice input when you hold the mic button.
@@ -79,7 +79,7 @@ targets:
     info:
       path: NexWidget/Info.plist
       properties:
-        CFBundleDisplayName: Nex AI status
+        CFBundleDisplayName: NexCore status
         NSExtension:
           NSExtensionPointIdentifier: com.apple.widgetkit-extension
     settings:

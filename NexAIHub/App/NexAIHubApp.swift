@@ -12,7 +12,7 @@ struct NexAIHubApp: App {
             RootView(pendingLink: $pendingLink)
                 .nexStores(stores)
                 .onAppear {
-                    ActivityLog.shared.log("app launched (Nex AI \(Versioning.appVersionBuild))")
+                    ActivityLog.shared.log("app launched (NexCore \(Versioning.appVersionBuild))")
                     stores.connection.start()
                     Task { await stores.connection.probe() }
                 }

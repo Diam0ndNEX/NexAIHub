@@ -13,7 +13,7 @@ struct NexStatusWidget: Widget {
             NexStatusWidgetView(entry: entry)
                 .containerBackground(.fill.tertiary, for: .widget)
         }
-        .configurationDisplayName("Nex AI status")
+        .configurationDisplayName("NexCore status")
         .description("Model, RAM and battery on your laptop.")
         .supportedFamilies([.systemSmall, .systemMedium,
                             .accessoryRectangular, .accessoryInline])
@@ -92,7 +92,7 @@ struct NexStatusWidgetView: View {
 
     var body: some View {
         if neverSynced {
-            Text("Open Nex AI once").font(.caption)
+            Text("Open NexCore once").font(.caption)
         } else {
             switch family {
             case .accessoryInline:

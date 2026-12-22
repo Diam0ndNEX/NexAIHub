@@ -90,7 +90,7 @@ class NtfyClient:
         topic = str(self.cfg.get("ntfy_topic") or "").strip()
         if not topic:
             return {"ok": False, "message": "no topic configured"}
-        sent = self.send("Nex AI test",
+        sent = self.send("NexCore test",
                          "If you can read this, ntfy alerts work.",
                          tags="wave")
         return {"ok": sent,

@@ -70,7 +70,7 @@ struct ConnectView: View {
             CoreDial(rings: [.init(name: "", short: "a", value: 0.82, text: "", strength: 1),
                              .init(name: "", short: "b", value: 0.6, text: "", strength: 0.7),
                              .init(name: "", short: "c", value: 0.35, text: "", strength: 0.45)],
-                     headline: "Nex AI", caption: "", state: "ready")
+                     headline: "NexCore", caption: "", state: "ready")
                 .frame(width: 180)
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, Spacing.md)

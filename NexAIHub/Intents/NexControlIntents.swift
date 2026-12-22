@@ -168,7 +168,7 @@ struct RunSpeedTestIntent: AppIntent {
                 attempts += 1
             }
             if state.running {
-                return .result(dialog: "The speed test is still running — check the Nex AI app for the result.")
+                return .result(dialog: "The speed test is still running — check the NexCore app for the result.")
             }
             if let entry = state.latest, let tps = entry.genTps {
                 var message = String(
@@ -192,7 +192,7 @@ struct RunSavedCommandIntent: AppIntent {
     static var authenticationPolicy: IntentAuthenticationPolicy = .requiresAuthentication
     static var title: LocalizedStringResource = "Run saved command"
     static var description = IntentDescription(
-        "Runs one of your saved Nex AI commands on the laptop.")
+        "Runs one of your saved NexCore commands on the laptop.")
 
     @Parameter(title: "Command")
     var commandName: String

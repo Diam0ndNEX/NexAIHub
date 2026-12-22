@@ -1,6 +1,6 @@
 """HTTP server: ThreadingHTTPServer + a small route table per BRIDGE_API.md.
 
-M19: the bridge is the laptop side of the Nex AI control panel. Routes:
+M19: the bridge is the laptop side of the NexCore control panel. Routes:
 pairing, status, system stats, chat jobs (the emergency chat), keep
 awake, services (start/stop/restart), saved commands, the terminal and
 model speed from the Basalt log. The old Models / Files / Git /
@@ -937,44 +937,44 @@ class Bridge:
         if event_type == "service_state":
             name = payload.get("name") or payload.get("id") or "service"
             self.ntfy.send(
-                "Nex AI: service",
+                "NexCore: service",
                 "%s %s." % (name,
                             "started" if payload.get("running")
                             else "stopped"))
         elif event_type == "battery":
             percent = payload.get("percent")
             if payload.get("why") == "low_battery":
-                self.ntfy.send("Nex AI: battery low",
+                self.ntfy.send("NexCore: battery low",
                                "Battery is at %s%%." % percent,
                                priority="high", tags="battery")
             elif payload.get("why") in ("plugged_in", "on_battery"):
                 self.ntfy.send(
-                    "Nex AI: power",
+                    "NexCore: power",
                     "Laptop %s." % ("plugged in" if payload.get("on_ac")
                                     else "on battery"))
         elif event_type == "schedule_run":
             name = (payload.get("command_name")
                     or payload.get("command_id") or "scheduled command")
             self.ntfy.send(
-                "Nex AI: schedule",
+                "NexCore: schedule",
                 "%s finished (%s)." % (
                     name,
                     "ok" if payload.get("ok")
                     else "exit %s" % payload.get("exit_code")),
                 priority="default" if payload.get("ok") else "high")
         elif event_type == "watchdog":
-            self.ntfy.send("Nex AI watchdog",
+            self.ntfy.send("NexCore watchdog",
                            str(payload.get("message") or "")[:300],
                            priority="high", tags="dog,warning")
         elif event_type == "alert":
-            self.ntfy.send("Nex AI alert",
+            self.ntfy.send("NexCore alert",
                            str(payload.get("message") or "")[:300],
                            priority="high", tags="warning")
         elif event_type == "ram_low":
             available = payload.get("ram_available_mb")
             if isinstance(available, (int, float)):
                 self.ntfy.send(
-                    "Nex AI: RAM is low",
+                    "NexCore: RAM is low",
                     "Available RAM is %.1f GB, under the %s MB limit."
                     % (available / 1024.0, payload.get("threshold_mb")),
                     priority="high", tags="hourglass")

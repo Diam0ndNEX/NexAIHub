@@ -58,7 +58,7 @@ These are real errors seen in earlier projects by this same agent setup, plus co
   `url.startAccessingSecurityScopedResource()` / `stop...`.
 - `SFSpeechRecognizer.requestAuthorization` + `AVAudioSession` category `.record`, mode `.measurement`,
   `requiresOnDeviceRecognition = true` if `supportsOnDeviceRecognition`.
-- App Intents in the main target: `struct AskNexIntent: AppIntent { static var title: LocalizedStringResource = "Ask Nex AI"; static var openAppWhenRun = true; @Parameter(title: "Prompt") var prompt: String; func perform() async throws -> some IntentResult { ...; return .result() } }`
+- App Intents in the main target: `struct AskNexIntent: AppIntent { static var title: LocalizedStringResource = "Ask NexCore"; static var openAppWhenRun = true; @Parameter(title: "Prompt") var prompt: String; func perform() async throws -> some IntentResult { ...; return .result() } }`
   plus `struct NexShortcuts: AppShortcutsProvider` with phrases that contain `\(.applicationName)`.
 - `@Parameter(title:defaultValue:)` does NOT compile (no exact matches) - use an optional
   parameter (`var flag: Bool?`) and `?? false` in `perform()`.

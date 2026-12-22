@@ -1,6 +1,6 @@
 {
   "_readme": [
-    "The service list for the Nex AI Services screen.",
+    "The service list for the NexCore Services screen.",
     "Copy this file to services.json (same folder) and edit it - the",
     "bridge re-reads services.json on every request, so no restart",
     "needed. services.json is git-ignored; this example is committed.",

@@ -3,7 +3,7 @@ import Foundation
 
 // MARK: - AskNexRequestStore
 
-/// One-shot handoff from the "Ask Nex AI" App Intent to the UI (M9). The
+/// One-shot handoff from the "Ask NexCore" App Intent to the UI (M9). The
 /// intent writes `pending`; MainTabView consumes and clears it.
 @MainActor
 final class AskNexRequestStore: ObservableObject {
@@ -26,10 +26,10 @@ final class AskNexRequestStore: ObservableObject {
 
 // MARK: - AskNexIntent
 
-/// "Ask Nex AI" — opens the app with the prompt prefilled in the composer;
+/// "Ask NexCore" — opens the app with the prompt prefilled in the composer;
 /// optionally sends it right away (TASK.md M9, SWIFT_PITFALLS App Intents).
 struct AskNexIntent: AppIntent {
-    static var title: LocalizedStringResource = "Ask Nex AI"
+    static var title: LocalizedStringResource = "Ask NexCore"
     static var openAppWhenRun = true
 
     @Parameter(title: "Prompt")
@@ -48,12 +48,12 @@ struct AskNexIntent: AppIntent {
 struct NexShortcuts: AppShortcutsProvider {
     // M21 phase 3 item 7: only ONE AppShortcutsProvider is allowed
     // per app, so the M21 control shortcuts live here next to the
-    // M9 "Ask Nex AI" shortcut (their intents are in
+    // M9 "Ask NexCore" shortcut (their intents are in
     // NexControlIntents.swift).
     static var appShortcuts: [AppShortcut] = [
         AppShortcut(intent: AskNexIntent(),
                     phrases: ["Ask \(.applicationName)"],
-                    shortTitle: "Ask Nex AI",
+                    shortTitle: "Ask NexCore",
                     systemImageName: "sparkles"),
         AppShortcut(
             intent: StartEverythingIntent(),

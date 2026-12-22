@@ -2,7 +2,7 @@
 rem Double-click: starts the bridge, Basalt, the Hermes gateway and the
 rem Hermes dashboard. Anything already running is left alone.
 rem Choose what is included in the app: Control > Start everything > Edit.
-title Nex AI - Start everything
+title NexCore - Start everything
 powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0ops\start-all.ps1" %*
 if errorlevel 1 (
     echo.

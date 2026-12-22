@@ -4,6 +4,11 @@ Plain lines for you as the user — newest version first. This same file
 is bundled into the app: Settings > What's new shows it, and after an
 update the newest entry is shown once on first launch.
 
+## 4.3.2 - 2026-12-22
+
+- New name and icon: Nex AI is now NexCore. It installs over the old app, and
+  your chats and settings stay. Siri and Shortcuts use the new name too.
+
 ## 4.3.1 - 2026-12-22
 
 - With "Make files" off, the chat only writes text and nothing is created on the

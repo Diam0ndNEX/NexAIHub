@@ -112,7 +112,7 @@ What you do (once, yourself):
 
 Verify: `schtasks /Query /TN NexBridge /V /FO LIST` — State should be
 "Ready", "Run as user" your account. Test for real: restart the
-laptop, do **not** log in, wait a minute, open the Nex AI app — it
+laptop, do **not** log in, wait a minute, open the NexCore app — it
 should reconnect. The app also tells you, under Settings > Health,
 whether the bridge it talks to was started before login (task) or
 after (Startup folder): the task's copy sets

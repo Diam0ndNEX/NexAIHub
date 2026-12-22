@@ -1,4 +1,4 @@
-# Design: Nex AI 4.0
+# Design: NexCore 4.0
 
 The idea: dark basalt with one glowing colour. Stone surfaces are flat and
 quiet; the accent marks what is alive or what to press. If two things glow,

@@ -58,7 +58,7 @@ function Say($mark, $color, $text) {
 }
 
 Write-Host ""
-Write-Host "  Nex AI" -ForegroundColor DarkYellow
+Write-Host "  NexCore" -ForegroundColor DarkYellow
 Write-Host ""
 
 # --- 1. the bridge ---------------------------------------------------------
