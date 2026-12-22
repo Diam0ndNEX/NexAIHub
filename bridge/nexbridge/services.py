@@ -356,6 +356,9 @@ class ServiceManager:
             return cached[1]
         result = None
         try:
+            # A closed port is quick to notice this way, slow through HTTP.
+            if defn.port and not self.port_open(defn.port):
+                raise OSError("not listening")
             request = urllib.request.Request(
                 defn.health_url, headers={"Accept": "application/json"})
             with urllib.request.urlopen(request, timeout=2.5) as response:

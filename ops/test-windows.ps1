@@ -64,6 +64,8 @@ for ($i = 0; $i -lt 40 -and -not $status; $i++) {
 }
 $list = (Invoke-RestMethod "$B/v1/services" -Headers $H).services
 Check "restart: comes back with its services" ($status -and $list.Count -eq 3) ($list.id -join ",")
+$took = (Measure-Command { Invoke-RestMethod "$B/v1/status" -Headers $H | Out-Null }).TotalSeconds
+Check "status is quick while the model is off" ($took -lt 3) "$took s"
 Check "restart: comes back with its config" ($status.terminal_enabled -eq $true)
 Check "restart: the services kept running" ((Open 18091) -and (Open 18092))
 

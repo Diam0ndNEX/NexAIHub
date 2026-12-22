@@ -19,10 +19,6 @@ concurrency:
 permissions:
   contents: read
 
-env:
-  HOMEBREW_NO_AUTO_UPDATE: "1"
-  HOMEBREW_NO_INSTALL_CLEANUP: "1"
-
 jobs:
   bridge:
     name: Bridge (${{ matrix.os }})
@@ -72,7 +68,14 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - run: xcodebuild -version
-      - run: brew install xcodegen && xcodegen generate
+      # Straight from its releases: Homebrew needs minutes on Intel Macs.
+      - name: Generate the Xcode project
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download -R yonaskolb/XcodeGen -p xcodegen.zip -D "$RUNNER_TEMP"
+          unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP"
+          "$RUNNER_TEMP/xcodegen/bin/xcodegen" generate
       - name: Build (unsigned, device)
         run: |
           set -o pipefail
@@ -116,7 +119,14 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v5
-      - run: brew install xcodegen && xcodegen generate
+      # Straight from its releases: Homebrew needs minutes on Intel Macs.
+      - name: Generate the Xcode project
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download -R yonaskolb/XcodeGen -p xcodegen.zip -D "$RUNNER_TEMP"
+          unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP"
+          "$RUNNER_TEMP/xcodegen/bin/xcodegen" generate
       - name: Pick simulator
         run: |
           # Prefer a device xcodebuild itself accepts: runner images drift
@@ -182,6 +192,9 @@ jobs:
             test 2>&1 | tee test.log \
             | grep -E "error:|Test Case .* failed|XCTAssert|Executed [0-9]+ test|Test skipped|TEST (SUCCEEDED|FAILED)" || true
           grep -q "TEST SUCCEEDED" test.log
+      - name: Collect the pictures of every screen
+        if: always()
+        run: mkdir -p shots && cp /tmp/nex-shots/*.png shots/ 2>/dev/null || true
       - name: Launch check (app must stay running 10 s)
         run: |
           APP=$(find build/Build/Products/Debug-iphonesimulator -maxdepth 1 -name 'NexAIHub.app' | head -1)

@@ -143,6 +143,8 @@ final class LiveBridgeTests: XCTestCase {
         await stores.laptop.refreshAll()
         await stores.services.refresh()
         await stores.commands.refresh()
+        XCTAssertEqual(stores.services.services.count, 3, "the screens would be drawn empty")
+        XCTAssertNotNil(stores.laptop.stack)
         let router = AppRouter()
         let id = stores.chat.newChat()
         if stores.chat.send("Show me a short list", in: id) {
@@ -192,10 +194,10 @@ final class LiveBridgeTests: XCTestCase {
         let image = UIGraphicsImageRenderer(size: size).image { _ in
             window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
         }
-        let picture = XCTAttachment(image: image)
-        picture.name = name
-        picture.lifetime = .keepAlways
-        add(picture)
+        // The simulator shares /tmp with the Mac; build.yml uploads these.
+        let folder = URL(fileURLWithPath: "/tmp/nex-shots")
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try? image.pngData()?.write(to: folder.appendingPathComponent("\(name).png"))
         window.isHidden = true
         window.rootViewController = nil
     }

@@ -9,9 +9,11 @@ same time - same port). LM Studio is gone; ``--fake-llm`` swaps in
 from __future__ import annotations
 
 import json
+import socket
 import time
 import urllib.error
 import urllib.request
+from urllib.parse import urlsplit
 
 from .upstream import LmUnreachable, open_sse_stream, stream_sse
 
@@ -28,6 +30,7 @@ class LlamaCppEngine:
         self._models_cache: tuple | None = None    # (expires_at, result)
         self._health_cache: tuple | None = None
         self._props_cache: tuple | None = None
+        self._port_cache: tuple | None = None
 
     # ------------------------------------------------------------- helpers
 
@@ -35,7 +38,27 @@ class LlamaCppEngine:
         """The server root: strip a trailing /v1 (health and props live there)."""
         return self.url[:-3] if self.url.endswith("/v1") else self.url
 
+    def _listening(self) -> bool:
+        """Is anything on the port? Windows needs about two seconds to report
+        a closed local port, and one status answer asked several times."""
+        now = time.time()
+        if self._port_cache and now < self._port_cache[0]:
+            return self._port_cache[1]
+        parts = urlsplit(self.url)
+        local = parts.hostname in ("127.0.0.1", "localhost", "::1")
+        try:
+            socket.create_connection(
+                (parts.hostname, parts.port or 80),
+                timeout=0.4 if local else 3.0).close()
+            up = True
+        except (OSError, ValueError):
+            up = False
+        self._port_cache = (time.time() + 2.0, up)
+        return up
+
     def _get_json(self, url: str, timeout: float = 5.0):
+        if not self._listening():
+            raise OSError("nothing is listening")
         req = urllib.request.Request(url,
                                      headers={"Accept": "application/json"})
         with urllib.request.urlopen(req, timeout=timeout) as resp:
@@ -46,6 +69,8 @@ class LlamaCppEngine:
         if self._health_cache and now < self._health_cache[0]:
             return self._health_cache[1]
         try:
+            if not self._listening():
+                raise OSError("nothing is listening")
             with urllib.request.urlopen(
                     urllib.request.Request(self._root() + "/health"),
                     timeout=5.0) as resp:
