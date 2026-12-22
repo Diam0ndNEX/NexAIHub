@@ -4,6 +4,45 @@ Plain lines for you as the user — newest version first. This same file
 is bundled into the app: Settings > What's new shows it, and after an
 update the newest entry is shown once on first launch.
 
+## 4.0.0 - 2026-12-22
+
+A completely new app, plus everything that was broken in 3.0.
+
+- New design. Five tabs instead of seven: Home, Control, Monitor, Run and
+  Chat. On iPad you get a sidebar and two columns. Four colours to choose
+  from.
+- Start everything with one button in the app, by Siri, or by double-clicking
+  Start Everything.bat on the laptop. You see each service come up.
+- Home shows the whole chain from your phone to the model, what needs
+  attention, your pinned commands and what happened lately.
+- Timeline: the laptop now remembers starts, crashes, alerts and commands,
+  also while the app was closed.
+- Checkup: finds what is wrong and fixes most of it with one tap.
+- Usage: tokens, requests and energy of the graphics card per day.
+- Laptop update: get the newest bridge from GitHub without touching the
+  laptop.
+- Laptop controls: lock, screen off, volume, media keys, and the clipboard in
+  both directions.
+- Chat keeps many conversations, reads text files, and picks up where it was
+  when the connection drops.
+- The terminal remembers its folder and keeps running when you switch tabs.
+- Search for any service, command or setting (Command-K on a keyboard).
+- New alerts for a hot graphics card and a full disk. The app can lock itself
+  with Face ID. More widget sizes, also for the lock screen.
+- Fixed: Restart bridge lost your services, commands and settings until the
+  next normal start.
+- Fixed: the terminal showed an error instead of the output.
+- Fixed: the watchdog restarted services you had stopped yourself.
+- Fixed: slow answers from the model were requested again and again, and a
+  short pause could cut a reply off.
+- Fixed: a backup could bring in commands while editing was off, and old
+  schedules in it ran at once.
+- Fixed: the access key was written to the bridge's log, and Siri could run
+  saved commands on a locked phone.
+- Fixed: QR pairing over Tailscale, restoring a backup from Files, long logs
+  that stopped following, the keep-awake switch, and the list of programs on
+  the graphics card.
+
 ## 3.0.0 - 2026-12-19
 
 M21 — the giant update, now released. App and bridge are both 3.0.0.

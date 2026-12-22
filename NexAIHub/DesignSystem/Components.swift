@@ -1,216 +1,364 @@
 import SwiftUI
+import UIKit
 
-// MARK: - GlassCard
+// MARK: - Surfaces
 
-/// Card container: ultra-thin material, 1 px stroke, radius 20 continuous.
-struct GlassCard<Content: View>: View {
-    var padding: CGFloat = Spacing.md
-    @ViewBuilder var content: Content
-
-    var body: some View {
-        content
-            .padding(padding)
+extension View {
+    /// The standard card.
+    func nexCard(padding: CGFloat = Spacing.md) -> some View {
+        self.padding(padding)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(.ultraThinMaterial,
+            .background(Theme.surface,
                         in: RoundedRectangle(cornerRadius: Radii.card, style: .continuous))
             .overlay {
                 RoundedRectangle(cornerRadius: Radii.card, style: .continuous)
                     .strokeBorder(Theme.cardStroke, lineWidth: 1)
             }
     }
+
+    /// For things that float above the content: Liquid Glass on iOS 26,
+    /// a material before that.
+    @ViewBuilder
+    func nexFloating(cornerRadius: CGFloat = 24) -> some View {
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        if #available(iOS 26.0, *) {
+            self.glassEffect(.regular, in: shape)
+        } else {
+            self.background(.regularMaterial, in: shape)
+                .overlay { shape.strokeBorder(Theme.cardStroke, lineWidth: 1) }
+        }
+    }
+
+    func nexCanvas() -> some View {
+        background(Theme.canvas.ignoresSafeArea())
+    }
 }
 
-// MARK: - StatTile
-
-/// Dashboard / stats tile: icon + title + big rounded monospaced number.
-struct StatTile: View {
-    let title: String
-    let value: String
-    var subtitle: String? = nil
-    var systemImage: String? = nil
-    var tint: Color = Theme.info
+/// A scrolling page of cards: one column on iPhone, two on iPad.
+struct Page<Leading: View, Trailing: View>: View {
+    @Environment(\.horizontalSizeClass) private var sizeClass
+    @ViewBuilder var leading: Leading
+    @ViewBuilder var trailing: Trailing
 
     var body: some View {
-        GlassCard {
-            HStack(alignment: .top, spacing: Spacing.sm) {
-                if let systemImage {
-                    Image(systemName: systemImage)
-                        .font(.title3)
-                        .foregroundStyle(tint)
-                        .frame(width: 28)
-                }
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(title)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                    Text(value)
-                        .font(.system(.title2, design: .rounded).weight(.bold))
-                        .monospacedDigit()
-                        .contentTransition(.numericText())
-                    if let subtitle {
-                        Text(subtitle)
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
+        ScrollView {
+            Group {
+                if sizeClass == .regular {
+                    HStack(alignment: .top, spacing: Spacing.lg) {
+                        VStack(spacing: Spacing.md) { leading }
+                            .frame(maxWidth: .infinity)
+                        VStack(spacing: Spacing.md) { trailing }
+                            .frame(maxWidth: .infinity)
+                    }
+                    .frame(maxWidth: 1200)
+                } else {
+                    VStack(spacing: Spacing.md) {
+                        leading
+                        trailing
                     }
                 }
             }
+            .padding(.horizontal, Spacing.md)
+            .padding(.top, Spacing.xs)
+            .padding(.bottom, Spacing.xl)
+            .frame(maxWidth: .infinity)
         }
-        .accessibilityElement(children: .combine)
+        .nexCanvas()
     }
 }
 
-// MARK: - PillBadge
+/// Card title with an optional trailing control.
+struct CardHeader<Trailing: View>: View {
+    let title: String
+    @ViewBuilder var trailing: Trailing
 
-/// Small capsule badge (model chip, "Loaded", "Vision", ...).
-struct PillBadge: View {
-    let text: String
-    var systemImage: String? = nil
+    var body: some View {
+        HStack(alignment: .firstTextBaseline) {
+            Text(title)
+                .font(NexFont.heading)
+                .accessibilityAddTraits(.isHeader)
+            Spacer(minLength: Spacing.xs)
+            trailing
+        }
+    }
+}
+
+extension CardHeader where Trailing == EmptyView {
+    init(title: String) {
+        self.init(title: title) { EmptyView() }
+    }
+}
+
+// MARK: - Buttons
+
+struct PrimaryButtonStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var isEnabled
     var tint: Color = Theme.accent
 
-    var body: some View {
-        HStack(spacing: 4) {
-            if let systemImage {
-                Image(systemName: systemImage)
-                    .font(.system(size: 9, weight: .semibold))
-            }
-            Text(text)
-                .font(.system(size: 11, weight: .semibold))
-                .lineLimit(1)
-        }
-        .foregroundStyle(tint)
-        .padding(.horizontal, 8)
-        .padding(.vertical, 4)
-        .background(Capsule().fill(tint.opacity(0.14)))
-        .overlay(Capsule().strokeBorder(tint.opacity(0.35), lineWidth: 1))
-        .fixedSize()
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.body.weight(.semibold))
+            .foregroundStyle(Theme.onAccent)
+            .frame(maxWidth: .infinity, minHeight: 52)
+            .padding(.horizontal, Spacing.sm)
+            .background(tint, in: RoundedRectangle(cornerRadius: Radii.button,
+                                                   style: .continuous))
+            .opacity(isEnabled ? (configuration.isPressed ? 0.8 : 1) : 0.4)
+            .contentShape(Rectangle())
     }
 }
 
-// MARK: - GradientButton
+struct SecondaryButtonStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var isEnabled
+    var tint: Color = .primary
 
-/// Primary action button with the Nex accent gradient.
-struct GradientButton: View {
-    let title: String
-    var systemImage: String? = nil
-    var isDisabled = false
-    let action: () -> Void
-
-    var body: some View {
-        Button(action: {
-            Haptics.tap()
-            action()
-        }) {
-            HStack(spacing: Spacing.xs) {
-                if let systemImage {
-                    Image(systemName: systemImage)
-                }
-                Text(title)
-                    .fontWeight(.semibold)
-            }
-            .foregroundStyle(.white)
-            .frame(maxWidth: .infinity)
-            .frame(minHeight: 48)
-            .background(
-                RoundedRectangle(cornerRadius: Radii.button, style: .continuous)
-                    .fill(Theme.accentGradient)
-            )
-            .opacity(isDisabled ? 0.45 : 1)
-        }
-        .buttonStyle(.plain)
-        .disabled(isDisabled)
-        .accessibilityLabel(title)
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(tint)
+            .frame(maxWidth: .infinity, minHeight: 46)
+            .padding(.horizontal, Spacing.xs)
+            .background(Theme.raised, in: RoundedRectangle(cornerRadius: Radii.button,
+                                                           style: .continuous))
+            .opacity(isEnabled ? (configuration.isPressed ? 0.7 : 1) : 0.4)
+            .contentShape(Rectangle())
     }
 }
 
-// MARK: - EmptyStateView
+extension ButtonStyle where Self == PrimaryButtonStyle {
+    static var nexPrimary: PrimaryButtonStyle { PrimaryButtonStyle() }
+}
 
-/// Empty state: icon + title + one line + optional action (DESIGN.md section 7).
+extension ButtonStyle where Self == SecondaryButtonStyle {
+    static var nexSecondary: SecondaryButtonStyle { SecondaryButtonStyle() }
+    static var nexDanger: SecondaryButtonStyle { SecondaryButtonStyle(tint: Theme.danger) }
+}
+
+// MARK: - Status
+
+/// Coloured dot; it pulses while something is on its way.
+struct StateDot: View {
+    let state: String
+    var size: CGFloat = 9
+    @State private var pulse = false
+
+    private var moving: Bool {
+        ["loading", "starting", "working"].contains(state)
+    }
+
+    var body: some View {
+        Circle()
+            .fill(Theme.color(for: state))
+            .frame(width: size, height: size)
+            .opacity(moving && pulse ? 0.35 : 1)
+            .animation(moving ? Motion.dotsPulse : nil, value: pulse)
+            .onAppear { pulse = true }
+            .accessibilityHidden(true)
+    }
+}
+
+struct Notice: View {
+    /// warn, bad or info.
+    var level = "warn"
+    let text: String
+
+    var body: some View {
+        Label {
+            Text(text).font(.footnote)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        } icon: {
+            Image(systemName: level == "info" ? "info.circle" : "exclamationmark.triangle.fill")
+        }
+        .foregroundStyle(level == "info" ? Color.secondary : Theme.color(for: level))
+    }
+}
+
 struct EmptyStateView: View {
     let systemImage: String
     let title: String
     let message: String
-    var actionTitle: String? = nil
-    var action: (() -> Void)? = nil
-
-    var body: some View {
-        VStack(spacing: Spacing.md) {
-            Image(systemName: systemImage)
-                .font(.system(size: 52, weight: .semibold))
-                .foregroundStyle(Theme.accentGradient)
-                .accessibilityHidden(true)
-            VStack(spacing: Spacing.xxs) {
-                Text(title)
-                    .font(.title3.bold())
-                Text(message)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-            }
-            if let actionTitle, let action {
-                GradientButton(title: actionTitle, action: action)
-                    .frame(maxWidth: 260)
-            }
-        }
-        .padding(Spacing.lg)
-        .frame(maxWidth: 420)
-    }
-}
-
-// MARK: - ShimmerView
-
-/// Skeleton placeholder with a sweeping highlight (loading state).
-struct ShimmerView: View {
-    var height: CGFloat = 16
-    var cornerRadius: CGFloat = Radii.chip
-    @State private var animate = false
-
-    var body: some View {
-        RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-            .fill(.quaternary)
-            .frame(height: height)
-            .overlay {
-                GeometryReader { geo in
-                    LinearGradient(colors: [.clear, .white.opacity(0.14), .clear],
-                                   startPoint: .leading, endPoint: .trailing)
-                        .frame(width: geo.size.width * 0.5)
-                        .offset(x: animate ? geo.size.width : -geo.size.width * 0.5)
-                }
-                .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
-            }
-            .onAppear {
-                withAnimation(Motion.shimmer) { animate = true }
-            }
-            .accessibilityHidden(true)
-    }
-}
-
-/// Stack of shimmer rows for list / grid loading states.
-struct ShimmerRowsView: View {
-    var count = 5
-    var rowHeight: CGFloat = 44
+    var actionTitle: String?
+    var action: (() -> Void)?
 
     var body: some View {
         VStack(spacing: Spacing.sm) {
-            ForEach(0..<count, id: \.self) { _ in
-                ShimmerView(height: rowHeight, cornerRadius: Radii.button)
+            Image(systemName: systemImage)
+                .font(.system(size: 34, weight: .medium))
+                .foregroundStyle(Theme.accent)
+                .accessibilityHidden(true)
+            Text(title).font(NexFont.heading)
+            Text(message)
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+            if let actionTitle, let action {
+                Button(actionTitle, action: action)
+                    .buttonStyle(.nexSecondary)
+                    .frame(maxWidth: 240)
+                    .padding(.top, Spacing.xs)
             }
         }
-        .padding(.horizontal)
+        .padding(Spacing.lg)
+        .frame(maxWidth: .infinity)
     }
 }
 
-// MARK: - StreamingCaretView
+/// Shown instead of a page's content while the laptop can't be reached.
+struct OfflineCard: View {
+    @EnvironmentObject private var connection: ConnectionManager
+    @EnvironmentObject private var router: AppRouter
 
-/// Soft pulsing caret shown at the end of streaming text (DESIGN.md section 3).
+    var body: some View {
+        VStack(alignment: .leading, spacing: Spacing.sm) {
+            if case .offline(let message) = connection.linkState {
+                CardHeader(title: "Can't reach your laptop")
+                Text(message)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                Text("It may be asleep or off. Away from home, Tailscale has to be on. At the laptop, Start Everything.bat brings it all back.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                HStack(spacing: Spacing.sm) {
+                    Button("Try again") { Task { await connection.probe() } }
+                        .buttonStyle(.nexSecondary)
+                    Button("Connection") { router.openSettings(.connections) }
+                        .buttonStyle(.nexSecondary)
+                }
+            } else {
+                HStack(spacing: Spacing.sm) {
+                    ProgressView()
+                    Text("Connecting to your laptop")
+                        .foregroundStyle(.secondary)
+                }
+                .frame(minHeight: 44)
+            }
+        }
+        .nexCard()
+    }
+}
+
+/// Thin labelled bar for a share of something.
+struct MeterBar: View {
+    let value: Double
+    var tint: Color = Theme.accent
+
+    var body: some View {
+        GeometryReader { geo in
+            ZStack(alignment: .leading) {
+                Capsule().fill(Theme.raised)
+                Capsule().fill(tint)
+                    .frame(width: max(4, geo.size.width * min(1, max(0, value))))
+            }
+        }
+        .frame(height: 6)
+        .animation(Motion.standardSpring, value: value)
+        .accessibilityHidden(true)
+    }
+}
+
+/// Soft pulsing caret at the end of streaming text.
 struct StreamingCaretView: View {
     @State private var pulse = false
 
     var body: some View {
-        Text("▍")
-            .foregroundStyle(Theme.accentCyan)
-            .opacity(pulse ? 1.0 : 0.25)
+        Capsule()
+            .fill(Theme.accent)
+            .frame(width: 22, height: 5)
+            .opacity(pulse ? 1 : 0.25)
             .animation(Motion.caretPulse, value: pulse)
-            .accessibilityHidden(true)
+            .accessibilityLabel("Writing")
             .onAppear { pulse = true }
+    }
+}
+
+// MARK: - Toasts
+
+/// Short confirmations at the bottom of the screen.
+@MainActor
+final class Toaster: ObservableObject {
+    struct Toast: Identifiable, Equatable {
+        let id = UUID()
+        var text: String
+        var failed: Bool
+    }
+
+    @Published private(set) var toast: Toast?
+
+    func show(_ text: String, failed: Bool = false) {
+        let next = Toast(text: text, failed: failed)
+        toast = next
+        failed ? Haptics.error() : Haptics.success()
+        UIAccessibility.post(notification: .announcement, argument: text)
+        Task {
+            try? await Task.sleep(nanoseconds: failed ? 6_000_000_000 : 3_000_000_000)
+            if toast?.id == next.id { toast = nil }
+        }
+    }
+
+    func show(_ error: Error) {
+        show(error.localizedDescription, failed: true)
+    }
+
+    func dismiss() { toast = nil }
+}
+
+struct ToastOverlay: ViewModifier {
+    @EnvironmentObject private var toaster: Toaster
+
+    func body(content: Content) -> some View {
+        content.overlay(alignment: .bottom) {
+            if let toast = toaster.toast {
+                Label(toast.text, systemImage: toast.failed
+                      ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(toast.failed ? Theme.danger : Color.primary)
+                    .padding(.horizontal, Spacing.md)
+                    .padding(.vertical, Spacing.sm)
+                    .nexFloating()
+                    .padding(.horizontal, Spacing.md)
+                    .padding(.bottom, 72)
+                    .onTapGesture { toaster.dismiss() }
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+        }
+        .animation(Motion.standardSpring, value: toaster.toast)
+    }
+}
+
+// MARK: - Formatting
+
+enum Format {
+    static func ago(_ epoch: Double, now: Date = Date()) -> String {
+        let seconds = now.timeIntervalSince1970 - epoch
+        if seconds < 60 { return "just now" }
+        if seconds < 3600 { return "\(Int(seconds / 60)) min ago" }
+        if seconds < 86_400 { return "\(Int(seconds / 3600)) h ago" }
+        return "\(Int(seconds / 86_400)) d ago"
+    }
+
+    static func duration(_ seconds: Double) -> String {
+        let total = Int(seconds)
+        let days = total / 86_400
+        let hours = (total % 86_400) / 3_600
+        let minutes = (total % 3_600) / 60
+        if days > 0 { return "\(days)d \(hours)h" }
+        if hours > 0 { return "\(hours)h \(minutes)m" }
+        return "\(minutes)m"
+    }
+
+    static func gigabytes(_ megabytes: Double?) -> String {
+        guard let megabytes else { return "–" }
+        return String(format: "%.1f GB", megabytes / 1024)
+    }
+
+    static func count(_ value: Int) -> String {
+        if value >= 1_000_000 { return String(format: "%.1fM", Double(value) / 1_000_000) }
+        if value >= 10_000 { return "\(value / 1000)K" }
+        return value.formatted()
+    }
+
+    /// "Basalt (model server)" -> "Basalt"
+    static func shortName(_ name: String) -> String {
+        name.components(separatedBy: " (").first ?? name
     }
 }

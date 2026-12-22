@@ -45,6 +45,7 @@ final class CommandStore: ObservableObject {
             canEdit = response.commandsEditable ?? true
             error = nil
         } catch let err as BridgeError {
+            connectionManager.note(err)
             error = err.errorDescription ?? err.localizedDescription
         } catch {
             self.error = error.localizedDescription
@@ -72,6 +73,7 @@ final class CommandStore: ObservableObject {
             await refreshHistory()
             return result.ok
         } catch let err as BridgeError {
+            connectionManager.note(err)
             error = err.errorDescription ?? err.localizedDescription
             return false
         } catch {
@@ -111,6 +113,7 @@ final class CommandStore: ObservableObject {
             schedules = response.schedules
             schedulesError = response.configError
         } catch let err as BridgeError {
+            connectionManager.note(err)
             schedulesError = err.errorDescription ?? err.localizedDescription
         } catch {
             schedulesError = error.localizedDescription
@@ -133,7 +136,9 @@ final class CommandStore: ObservableObject {
                                                CommandUpdateRequest(
                                                    name: name,
                                                    command: command,
-                                                   cwd: cwd.isEmpty ? nil : cwd,
+                                                   // "" clears the folder;
+                                                   // nil would keep it.
+                                                   cwd: cwd,
                                                    timeoutS: draft.timeoutS,
                                                    confirm: draft.confirm))
         } else {
@@ -274,6 +279,7 @@ final class ModelSpeedStore: ObservableObject {
             logPath = response.log
             error = nil
         } catch let err as BridgeError {
+            connectionManager.note(err)
             error = err.errorDescription ?? err.localizedDescription
         } catch {
             self.error = error.localizedDescription

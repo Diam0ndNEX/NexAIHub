@@ -1,6 +1,7 @@
 import XCTest
 @testable import NexAIHub
 
+@MainActor
 final class ConnectionSelectionTests: XCTestCase {
     private func endpoint(_ kind: Endpoint.Kind, host: String = "h",
                           port: Int = 8765) -> Endpoint {
@@ -165,25 +166,30 @@ final class ConnectionSelectionTests: XCTestCase {
                              port: 8443, scheme: "https")
         let addresses = [PairAddress(kind: "lan", host: "192.168.1.5"),
                          PairAddress(kind: "tailscale_dns", host: "laptop.ts.net")]
-        let list = ManualConnectView.connectEndpoints(addresses: addresses,
+        let list = Pairing.endpoints(addresses: addresses,
                                                       pairPort: 8765, typed: typed)
         // The endpoint that just answered the ping leads the saved list...
         XCTAssertEqual(list.first, typed)
         // ...and the pair-advertised fallbacks keep their own (loopback) port.
-        XCTAssertEqual(list.count, 3)
+        XCTAssertEqual(list.count, 3, "same host, other port is a real fallback")
         XCTAssertEqual(list[1].port, 8765)
         // Empty advertised list: only the typed one remains.
-        XCTAssertEqual(ManualConnectView.connectEndpoints(addresses: [],
+        XCTAssertEqual(Pairing.endpoints(addresses: [],
                                                           pairPort: 8765,
                                                           typed: typed), [typed])
     }
 
-    func testHostNormalizesPastedUrls() {
-        XCTAssertEqual(ManualConnectView.normalizeHost("  https://legion.ts.net:8443/ "),
-                       "legion.ts.net")
-        XCTAssertEqual(ManualConnectView.normalizeHost("http://10.0.0.8/path"), "10.0.0.8")
-        XCTAssertEqual(ManualConnectView.normalizeHost("legion.ts.net"), "legion.ts.net")
-        XCTAssertEqual(ManualConnectView.normalizeHost(""), "")
+    func testTypedAddresses() {
+        let tail = PairLink.fromTyped(" legion.tail.ts.net ", pin: "1")
+        XCTAssertEqual(tail?.port, 8443)
+        XCTAssertEqual(tail?.https, true)
+        let pasted = PairLink.fromTyped("https://legion.ts.net:8443/", pin: "")
+        XCTAssertEqual(pasted?.host, "legion.ts.net")
+        XCTAssertEqual(pasted?.port, 8443)
+        let lan = PairLink.fromTyped("10.0.0.8", pin: "")
+        XCTAssertEqual(lan?.port, 8765)
+        XCTAssertEqual(lan?.https, false)
+        XCTAssertNil(PairLink.fromTyped("  ", pin: ""))
     }
 
     func testStatusDecodesM17Fields() throws {

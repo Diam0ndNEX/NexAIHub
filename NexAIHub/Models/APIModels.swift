@@ -90,6 +90,8 @@ struct StatusInfo: Codable, Hashable {
     // M21 bug 3: how this bridge copy was started (before login or
     // after) and whether the scheduled task is installed.
     var startup: StartupInfo?
+    /// 4.0: false when the bridge runs without a signed-in desktop.
+    var desktop: Bool?
 }
 
 /// M21 bug 3: /v1/status "startup" block.
@@ -124,6 +126,7 @@ struct SystemSample: Codable, Hashable, Identifiable {
     /// M19: available RAM (the number the Stats screen leads with).
     var ramAvailableMb: Double?
     var battery: BatterySample?
+    var disk: DiskSample?
 
     var id: Double { t ?? 0 }
 }
@@ -340,19 +343,21 @@ struct JobDelta: Codable, Hashable {
     var r: String?
 }
 
+/// Times are fractional milliseconds. As Int they failed to decode, and
+/// the whole event was dropped.
 struct JobStatsPayload: Codable, Hashable {
-    var ttftMs: Int?
+    var ttftMs: Double?
     var tokens: Int?
     var tokensPerS: Double?
-    var elapsedMs: Int?
+    var elapsedMs: Double?
 }
 
 struct JobDoneStats: Codable, Hashable {
     var promptTokens: Int?
     var completionTokens: Int?
-    var ttftMs: Int?
+    var ttftMs: Double?
     var tokensPerS: Double?
-    var totalMs: Int?
+    var totalMs: Double?
     var tokensEstimated: Bool?
 }
 
@@ -590,6 +595,8 @@ enum BridgeEvent: Equatable {
     case watchdog(WatchdogEvent)
     /// M21 phase 3: available RAM dropped under the limit.
     case ramLow(RamLowEvent)
+    /// 4.0: the GPU is hot or the disk is nearly full.
+    case alert(AlertEvent)
 }
 
 // MARK: - M21 phase 2 (streaming terminal, log viewer, backup)
@@ -637,13 +644,15 @@ indirect enum JSONValue: Codable, Hashable {
 
 /// POST /v1/terminal/run: the job started; poll for its output.
 struct TerminalRunResponse: Codable, Hashable {
-    var jobID: String
+    // jobId, not jobID: .convertFromSnakeCase turns job_id into jobId.
+    var jobId: String
     var state: String
 }
 
 /// GET /v1/terminal/run/{id}: everything produced since `after`.
 struct TerminalOutput: Codable, Hashable {
-    var jobID: String
+    // jobId, not jobID: .convertFromSnakeCase turns job_id into jobId.
+    var jobId: String
     var command: String
     /// "running" or "done".
     var state: String
@@ -765,12 +774,16 @@ struct WatchdogSettings: Codable, Hashable {
     var enabled: Bool = false
     var services: [String: WatchdogServiceRule] = [:]
     var ramAlertMb: Int = 1024
+    var gpuAlertC: Int?
+    var diskAlertGb: Int?
 }
 
 struct WatchdogUpdateRequest: Encodable {
     var enabled: Bool?
     var services: [String: WatchdogServiceRule]?
     var ramAlertMb: Int?
+    var gpuAlertC: Int?
+    var diskAlertGb: Int?
 }
 
 /// ntfy push state. The topic acts like a password: it lives in the
@@ -804,7 +817,8 @@ struct ProcessEntry: Codable, Hashable, Identifiable {
 struct GpuProcessEntry: Codable, Hashable, Identifiable {
     var pid: Int
     var name: String
-    var vramMb: Double
+    /// Nil when Windows does not say.
+    var vramMb: Double?
 
     var id: Int { pid }
 }
@@ -869,3 +883,152 @@ struct RamLowEvent: Codable, Hashable {
     var ramAvailableMb: Double
     var thresholdMb: Int?
 }
+
+// MARK: - 4.0: stack, timeline, usage, checkup, update, laptop controls
+
+struct StackStep: Codable, Hashable, Identifiable {
+    var id: String
+    var name: String
+    /// pending, working, done, failed or skipped.
+    var state: String
+    var message: String?
+}
+
+struct StackOption: Codable, Hashable, Identifiable {
+    var id: String
+    var name: String
+    var port: Int?
+    var included: Bool
+}
+
+/// GET /v1/stack: the "start everything" run and what belongs to it.
+struct StackState: Codable, Hashable {
+    var running: Bool
+    var action: String?
+    var steps: [StackStep]
+    var finished: Double?
+    var ok: Bool?
+    var services: [StackOption]
+}
+
+struct StackSelection: Encodable {
+    var services: [String]
+}
+
+struct TimelineEvent: Codable, Hashable, Identifiable {
+    var n: Int
+    var t: Double
+    var kind: String
+    /// info, good, warn or bad.
+    var level: String
+    var text: String
+
+    var id: Int { n }
+}
+
+struct TimelineResponse: Codable, Hashable {
+    var events: [TimelineEvent]
+}
+
+struct UsageDay: Codable, Hashable, Identifiable {
+    /// "2026-12-22"
+    var day: String
+    var requests: Int
+    var promptTokens: Int
+    var outputTokens: Int
+    var gpuWh: Double
+    var avgTps: Double?
+
+    var id: String { day }
+}
+
+struct UsageResponse: Codable, Hashable {
+    var days: [UsageDay]
+}
+
+/// Something the app can do with one tap to clear a check.
+struct CheckFix: Codable, Hashable {
+    /// "service" or "stack".
+    var kind: String
+    var id: String?
+    var action: String?
+}
+
+struct CheckItem: Codable, Hashable, Identifiable {
+    var id: String
+    /// bad, warn or ok.
+    var level: String
+    var title: String
+    var detail: String
+    var fix: CheckFix?
+}
+
+struct CheckupResponse: Codable, Hashable {
+    var t: Double
+    var checks: [CheckItem]
+}
+
+struct UpdateCommit: Codable, Hashable, Identifiable {
+    var id: String
+    var subject: String
+    var t: Double
+}
+
+struct UpdateInfo: Codable, Hashable {
+    var supported: Bool
+    var branch: String?
+    var current: String?
+    var behind: Int
+    var commits: [UpdateCommit]
+    var localChanges: Bool?
+    var message: String?
+}
+
+struct UpdateResult: Codable, Hashable {
+    var ok: Bool
+    var updated: Bool
+    var restarting: Bool?
+    var message: String
+}
+
+struct QuickRequest: Encodable {
+    var action: String
+}
+
+/// Answer of /v1/quick and POST /v1/clipboard.
+struct QuickResult: Codable, Hashable {
+    var ok: Bool
+    var message: String?
+}
+
+struct ClipboardText: Codable, Hashable {
+    var ok: Bool
+    var text: String
+    var message: String?
+}
+
+struct ClipboardRequest: Encodable {
+    var text: String
+}
+
+struct InviteRequest: Encodable {
+    var name: String
+}
+
+struct InviteResult: Codable, Hashable {
+    var token: String
+    var name: String
+}
+
+struct DiskSample: Codable, Hashable {
+    var freeGb: Double?
+    var totalGb: Double?
+}
+
+/// A heat or disk alert on the events stream.
+struct AlertEvent: Codable, Hashable {
+    var kind: String
+    var message: String
+}
+
+struct EmptyBody: Encodable {}

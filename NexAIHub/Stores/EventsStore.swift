@@ -32,6 +32,8 @@ final class EventsStore: ObservableObject {
     /// Services screen can refresh immediately (live updates) instead
     /// of waiting for its polling cycle.
     @Published private(set) var serviceStateVersion = 0
+    /// Bumps on every event, so Home can reload the timeline.
+    @Published private(set) var eventVersion = 0
 
     private let connectionManager: ConnectionManager
     private let settings: SettingsStore
@@ -174,6 +176,13 @@ final class EventsStore: ObservableObject {
                 NotificationService.notify(title: "Watchdog restart",
                                            body: event.message)
             }
+        case .alert(let event):
+            streamUp = true
+            record(event.message)
+            if settings.alertsWatchdog {
+                NotificationService.requestAuthorizationIfNeeded()
+                NotificationService.notify(title: "Laptop alert", body: event.message)
+            }
         case .ramLow(let event):
             // M21 phase 3: available RAM dropped under the limit.
             streamUp = true
@@ -189,6 +198,7 @@ final class EventsStore: ObservableObject {
     }
 
     private func record(_ text: String) {
+        eventVersion += 1
         recentEvents.insert(EventRecord(date: Date(), text: text), at: 0)
         if recentEvents.count > 20 {
             recentEvents.removeLast(recentEvents.count - 20)

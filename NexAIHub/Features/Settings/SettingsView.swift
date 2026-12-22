@@ -1,0 +1,787 @@
+import SwiftUI
+import UIKit
+import CoreImage
+import UniformTypeIdentifiers
+
+struct SettingsView: View {
+    @EnvironmentObject private var router: AppRouter
+    @Environment(\.dismiss) private var dismiss
+
+    private let groups: [[SettingsPage]] = [
+        [.connections, .security], [.look, .chat],
+        [.alerts, .watchdog], [.backup, .update, .about],
+    ]
+
+    var body: some View {
+        NavigationStack(path: $router.settingsPath) {
+            List {
+                ForEach(groups, id: \.self) { group in
+                    Section {
+                        ForEach(group) { page in
+                            NavigationLink(value: page) {
+                                Label(page.title, systemImage: page.systemImage)
+                            }
+                        }
+                    }
+                    .listRowBackground(Theme.surface)
+                }
+            }
+            .modifier(SettingsLook(title: "Settings"))
+            .navigationDestination(for: SettingsPage.self) { page in
+                destination(page).modifier(SettingsLook(title: page.title))
+            }
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { dismiss() }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func destination(_ page: SettingsPage) -> some View {
+        switch page {
+        case .connections: ConnectionSettings()
+        case .look: LookSettings()
+        case .alerts: AlertSettings()
+        case .watchdog: WatchdogSettingsPage()
+        case .security: SecuritySettings()
+        case .backup: BackupSettings()
+        case .update: UpdateSettings()
+        case .chat: ChatSettings()
+        case .about: AboutSettings()
+        }
+    }
+}
+
+private struct SettingsLook: ViewModifier {
+    let title: String
+
+    func body(content: Content) -> some View {
+        content
+            .scrollContentBackground(.hidden)
+            .nexCanvas()
+            .navigationTitle(title)
+            .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+/// Runs an action and shows its error as a toast.
+@MainActor
+private func attempt(_ toaster: Toaster, _ work: @escaping () async throws -> Void) {
+    Task {
+        do { try await work() } catch is CancellationError {} catch { toaster.show(error) }
+    }
+}
+
+// MARK: - Connection
+
+private struct ConnectionSettings: View {
+    @EnvironmentObject private var connection: ConnectionManager
+    @State private var adding = false
+    @State private var renaming: BridgeConnection?
+    @State private var removing: BridgeConnection?
+    @State private var name = ""
+
+    var body: some View {
+        List {
+            Section {
+                switch connection.linkState {
+                case .connected(let endpoint, let ms):
+                    LabeledContent("Status", value: "Connected")
+                    LabeledContent("Address", value: endpoint.host)
+                    LabeledContent("Response time", value: "\(ms) ms")
+                    if let version = connection.bridgeVersion {
+                        LabeledContent("Bridge", value: version)
+                    }
+                case .offline(let message):
+                    Notice(level: "bad", text: message)
+                case .connecting, .unknown:
+                    LabeledContent("Status", value: "Connecting")
+                }
+                if let message = Versioning.compatibilityMessage(
+                    appVersion: Versioning.appVersion, bridgeVersion: connection.bridgeVersion) {
+                    Notice(text: message)
+                }
+                Button("Check again") { Task { await connection.probe() } }
+            }
+            .listRowBackground(Theme.surface)
+            Section("Laptops") {
+                ForEach(connection.connections) { item in
+                    Button { connection.setActive(id: item.id) } label: {
+                        HStack {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(item.name).foregroundStyle(Color.primary)
+                                Text(item.endpoints.first?.host ?? "")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            if item.id == connection.activeConnection?.id {
+                                Image(systemName: "checkmark").foregroundStyle(Theme.accent)
+                                    .accessibilityLabel("Active")
+                            }
+                        }
+                    }
+                    .swipeActions {
+                        Button("Remove") { removing = item }.tint(Theme.danger)
+                        Button("Rename") {
+                            name = item.name
+                            renaming = item
+                        }
+                    }
+                }
+                Button("Connect a laptop", systemImage: "plus") { adding = true }
+            }
+            .listRowBackground(Theme.surface)
+        }
+        .sheet(isPresented: $adding) {
+            ConnectView(prefill: nil) { adding = false }.modifier(SheetLook())
+        }
+        .alert("Rename", isPresented: Binding(get: { renaming != nil },
+                                              set: { if !$0 { renaming = nil } })) {
+            TextField("Name", text: $name)
+            Button("Save") {
+                let trimmed = name.trimmingCharacters(in: .whitespaces)
+                if let renaming, !trimmed.isEmpty {
+                    connection.renameConnection(id: renaming.id, name: trimmed)
+                }
+            }
+            Button("Cancel", role: .cancel) {}
+        }
+        .confirmationDialog("Remove \(removing?.name ?? "")?", isPresented: Binding(
+            get: { removing != nil }, set: { if !$0 { removing = nil } }),
+            titleVisibility: .visible, presenting: removing) { item in
+                Button("Remove", role: .destructive) { connection.removeConnection(id: item.id) }
+            } message: { _ in
+                Text("You need a new PIN from the laptop to connect again.")
+            }
+    }
+}
+
+// MARK: - Look, chat
+
+private struct LookSettings: View {
+    @EnvironmentObject private var settings: SettingsStore
+
+    var body: some View {
+        List {
+            Section("Colour") {
+                HStack {
+                    ForEach(AccentPreset.allCases) { preset in
+                        Button {
+                            Haptics.selection()
+                            settings.accentPreset = preset
+                        } label: {
+                            VStack(spacing: 6) {
+                                Circle()
+                                    .fill(preset.color)
+                                    .frame(width: 40, height: 40)
+                                    .overlay {
+                                        if settings.accentPreset == preset {
+                                            Image(systemName: "checkmark")
+                                                .font(.body.bold())
+                                                .foregroundStyle(Theme.onAccent)
+                                        }
+                                    }
+                                Text(preset.label).font(.caption).foregroundStyle(Color.primary)
+                            }
+                            .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityAddTraits(settings.accentPreset == preset ? .isSelected : [])
+                    }
+                }
+                .padding(.vertical, 6)
+            }
+            .listRowBackground(Theme.surface)
+            Section {
+                Picker("Appearance", selection: $settings.themePreference) {
+                    ForEach(ThemePreference.allCases) { Text($0.label).tag($0) }
+                }
+                Toggle("Vibration", isOn: $settings.hapticsEnabled)
+            }
+            .listRowBackground(Theme.surface)
+        }
+    }
+}
+
+private struct ChatSettings: View {
+    @EnvironmentObject private var chat: ChatStore
+    @EnvironmentObject private var settings: SettingsStore
+
+    var body: some View {
+        List {
+            Section {
+                TextField("Instructions", text: $chat.systemPrompt, axis: .vertical)
+                    .lineLimit(3...10)
+            } header: {
+                Text("Instructions for the model")
+            } footer: {
+                Text("Sent with every message, for example the language or tone you want.")
+            }
+            .listRowBackground(Theme.surface)
+            Section {
+                Toggle("Thinking", isOn: $chat.thinking)
+                Picker("Longest reply", selection: $chat.maxTokens) {
+                    Text("No limit").tag(0)
+                    ForEach([1024, 2048, 4096, 8192, 16_384], id: \.self) {
+                        Text("\($0) tokens").tag($0)
+                    }
+                }
+            } footer: {
+                Text("Thinking gives better answers to hard questions and takes longer. It counts towards the length.")
+            }
+            .listRowBackground(Theme.surface)
+            Section {
+                Picker("Text size", selection: $settings.chatTextSize) {
+                    ForEach(ChatTextSize.allCases) { Text($0.label).tag($0) }
+                }
+                Stepper("Code size \(Int(settings.codeFontSize))", value: $settings.codeFontSize,
+                        in: 10...20)
+                Toggle("Return key sends", isOn: $settings.sendWithReturn)
+            } footer: {
+                Text("With a hardware keyboard, Shift and Return starts a new line.")
+            }
+            .listRowBackground(Theme.surface)
+        }
+    }
+}
+
+// MARK: - Alerts
+
+private struct AlertSettings: View {
+    @EnvironmentObject private var settings: SettingsStore
+    @EnvironmentObject private var connection: ConnectionManager
+    @EnvironmentObject private var toaster: Toaster
+    @State private var ntfy: NtfyState?
+
+    var body: some View {
+        List {
+            Section {
+                Toggle("Services start or stop", isOn: $settings.alertsServiceState)
+                Toggle("Battery", isOn: $settings.alertsBattery)
+                Toggle("Schedules", isOn: $settings.alertsSchedules)
+                Toggle("Watchdog, heat, memory, disk", isOn: $settings.alertsWatchdog)
+            } header: {
+                Text("While the app is open")
+            } footer: {
+                Text("iOS cuts the connection soon after you leave the app. The Timeline shows what you missed.")
+            }
+            .listRowBackground(Theme.surface)
+            Section {
+                if let ntfy {
+                    Toggle("Push through ntfy", isOn: Binding(get: { ntfy.enabled }, set: { on in
+                        attempt(toaster) {
+                            self.ntfy = try await connection.call { try await $0.ntfySetEnabled(on) }
+                        }
+                    }))
+                    if ntfy.enabled {
+                        LabeledContent("Topic") {
+                            Text(ntfy.topic).font(.caption.monospaced()).textSelection(.enabled)
+                        }
+                        Button("Copy topic") {
+                            UIPasteboard.general.string = ntfy.topic
+                            toaster.show("Copied")
+                        }
+                        Button("Send a test") {
+                            attempt(toaster) {
+                                let result = try await connection.call { try await $0.ntfyTest() }
+                                toaster.show(result.ok ? "Sent. Check the ntfy app."
+                                             : (result.message ?? "It did not go out"),
+                                             failed: !result.ok)
+                            }
+                        }
+                    }
+                } else {
+                    Text("Connect to your laptop to change this.").foregroundStyle(.secondary)
+                }
+            } header: {
+                Text("While the app is closed")
+            } footer: {
+                Text("Install the free ntfy app and subscribe to your topic. The alert text goes through ntfy.sh, and anyone who knows the topic can read it, so keep it to yourself.")
+            }
+            .listRowBackground(Theme.surface)
+        }
+        .task { ntfy = try? await connection.call { try await $0.ntfy() } }
+    }
+}
+
+private struct WatchdogSettingsPage: View {
+    @EnvironmentObject private var connection: ConnectionManager
+    @EnvironmentObject private var services: ServiceStore
+    @EnvironmentObject private var toaster: Toaster
+    @State private var rules: WatchdogSettings?
+
+    var body: some View {
+        List {
+            if let rules {
+                Section {
+                    Toggle("Watch my services", isOn: Binding(get: { rules.enabled }, set: {
+                        update(WatchdogUpdateRequest(enabled: $0))
+                    }))
+                } footer: {
+                    Text("Restarts a service that crashes. One that you stopped yourself stays off.")
+                }
+                .listRowBackground(Theme.surface)
+                if rules.enabled {
+                    Section("Restart after a crash") {
+                        ForEach(rules.services.keys.sorted(), id: \.self) { id in
+                            let rule = rules.services[id] ?? WatchdogServiceRule()
+                            Toggle(name(id), isOn: Binding(get: { rule.enabled }, set: { on in
+                                var changed = rule
+                                changed.enabled = on
+                                update(WatchdogUpdateRequest(services: [id: changed]))
+                            }))
+                            if rule.enabled {
+                                Stepper("At most \(rule.maxRestartsPerHour) times an hour",
+                                        value: Binding(get: { rule.maxRestartsPerHour }, set: { count in
+                                            var changed = rule
+                                            changed.maxRestartsPerHour = count
+                                            update(WatchdogUpdateRequest(services: [id: changed]))
+                                        }), in: 1...20)
+                                    .font(.subheadline)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                    .listRowBackground(Theme.surface)
+                    Section("Warn me when") {
+                        Stepper("RAM is under \(Format.gigabytes(Double(rules.ramAlertMb)))",
+                                value: Binding(get: { rules.ramAlertMb }, set: {
+                                    update(WatchdogUpdateRequest(ramAlertMb: $0))
+                                }), in: 256...8192, step: 256)
+                        if let degrees = rules.gpuAlertC {
+                            Stepper("The GPU reaches \(degrees) °C",
+                                    value: Binding(get: { degrees }, set: {
+                                        update(WatchdogUpdateRequest(gpuAlertC: $0))
+                                    }), in: 60...100)
+                        }
+                        if let gigabytes = rules.diskAlertGb {
+                            Stepper("The disk has under \(gigabytes) GB",
+                                    value: Binding(get: { gigabytes }, set: {
+                                        update(WatchdogUpdateRequest(diskAlertGb: $0))
+                                    }), in: 5...200, step: 5)
+                        }
+                    }
+                    .listRowBackground(Theme.surface)
+                }
+            } else {
+                Text("Connect to your laptop to change this.")
+                    .foregroundStyle(.secondary)
+                    .listRowBackground(Theme.surface)
+            }
+        }
+        .task { rules = try? await connection.call { try await $0.watchdog() } }
+    }
+
+    private func name(_ id: String) -> String {
+        services.services.first { $0.id == id }.map { Format.shortName($0.name) } ?? id
+    }
+
+    private func update(_ request: WatchdogUpdateRequest) {
+        attempt(toaster) {
+            rules = try await connection.call { try await $0.watchdogUpdate(request) }
+        }
+    }
+}
+
+// MARK: - Security
+
+private struct SecuritySettings: View {
+    @EnvironmentObject private var connection: ConnectionManager
+    @EnvironmentObject private var settings: SettingsStore
+    @EnvironmentObject private var toaster: Toaster
+    @State private var devices: [SecurityDevice] = []
+    @State private var gate = BiometricGate.isEnabled
+    @State private var removing: SecurityDevice?
+    @State private var confirmRotate = false
+    @State private var invite: DeviceInvite?
+
+    var body: some View {
+        List {
+            Section {
+                Toggle("Lock the app with Face ID", isOn: $settings.appLock)
+                Toggle("Face ID for risky actions", isOn: Binding(get: { gate }, set: { on in
+                    if on {
+                        gate = true
+                        BiometricGate.isEnabled = true
+                    } else {
+                        // Turning it off is a risky action too.
+                        Task {
+                            guard await BiometricGate.authenticate("Turn off Face ID for risky actions")
+                            else { return }
+                            gate = false
+                            BiometricGate.isEnabled = false
+                        }
+                    }
+                }))
+            } footer: {
+                Text("Risky actions are stopping things, power, the terminal, editing commands and reading the laptop's clipboard.")
+            }
+            .listRowBackground(Theme.surface)
+            Section("Devices with access") {
+                ForEach(devices) { device in
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(device.current ? "\(device.name) (this one)" : device.name)
+                        Text(device.lastUsed.map { "Last seen \(Format.ago($0))" } ?? "Not used yet")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    .swipeActions {
+                        if !device.current {
+                            Button("Remove") { removing = device }.tint(Theme.danger)
+                        }
+                    }
+                }
+                Button("Add a device with a QR code", systemImage: "qrcode", action: makeInvite)
+                    .disabled(!connection.linkState.isConnected)
+            }
+            .listRowBackground(Theme.surface)
+            Section {
+                Button("Sign out all other devices", role: .destructive) { confirmRotate = true }
+                    .disabled(!connection.linkState.isConnected)
+            }
+            .listRowBackground(Theme.surface)
+        }
+        .refreshable { await load() }
+        .task { await load() }
+        .sheet(item: $invite) { InviteSheet(invite: $0).modifier(SheetLook()) }
+        .confirmationDialog("Remove \(removing?.name ?? "")?", isPresented: Binding(
+            get: { removing != nil }, set: { if !$0 { removing = nil } }),
+            titleVisibility: .visible, presenting: removing) { device in
+                Button("Remove", role: .destructive) {
+                    attempt(toaster) {
+                        _ = try await connection.call { try await $0.securityRemove(id: device.id) }
+                        await load()
+                    }
+                }
+            } message: { _ in
+                Text("It loses access at once and needs a new PIN or QR code.")
+            }
+        .confirmationDialog("Sign out all other devices?", isPresented: $confirmRotate,
+                            titleVisibility: .visible) {
+            Button("Sign out", role: .destructive) {
+                attempt(toaster) {
+                    let result = try await connection.call { try await $0.securityRotate() }
+                    if let token = result.token { connection.replaceActiveToken(token) }
+                    toaster.show("Signed out \(result.removed ?? 0) other devices")
+                    await load()
+                }
+            }
+        } message: {
+            Text("This device stays connected and gets a new key.")
+        }
+    }
+
+    private func load() async {
+        if let fresh = try? await connection.call({ try await $0.securityDevices() }) {
+            devices = fresh.devices
+        }
+    }
+
+    private func makeInvite() {
+        attempt(toaster) {
+            guard await BiometricGate.allow("Give another device access") else { return }
+            let result = try await connection.call { try await $0.invite(name: "Added by QR code") }
+            invite = DeviceInvite(name: connection.activeConnection?.name ?? result.name,
+                                  token: result.token,
+                                  endpoints: connection.activeConnection?.endpoints ?? [])
+            await load()
+        }
+    }
+}
+
+extension DeviceInvite: Identifiable {
+    var id: String { token }
+}
+
+private struct InviteSheet: View {
+    let invite: DeviceInvite
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: Spacing.md) {
+                if let url = invite.url, let image = QRCode.image(for: url.absoluteString) {
+                    Image(uiImage: image)
+                        .interpolation(.none)
+                        .resizable()
+                        .scaledToFit()
+                        .frame(maxWidth: 280)
+                        .padding(Spacing.md)
+                        .background(Color.white, in: RoundedRectangle(cornerRadius: Radii.card,
+                                                                      style: .continuous))
+                        .accessibilityLabel("QR code for the other device")
+                }
+                Text("Scan it with the other device's camera. Nex AI has to be installed there. Whoever scans this code can control your laptop.")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+            }
+            .padding(Spacing.lg)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .nexCanvas()
+            .navigationTitle("Add a device")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { dismiss() }
+                }
+            }
+        }
+    }
+}
+
+enum QRCode {
+    static func image(for string: String, scale: CGFloat = 8) -> UIImage? {
+        let filter = CIFilter(name: "CIQRCodeGenerator")
+        filter?.setValue(Data(string.utf8), forKey: "inputMessage")
+        filter?.setValue("M", forKey: "inputCorrectionLevel")
+        guard let output = filter?.outputImage?
+            .transformed(by: CGAffineTransform(scaleX: scale, y: scale)),
+              let image = CIContext().createCGImage(output, from: output.extent) else { return nil }
+        return UIImage(cgImage: image)
+    }
+}
+
+// MARK: - Backup, update
+
+private struct BackupSettings: View {
+    @EnvironmentObject private var connection: ConnectionManager
+    @EnvironmentObject private var services: ServiceStore
+    @EnvironmentObject private var commands: CommandStore
+    @EnvironmentObject private var toaster: Toaster
+    @State private var exported: URL?
+    @State private var picking = false
+    @State private var pending: BackupFile?
+
+    var body: some View {
+        List {
+            Section {
+                Button("Create a backup", action: export)
+                if let exported {
+                    ShareLink("Save or share it", item: exported)
+                }
+            } footer: {
+                Text("Holds the laptop's services, commands and schedules. No tokens or chats.")
+            }
+            .listRowBackground(Theme.surface)
+            Section {
+                Button("Restore a backup") { picking = true }
+            } footer: {
+                Text("Command editing has to be on in the laptop's config, because a backup can contain commands.")
+            }
+            .listRowBackground(Theme.surface)
+        }
+        .disabled(!connection.linkState.isConnected)
+        .fileImporter(isPresented: $picking, allowedContentTypes: [.json]) { result in
+            attempt(toaster) {
+                let data = try TextFile.data(try result.get())
+                guard let file = try? JSONDecoder().decode(BackupFile.self, from: data),
+                      file.kind == "nexai-backup" else {
+                    throw BridgeError.server(code: "file", message: "This is not a Nex AI backup")
+                }
+                pending = file
+            }
+        }
+        .confirmationDialog("Restore this backup?", isPresented: Binding(
+            get: { pending != nil }, set: { if !$0 { pending = nil } }),
+            titleVisibility: .visible, presenting: pending) { file in
+                Button("Replace what is on the laptop", role: .destructive) { restore(file) }
+            } message: { file in
+                Text("\(file.services?.count ?? 0) services, \(file.commands?.count ?? 0) commands and \(file.schedules?.count ?? 0) schedules. The laptop keeps its old files with .bak at the end.")
+            }
+    }
+
+    private func export() {
+        attempt(toaster) {
+            let file = try await connection.call { try await $0.backupExport() }
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.prettyPrinted, .withoutEscapingSlashes]
+            let day = Date().formatted(.iso8601.year().month().day())
+            let url = FileManager.default.temporaryDirectory
+                .appendingPathComponent("nexai-backup-\(day).json")
+            try encoder.encode(file).write(to: url, options: .atomic)
+            exported = url
+            toaster.show("Backup is ready")
+        }
+    }
+
+    private func restore(_ file: BackupFile) {
+        attempt(toaster) {
+            guard await BiometricGate.allow("Restore a backup to the laptop") else { return }
+            let result = try await connection.call { try await $0.backupImport(file) }
+            toaster.show(result.ok ? "Backup restored" : (result.message ?? "That did not work"),
+                         failed: !result.ok)
+            await services.refresh()
+            await commands.refresh()
+        }
+    }
+}
+
+/// Brings the bridge up to date from GitHub, from anywhere.
+private struct UpdateSettings: View {
+    @EnvironmentObject private var connection: ConnectionManager
+    @EnvironmentObject private var toaster: Toaster
+    @State private var info: UpdateInfo?
+    @State private var error: String?
+    @State private var working = false
+
+    var body: some View {
+        List {
+            Section {
+                LabeledContent("App", value: Versioning.appVersionBuild)
+                LabeledContent("Laptop", value: connection.bridgeVersion ?? "not connected")
+                if let info, info.supported {
+                    LabeledContent("Status", value: info.behind == 0 ? "Up to date"
+                                   : info.behind == 1 ? "1 change available"
+                                   : "\(info.behind) changes available")
+                } else if info == nil && error == nil {
+                    ProgressView()
+                }
+                if let error { Notice(level: "bad", text: error) }
+                if let message = info?.message, !message.isEmpty { Notice(text: message) }
+                if info?.localChanges == true && (info?.behind ?? 0) > 0 {
+                    Notice(text: "There are unsaved changes in the project folder, maybe from Hermes. Commit them first.")
+                }
+            } footer: {
+                Text("Fetches the bridge from your GitHub repository and restarts it. If the new version does not start, the old one stays. The app itself you install as before.")
+            }
+            .listRowBackground(Theme.surface)
+            if let info, info.behind > 0 {
+                Section {
+                    Button(action: update) {
+                        if working {
+                            HStack { ProgressView(); Text("Updating") }
+                        } else {
+                            Text("Update the laptop")
+                        }
+                    }
+                    .disabled(working || info.localChanges == true)
+                }
+                .listRowBackground(Theme.surface)
+                Section("New") {
+                    ForEach(info.commits) { commit in
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(commit.subject).font(.subheadline)
+                            Text(Format.ago(commit.t)).font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                }
+                .listRowBackground(Theme.surface)
+            }
+        }
+        .refreshable { await load() }
+        .task { await load() }
+    }
+
+    private func load() async {
+        do {
+            info = try await connection.call { try await $0.updateInfo() }
+            error = nil
+        } catch is CancellationError {
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
+
+    private func update() {
+        working = true
+        attempt(toaster) {
+            defer { working = false }
+            guard await BiometricGate.allow("Update the laptop side") else { return }
+            let result = try await connection.call { try await $0.updateApply() }
+            toaster.show(result.message, failed: !result.ok)
+            if result.restarting == true {
+                try await Task.sleep(nanoseconds: 7_000_000_000)
+                await connection.probe()
+            }
+            await load()
+        }
+    }
+}
+
+// MARK: - About
+
+private struct AboutSettings: View {
+    var body: some View {
+        List {
+            Section {
+                LabeledContent("Version", value: Versioning.appVersionBuild)
+                NavigationLink("What's new") {
+                    ChangelogView(entries: Changelog.entries())
+                }
+                NavigationLink("Activity log") { ActivityLogView() }
+            } footer: {
+                Text("The activity log lists every request the app made. It never contains your token or PIN, so you can share it when something goes wrong.")
+            }
+            .listRowBackground(Theme.surface)
+        }
+    }
+}
+
+struct ChangelogView: View {
+    let entries: [ChangelogEntry]
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.isPresented) private var isPresented
+
+    var body: some View {
+        List {
+            ForEach(entries) { entry in
+                Section {
+                    ForEach(Array(entry.lines.enumerated()), id: \.offset) { _, line in
+                        Text(line).font(.subheadline)
+                    }
+                } header: {
+                    HStack {
+                        Text(entry.version).font(NexFont.heading).foregroundStyle(Color.primary)
+                        Spacer()
+                        Text(entry.date)
+                    }
+                    .textCase(nil)
+                }
+                .listRowBackground(Theme.surface)
+            }
+        }
+        .modifier(SettingsLook(title: "What's new"))
+        .toolbar {
+            // Only the sheet after an update shows a single version.
+            if entries.count == 1 {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Continue") { dismiss() }
+                }
+            }
+        }
+    }
+}
+
+struct ActivityLogView: View {
+    @State private var lines: [String] = []
+
+    var body: some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 3) {
+                ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
+                    Text(line)
+                        .font(.caption2.monospaced())
+                        .foregroundStyle(line.contains("[err]") ? Theme.danger : Color.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
+            .padding(Spacing.sm)
+        }
+        .defaultScrollAnchor(.bottom)
+        .modifier(SettingsLook(title: "Activity log"))
+        .onAppear { lines = ActivityLog.shared.recent(500) }
+        .toolbar {
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                ShareLink(item: lines.joined(separator: "\n"))
+                Button("Clear") {
+                    ActivityLog.shared.clear()
+                    lines = []
+                }
+            }
+        }
+    }
+}

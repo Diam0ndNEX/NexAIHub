@@ -20,7 +20,10 @@ enum NexBridgeAccess {
         guard let data = UserDefaults.standard.data(forKey: "connections.list"),
               let connections = try? BridgeJSON.decoder
                 .decode([BridgeConnection].self, from: data),
-              let connection = connections.first,
+              let connection = connections.first(where: {
+                  $0.id.uuidString == UserDefaults.standard
+                      .string(forKey: "connections.active")
+              }) ?? connections.first,
               let token = KeychainStore.read(account: connection.id.uuidString),
               !token.isEmpty else {
             return nil
@@ -97,6 +100,8 @@ struct LaptopStatusIntent: AppIntent {
 // MARK: - Restart Basalt
 
 struct RestartBasaltIntent: AppIntent {
+    /// Siri on a locked phone must not control the laptop.
+    static var authenticationPolicy: IntentAuthenticationPolicy = .requiresAuthentication
     static var title: LocalizedStringResource = "Restart Basalt"
     static var description = IntentDescription(
         "Restarts the Basalt model server on your laptop.")
@@ -119,6 +124,8 @@ struct RestartBasaltIntent: AppIntent {
 // MARK: - Restart Hermes gateway
 
 struct RestartGatewayIntent: AppIntent {
+    /// Siri on a locked phone must not control the laptop.
+    static var authenticationPolicy: IntentAuthenticationPolicy = .requiresAuthentication
     static var title: LocalizedStringResource = "Restart Hermes gateway"
     static var description = IntentDescription(
         "Restarts the Hermes gateway on your laptop via the Hermes CLI.")
@@ -181,6 +188,8 @@ struct RunSpeedTestIntent: AppIntent {
 // MARK: - Run a saved command
 
 struct RunSavedCommandIntent: AppIntent {
+    /// Siri on a locked phone must not control the laptop.
+    static var authenticationPolicy: IntentAuthenticationPolicy = .requiresAuthentication
     static var title: LocalizedStringResource = "Run saved command"
     static var description = IntentDescription(
         "Runs one of your saved Nex AI commands on the laptop.")
@@ -207,7 +216,13 @@ struct RunSavedCommandIntent: AppIntent {
                 let names = list.commands.map(\.name).sorted()
                 return .result(dialog: "No saved command called \"\(commandName)\". Saved: \(names.joined(separator: ", ")).")
             }
-            let result = try await client.runCommand(id: command.id)
+            if command.confirm {
+                // The same "ask first" the app honours.
+                try await requestConfirmation(
+                    result: .result(dialog: intentDialog("Run \"\(command.name)\" on the laptop?")))
+            }
+            let result = try await client.runCommand(id: command.id,
+                                                     timeoutS: command.timeoutS)
             if result.ok {
                 let head = (result.output ?? "")
                     .trimmingCharacters(in: .whitespacesAndNewlines)
@@ -220,6 +235,63 @@ struct RunSavedCommandIntent: AppIntent {
             return .result(dialog: "\"\(command.name)\" exited with code \(result.exitCode.map(String.init) ?? "?").")
         } catch {
             return .result(dialog: "Running the command failed: \(error.localizedDescription)")
+        }
+    }
+}
+
+// MARK: - Start / stop everything, lock (4.0)
+
+struct StartEverythingIntent: AppIntent {
+    static var authenticationPolicy: IntentAuthenticationPolicy = .requiresAuthentication
+    static var title: LocalizedStringResource = "Start everything"
+    static var description = IntentDescription(
+        "Starts the model and the Hermes services on your laptop.")
+
+    func perform() async throws -> some IntentResult & ProvidesDialog {
+        guard let client = await NexBridgeAccess.makeClient() else {
+            return .result(dialog: "The laptop did not answer.")
+        }
+        do {
+            let state = try await client.stackRun("start")
+            return .result(dialog: intentDialog("Starting \(state.steps.count) services. The model needs a moment to load."))
+        } catch {
+            return .result(dialog: intentDialog(error.localizedDescription))
+        }
+    }
+}
+
+struct StopEverythingIntent: AppIntent {
+    static var authenticationPolicy: IntentAuthenticationPolicy = .requiresAuthentication
+    static var title: LocalizedStringResource = "Stop everything"
+    static var description = IntentDescription(
+        "Stops the Hermes services and the model on your laptop.")
+
+    func perform() async throws -> some IntentResult & ProvidesDialog {
+        guard let client = await NexBridgeAccess.makeClient() else {
+            return .result(dialog: "The laptop did not answer.")
+        }
+        do {
+            _ = try await client.stackRun("stop")
+            return .result(dialog: "Stopping everything.")
+        } catch {
+            return .result(dialog: intentDialog(error.localizedDescription))
+        }
+    }
+}
+
+struct LockLaptopIntent: AppIntent {
+    static var title: LocalizedStringResource = "Lock laptop"
+    static var description = IntentDescription("Locks the Windows screen.")
+
+    func perform() async throws -> some IntentResult & ProvidesDialog {
+        guard let client = await NexBridgeAccess.makeClient() else {
+            return .result(dialog: "The laptop did not answer.")
+        }
+        do {
+            let result = try await client.quick("lock")
+            return .result(dialog: intentDialog(result.message ?? "Locked"))
+        } catch {
+            return .result(dialog: intentDialog(error.localizedDescription))
         }
     }
 }

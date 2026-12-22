@@ -1,0 +1,118 @@
+import SwiftUI
+
+@main
+struct NexAIHubApp: App {
+    @StateObject private var stores = AppStores()
+    /// A `nexai://pair?url=&pin=` link waiting for the connect screen.
+    @State private var pendingLink: PairLink?
+    @Environment(\.scenePhase) private var scenePhase
+
+    var body: some Scene {
+        WindowGroup {
+            RootView(pendingLink: $pendingLink)
+                .nexStores(stores)
+                .onAppear {
+                    ActivityLog.shared.log("app launched (Nex AI \(Versioning.appVersionBuild))")
+                    stores.connection.start()
+                    Task { await stores.connection.probe() }
+                }
+                .onOpenURL { pendingLink = stores.handle($0) }
+                .onChange(of: scenePhase) { _, phase in
+                    stores.chat.isForeground = phase == .active
+                    if phase == .active {
+                        Task {
+                            await stores.connection.probe()
+                            await stores.laptop.refreshAll()
+                        }
+                    }
+                    if phase == .background { stores.writeWidgetSnapshot() }
+                }
+        }
+    }
+}
+
+/// Every store, created once around one shared connection.
+@MainActor
+final class AppStores: ObservableObject {
+    let settings: SettingsStore
+    let connection: ConnectionManager
+    let services: ServiceStore
+    let system: SystemMonitor
+    let commands: CommandStore
+    let speed: ModelSpeedStore
+    let speedTest: SpeedTestStore
+    let keepAwake: KeepAwakeStore
+    let laptop: LaptopStore
+    let terminal: TerminalStore
+    let chat: ChatStore
+    let events: EventsStore
+    let toaster = Toaster()
+
+    init() {
+        let settings = SettingsStore()
+        let connection = ConnectionManager()
+        self.settings = settings
+        self.connection = connection
+        services = ServiceStore(connectionManager: connection)
+        system = SystemMonitor(connectionManager: connection)
+        commands = CommandStore(connectionManager: connection)
+        speed = ModelSpeedStore(connectionManager: connection)
+        speedTest = SpeedTestStore(connectionManager: connection)
+        keepAwake = KeepAwakeStore(connectionManager: connection)
+        laptop = LaptopStore(connectionManager: connection)
+        terminal = TerminalStore(connectionManager: connection)
+        chat = ChatStore(connectionManager: connection)
+        events = EventsStore(connectionManager: connection, settings: settings)
+    }
+
+    /// The home-screen widget shows whatever was written last.
+    func writeWidgetSnapshot() {
+        guard let sample = system.latest else { return }
+        let model = services.services.first { $0.id == "basalt" }
+        WidgetSnapshot.write(modelState: model.map { $0.state ?? ($0.running ? "running" : "stopped") },
+                             modelName: model?.details?.model,
+                             genTps: speed.latest?.tgTps ?? speedTest.state?.latest?.genTps,
+                             ramAvailableMb: sample.ramAvailableMb,
+                             batteryPercent: sample.battery?.percent,
+                             onAc: sample.battery?.onAc)
+    }
+
+    /// Handles `nexai://pair` links. A link with a PIN opens the connect
+    /// screen; one with a token (another device's QR code) pairs at once.
+    func handle(_ url: URL) -> PairLink? {
+        guard url.scheme == "nexai", url.host == "pair",
+              let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems
+        else { return nil }
+        func value(_ name: String) -> String? {
+            items.first { $0.name == name }?.value.flatMap { $0.isEmpty ? nil : $0 }
+        }
+        if let address = value("url"), value("token") == nil {
+            return PairLink.parse(urlString: address, pin: value("pin") ?? "")
+        }
+        guard let invite = DeviceInvite(url: url) else { return nil }
+        connection.addConnection(name: invite.name, endpoints: invite.endpoints,
+                                 token: invite.token)
+        toaster.show("Connected to \(invite.name)")
+        Task { await connection.probe() }
+        return nil
+    }
+}
+
+extension View {
+    @MainActor
+    func nexStores(_ stores: AppStores) -> some View {
+        environmentObject(stores.settings)
+            .environmentObject(stores.connection)
+            .environmentObject(stores.services)
+            .environmentObject(stores.system)
+            .environmentObject(stores.commands)
+            .environmentObject(stores.speed)
+            .environmentObject(stores.speedTest)
+            .environmentObject(stores.keepAwake)
+            .environmentObject(stores.laptop)
+            .environmentObject(stores.terminal)
+            .environmentObject(stores.chat)
+            .environmentObject(stores.events)
+            .environmentObject(stores.toaster)
+    }
+}

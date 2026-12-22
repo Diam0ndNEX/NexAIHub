@@ -82,6 +82,7 @@ final class ServiceStore: ObservableObject {
             configError = response.configError
             error = nil
         } catch let err as BridgeError {
+            connectionManager.note(err)
             error = err.errorDescription ?? err.localizedDescription
         } catch {
             self.error = error.localizedDescription
@@ -119,6 +120,7 @@ final class ServiceStore: ObservableObject {
             await refresh()
             return result.ok ?? true
         } catch let err as BridgeError {
+            connectionManager.note(err)
             if case .serviceConflict(let payload) = err {
                 let name = services.first(where: { $0.id == id })?.name ?? id
                 conflict = ServiceConflict(targetID: id, targetName: name,

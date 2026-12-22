@@ -56,6 +56,30 @@ struct NexShortcuts: AppShortcutsProvider {
                     shortTitle: "Ask Nex AI",
                     systemImageName: "sparkles"),
         AppShortcut(
+            intent: StartEverythingIntent(),
+            phrases: [
+                "Start everything with \(.applicationName)",
+                "\(.applicationName) start everything"
+            ],
+            shortTitle: "Start everything",
+            systemImageName: "power"),
+        AppShortcut(
+            intent: StopEverythingIntent(),
+            phrases: [
+                "Stop everything with \(.applicationName)",
+                "\(.applicationName) stop everything"
+            ],
+            shortTitle: "Stop everything",
+            systemImageName: "stop.circle"),
+        AppShortcut(
+            intent: LockLaptopIntent(),
+            phrases: [
+                "Lock my laptop with \(.applicationName)",
+                "\(.applicationName) lock laptop"
+            ],
+            shortTitle: "Lock laptop",
+            systemImageName: "lock.laptopcomputer"),
+        AppShortcut(
             intent: LaptopStatusIntent(),
             phrases: [
                 "What is the \(.applicationName) laptop status",

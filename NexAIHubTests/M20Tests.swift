@@ -21,10 +21,10 @@ final class M20Tests: XCTestCase {
             ramTotalMb: 16384,
             ramAvailableMb: 6144,
             battery: BatterySample(percent: 55, charging: true, onAc: true))
-        XCTAssertEqual(StatsChartSeries.ram.value(for: sample), 6144)
+        XCTAssertEqual(StatsChartSeries.ram.value(for: sample), 6)
         XCTAssertEqual(StatsChartSeries.cpu.value(for: sample), 42)
         XCTAssertEqual(StatsChartSeries.gpuTemp.value(for: sample), 61)
-        XCTAssertEqual(StatsChartSeries.vramUsed.value(for: sample), 2048)
+        XCTAssertEqual(StatsChartSeries.vramUsed.value(for: sample), 2)
         XCTAssertEqual(StatsChartSeries.battery.value(for: sample), 55)
     }
 
@@ -38,10 +38,10 @@ final class M20Tests: XCTestCase {
     // MARK: Uptime
 
     func testUptimeString() {
-        XCTAssertEqual(SettingsRootView.uptimeString(59), "0m")
-        XCTAssertEqual(SettingsRootView.uptimeString(600), "10m")
-        XCTAssertEqual(SettingsRootView.uptimeString(3600), "1h 0m")
-        XCTAssertEqual(SettingsRootView.uptimeString(90_000), "1d 1h")
+        XCTAssertEqual(Format.duration(59), "0m")
+        XCTAssertEqual(Format.duration(600), "10m")
+        XCTAssertEqual(Format.duration(3600), "1h 0m")
+        XCTAssertEqual(Format.duration(90_000), "1d 1h")
     }
 
     // MARK: CommandDraft

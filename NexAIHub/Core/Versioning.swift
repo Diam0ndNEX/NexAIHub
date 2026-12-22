@@ -64,7 +64,7 @@ enum Versioning {
         case .orderedAscending:
             return "This app is \(appVersion) but the bridge is \(bridgeVersion) — the bridge is newer. Update the app: install a newer IPA."
         case .orderedDescending:
-            return "The bridge is \(bridgeVersion) but this app is \(appVersion) — the bridge is older. Update the bridge on the laptop: git pull, then run ops/start-bridge.ps1."
+            return "The bridge is \(bridgeVersion) but this app is \(appVersion), so the bridge is older. Update the bridge: Settings > Laptop update, or git pull and Start Everything.bat."
         }
     }
 }
@@ -86,6 +86,7 @@ enum Changelog {
     static func parse(_ markdown: String) -> [ChangelogEntry] {
         var entries: [ChangelogEntry] = []
         var current: ChangelogEntry?
+        var continues = false
         let headerPattern = "^##\\s+([^\\s-]+)\\s*-\\s*(.+)$"
         guard let headerRegex = try? NSRegularExpression(
             pattern: headerPattern, options: [.anchorsMatchLines]) else {
@@ -104,12 +105,17 @@ enum Changelog {
                 continue
             }
             guard current != nil else { continue }
-            var text = line.trimmingCharacters(in: .whitespaces)
+            let text = line.trimmingCharacters(in: .whitespaces)
             if text.hasPrefix("- ") || text.hasPrefix("* ") {
-                text = String(text.dropFirst(2))
-            }
-            if !text.isEmpty {
+                current?.lines.append(String(text.dropFirst(2)))
+                continues = true
+            } else if text.isEmpty {
+                continues = false
+            } else if continues, let last = current?.lines.indices.last {
+                current?.lines[last] += " " + text   // a wrapped line
+            } else {
                 current?.lines.append(text)
+                continues = true
             }
         }
         if let open = current { entries.append(open) }

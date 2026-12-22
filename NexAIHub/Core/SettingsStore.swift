@@ -51,23 +51,25 @@ enum ChatTextSize: String, Codable, CaseIterable, Identifiable {
 }
 
 enum AccentPreset: String, Codable, CaseIterable, Identifiable {
-    case cyan, violet, indigo
+    case ember, ice, moss, iris
     var id: String { rawValue }
 
     var label: String {
         switch self {
-        case .cyan: "Cyan"
-        case .violet: "Violet"
-        case .indigo: "Indigo"
+        case .ember: "Ember"
+        case .ice: "Ice"
+        case .moss: "Moss"
+        case .iris: "Iris"
         }
     }
 
-    /// DESIGN.md accent stops: cyan #00D9FF, violet #9E59FF, AccentColor #7C6BFF.
+    /// Bright on dark stone, deeper on light stone, so text stays readable.
     var color: Color {
         switch self {
-        case .cyan: Color(red: 0, green: 0.851, blue: 1)
-        case .violet: Color(red: 0.62, green: 0.349, blue: 1)
-        case .indigo: Color(red: 0.486, green: 0.42, blue: 1)
+        case .ember: Color(dark: 0xFF7A3D, light: 0xC2410C)
+        case .ice: Color(dark: 0x5CC8FF, light: 0x0369A1)
+        case .moss: Color(dark: 0x8FD46A, light: 0x3F7A1E)
+        case .iris: Color(dark: 0xA99BFF, light: 0x5B45D6)
         }
     }
 }
@@ -90,6 +92,8 @@ final class SettingsStore: ObservableObject {
         static let alertsSchedules = "settings.alertsSchedules"
         // M21 phase 3: watchdog restarts + low-RAM alerts.
         static let alertsWatchdog = "settings.alertsWatchdog"
+        static let pinnedCommands = "settings.pinnedCommands"
+        static let appLock = "settings.appLock"
     }
 
     private let defaults: UserDefaults
@@ -114,7 +118,10 @@ final class SettingsStore: ObservableObject {
     }
 
     @Published var accentPreset: AccentPreset {
-        didSet { defaults.set(accentPreset.rawValue, forKey: Keys.accent) }
+        didSet {
+            defaults.set(accentPreset.rawValue, forKey: Keys.accent)
+            Theme.accent = accentPreset.color
+        }
     }
 
     /// M20: laptop event alerts (Settings > Alerts). All on by default.
@@ -132,6 +139,23 @@ final class SettingsStore: ObservableObject {
         didSet { defaults.set(alertsWatchdog, forKey: Keys.alertsWatchdog) }
     }
 
+    /// Saved commands shown on Home.
+    @Published var pinnedCommands: [String] {
+        didSet { defaults.set(pinnedCommands, forKey: Keys.pinnedCommands) }
+    }
+    /// Face ID before the app shows anything.
+    @Published var appLock: Bool {
+        didSet { defaults.set(appLock, forKey: Keys.appLock) }
+    }
+
+    func togglePin(_ commandID: String) {
+        if let index = pinnedCommands.firstIndex(of: commandID) {
+            pinnedCommands.remove(at: index)
+        } else {
+            pinnedCommands.append(commandID)
+        }
+    }
+
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         themePreference = ThemePreference(rawValue: defaults.string(forKey: Keys.theme) ?? "") ?? .dark
@@ -139,11 +163,14 @@ final class SettingsStore: ObservableObject {
         chatTextSize = ChatTextSize(rawValue: defaults.string(forKey: Keys.chatTextSize) ?? "") ?? .medium
         codeFontSize = defaults.object(forKey: Keys.codeFontSize) as? Double ?? 13
         sendWithReturn = defaults.object(forKey: Keys.sendWithReturn) as? Bool ?? false
-        accentPreset = AccentPreset(rawValue: defaults.string(forKey: Keys.accent) ?? "") ?? .cyan
+        accentPreset = AccentPreset(rawValue: defaults.string(forKey: Keys.accent) ?? "") ?? .ember
+        pinnedCommands = defaults.stringArray(forKey: Keys.pinnedCommands) ?? []
+        appLock = defaults.bool(forKey: Keys.appLock)
         alertsServiceState = defaults.object(forKey: Keys.alertsServiceState) as? Bool ?? true
         alertsBattery = defaults.object(forKey: Keys.alertsBattery) as? Bool ?? true
         alertsSchedules = defaults.object(forKey: Keys.alertsSchedules) as? Bool ?? true
         alertsWatchdog = defaults.object(forKey: Keys.alertsWatchdog) as? Bool ?? true
         Haptics.isEnabled = hapticsEnabled
+        Theme.accent = accentPreset.color
     }
 }

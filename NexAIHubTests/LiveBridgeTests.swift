@@ -1,0 +1,194 @@
+import XCTest
+import SwiftUI
+@testable import NexAIHub
+
+/// The app against the real bridge (started by test.yml with --fake-llm
+/// and two harmless fake services). A unit test with made-up JSON can't
+/// notice that both sides disagree; this can. Skipped where no such bridge
+/// is running.
+@MainActor
+final class LiveBridgeTests: XCTestCase {
+    static let port = 8799
+    static let token = "ci-only-token"
+    private var stores: AppStores!
+
+    override func setUp() async throws {
+        guard (try? await BridgeClient.ping(host: "127.0.0.1", port: Self.port)) != nil else {
+            throw XCTSkip("no test bridge")
+        }
+        stores = AppStores()
+        for old in stores.connection.connections { stores.connection.removeConnection(id: old.id) }
+        stores.connection.addConnection(
+            name: "Test laptop", endpoints: [Endpoint(kind: .lan, host: "127.0.0.1", port: Self.port)],
+            token: Self.token)
+        await stores.connection.probe()
+        XCTAssertTrue(stores.connection.linkState.isConnected)
+    }
+
+    private var client: BridgeClient {
+        BridgeClient(host: "127.0.0.1", port: Self.port, token: Self.token)
+    }
+
+    private func wait(_ what: String, seconds: Double = 30, until done: () -> Bool) async throws {
+        let end = Date().addingTimeInterval(seconds)
+        while !done() {
+            guard Date() < end else { return XCTFail("timed out: \(what)") }
+            try await Task.sleep(nanoseconds: 200_000_000)
+        }
+    }
+
+    func testEveryAnswerDecodes() async throws {
+        let status = try await client.status()
+        XCTAssertEqual(status.version, Versioning.appVersion)
+        _ = try await client.system()
+        _ = try await client.systemHistory(seconds: 60)
+        let services = try await client.services()
+        XCTAssertEqual(services.services.count, 3)
+        _ = try await client.commands()
+        _ = try await client.commandHistory()
+        _ = try await client.schedules()
+        _ = try await client.power()
+        _ = try await client.modelSpeed()
+        _ = try await client.speedTestState()
+        _ = try await client.watchdog()
+        _ = try await client.ntfy()
+        _ = try await client.processes()
+        _ = try await client.securityDevices()
+        _ = try await client.keepAwake()
+        _ = try await client.jobs()
+        _ = try await client.stack()
+        _ = try await client.timeline()
+        let usage = try await client.usage()
+        XCTAssertEqual(usage.days.count, 14)
+        let checkup = try await client.checkup()
+        XCTAssertFalse(checkup.checks.isEmpty)
+        _ = try await client.updateInfo()
+        _ = try await client.clipboard()
+        _ = try await client.serviceLog(id: "fake1")
+        let backup = try await client.backupExport()
+        let restored = try await client.backupImport(backup)
+        XCTAssertTrue(restored.ok)
+        let invite = try await client.invite(name: "Second")
+        let second = BridgeClient(host: "127.0.0.1", port: Self.port, token: invite.token)
+        _ = try await second.status()
+    }
+
+    func testSettingsWriteBack() async throws {
+        let rule = WatchdogServiceRule(enabled: true, maxRestartsPerHour: 7)
+        let saved = try await client.watchdogUpdate(
+            WatchdogUpdateRequest(services: ["fake1": rule], gpuAlertC: 80))
+        XCTAssertEqual(saved.services["fake1"]?.maxRestartsPerHour, 7)
+        XCTAssertEqual(saved.gpuAlertC, 80)
+        let command = try await client.createCommand(
+            CommandCreateRequest(name: "Say hi", command: "echo hi", cwd: "/tmp"))
+        let cleared = try await client.updateCommand(id: command.id, CommandUpdateRequest(cwd: ""))
+        XCTAssertNil(cleared.cwd)
+        let result = try await client.runCommand(id: command.id)
+        XCTAssertEqual(result.output?.trimmingCharacters(in: .whitespacesAndNewlines), "hi")
+        _ = try await client.deleteCommand(id: command.id)
+    }
+
+    func testTerminalStreams() async throws {
+        let job = try await client.terminalRun(command: "echo from-the-terminal")
+        var output = ""
+        for _ in 0..<50 {
+            let chunk = try await client.terminalOutput(jobID: job.jobId, after: 0)
+            output = chunk.output
+            if chunk.state == "done" { break }
+            try await Task.sleep(nanoseconds: 100_000_000)
+        }
+        XCTAssertTrue(output.contains("from-the-terminal"))
+    }
+
+    func testStartAndStopEverything() async throws {
+        let laptop = stores.laptop
+        try await laptop.run("start")
+        try await wait("start") { laptop.stack?.running == false }
+        XCTAssertEqual(laptop.stack?.ok, true, "\(laptop.stack?.steps ?? [])")
+        try await laptop.run("stop")
+        try await wait("stop") { laptop.stack?.running == false }
+        XCTAssertEqual(laptop.stack?.ok, true, "\(laptop.stack?.steps ?? [])")
+    }
+
+    func testChatGetsItsWholeAnswer() async throws {
+        let file = FileManager.default.temporaryDirectory
+            .appendingPathComponent("chats-\(UUID().uuidString).json")
+        let chat = ChatStore(connectionManager: stores.connection, fileURL: file)
+        let id = chat.newChat()
+        XCTAssertTrue(chat.send("Hello there", in: id))
+        try await wait("reply") { chat.activeID == nil }
+        let reply = try XCTUnwrap(chat.conversation(id)?.messages.last)
+        XCTAssertEqual(reply.state, .done)
+        XCTAssertFalse(reply.content.isEmpty)
+        XCTAssertNotNil(reply.stats?.tokensPerS)
+        // And it is still there after a restart of the app.
+        let again = ChatStore(connectionManager: stores.connection, fileURL: file)
+        XCTAssertEqual(again.conversations.first?.messages.count, 2)
+    }
+
+    // MARK: Screens
+
+    /// Draws every screen with live data on iPhone and iPad sizes, in both
+    /// appearances. A missing environment object or a layout loop crashes
+    /// here instead of on the phone. The pictures land in the test results.
+    func testEveryScreenDraws() async throws {
+        await stores.laptop.refreshAll()
+        await stores.services.refresh()
+        await stores.commands.refresh()
+        let router = AppRouter()
+        let id = stores.chat.newChat()
+        if stores.chat.send("Show me a short list", in: id) {
+            try await wait("reply") { self.stores.chat.activeID == nil }
+        }
+        let screens: [(String, AnyView)] = [
+            ("home", AnyView(HomeView())), ("control", AnyView(ControlView())),
+            ("service", AnyView(NavigationStack { ServiceScreen(serviceID: "fake1") })),
+            ("log", AnyView(NavigationStack { LogScreen(serviceID: "fake1", serviceName: "Fake") })),
+            ("monitor", AnyView(MonitorView())), ("run", AnyView(RunView())),
+            ("chat", AnyView(ChatListView())), ("settings", AnyView(SettingsView())),
+            ("search", AnyView(CommandPalette())), ("checkup", AnyView(CheckupView())),
+            ("speedtest", AnyView(SpeedTestView())), ("processes", AnyView(ProcessesView())),
+            ("timeline", AnyView(NavigationStack { TimelineScreen() })),
+            ("connect", AnyView(ConnectView(prefill: nil, onDone: nil))),
+            ("shell", AnyView(AppShell())),
+        ]
+        for (name, screen) in screens {
+            for dark in [true, false] {
+                try await draw(screen, named: "\(name)-\(dark ? "dark" : "light")",
+                               size: CGSize(width: 402, height: 874), dark: dark, router: router)
+            }
+            try await draw(screen, named: "\(name)-ipad", size: CGSize(width: 1210, height: 834),
+                           dark: true, router: router)
+        }
+        for page in SettingsPage.allCases {
+            router.settingsPath = [page]
+            try await draw(AnyView(SettingsView()), named: "settings-\(page.rawValue)",
+                           size: CGSize(width: 402, height: 874), dark: true, router: router)
+        }
+    }
+
+    private func draw(_ view: AnyView, named name: String, size: CGSize, dark: Bool,
+                      router: AppRouter) async throws {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.first as? UIWindowScene)
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(origin: .zero, size: size)
+        window.overrideUserInterfaceStyle = dark ? .dark : .light
+        let host = UIHostingController(rootView: view
+            .nexStores(stores)
+            .environmentObject(router)
+            .environment(\.horizontalSizeClass, size.width > 700 ? .regular : .compact))
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        try await Task.sleep(nanoseconds: 1_200_000_000)
+        window.layoutIfNeeded()
+        let image = UIGraphicsImageRenderer(size: size).image { _ in
+            window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+        }
+        let picture = XCTAttachment(image: image)
+        picture.name = name
+        picture.lifetime = .keepAlways
+        add(picture)
+        window.isHidden = true
+        window.rootViewController = nil
+    }
+}

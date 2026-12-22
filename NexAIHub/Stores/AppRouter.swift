@@ -1,11 +1,86 @@
 import Foundation
 import Combine
 
-// MARK: - AppRouter
+enum AppTab: String, CaseIterable, Identifiable {
+    case home, control, monitor, run, chat
+    var id: String { rawValue }
 
-/// Cross-tab navigation state. MainTabView binds its TabView selection
-/// to `tab`; other tabs (and the Ask Nex intent) switch it.
+    var title: String {
+        switch self {
+        case .home: "Home"
+        case .control: "Control"
+        case .monitor: "Monitor"
+        case .run: "Run"
+        case .chat: "Chat"
+        }
+    }
+
+    var systemImage: String {
+        switch self {
+        case .home: "circle.hexagongrid"
+        case .control: "switch.2"
+        case .monitor: "waveform.path.ecg"
+        case .run: "terminal"
+        case .chat: "bubble.left.and.text.bubble.right"
+        }
+    }
+}
+
+enum SettingsPage: String, Hashable, CaseIterable, Identifiable {
+    case connections, look, alerts, watchdog, security, backup, update, chat, about
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .connections: "Connection"
+        case .look: "Look and feel"
+        case .alerts: "Alerts"
+        case .watchdog: "Watchdog"
+        case .security: "Security"
+        case .backup: "Backup"
+        case .update: "Laptop update"
+        case .chat: "Chat"
+        case .about: "About and logs"
+        }
+    }
+
+    var systemImage: String {
+        switch self {
+        case .connections: "laptopcomputer.and.iphone"
+        case .look: "paintpalette"
+        case .alerts: "bell"
+        case .watchdog: "stethoscope"
+        case .security: "lock.shield"
+        case .backup: "externaldrive"
+        case .update: "arrow.down.circle"
+        case .chat: "text.bubble"
+        case .about: "info.circle"
+        }
+    }
+}
+
+/// Navigation state of one window.
 @MainActor
 final class AppRouter: ObservableObject {
-    @Published var tab: AppTab = .overview
+    @Published var tab: AppTab = .home
+    @Published var showSettings = false
+    @Published var settingsPath: [SettingsPage] = []
+    @Published var showPalette = false
+    /// A service whose page Control should open.
+    @Published var openServiceID: String?
+    @Published var showSpeedTest = false
+    @Published var showProcesses = false
+    @Published var showCheckup = false
+    /// Text for the terminal's input line.
+    @Published var terminalDraft: String?
+
+    func openSettings(_ page: SettingsPage? = nil) {
+        settingsPath = page.map { [$0] } ?? []
+        showSettings = true
+    }
+
+    func openService(_ id: String) {
+        tab = .control
+        openServiceID = id
+    }
 }

@@ -65,6 +65,7 @@ final class SpeedTestStore: ObservableObject {
             isRunning = fresh.running
             error = nil
         } catch let err as BridgeError {
+            connectionManager.note(err)
             error = err.errorDescription ?? err.localizedDescription
         } catch {
             self.error = error.localizedDescription
@@ -85,6 +86,7 @@ final class SpeedTestStore: ObservableObject {
             await refresh()
             return result.ok
         } catch let err as BridgeError {
+            connectionManager.note(err)
             error = err.errorDescription ?? err.localizedDescription
             return false
         } catch {
@@ -106,6 +108,7 @@ final class SpeedTestStore: ObservableObject {
             await refresh()
             return true
         } catch let err as BridgeError {
+            connectionManager.note(err)
             error = err.errorDescription ?? err.localizedDescription
             return false
         } catch {

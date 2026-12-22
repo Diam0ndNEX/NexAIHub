@@ -13,7 +13,7 @@ final class SystemMonitor: ObservableObject {
     @Published private(set) var error: String?
     /// M21 phase 2: how much history the chart currently shows, and
     /// the label the UI uses for it (30 min / 6 h / 24 h zoom).
-    @Published private(set) var historyWindowS = 300
+    @Published private(set) var historyWindowS = 1800
     @Published private(set) var historyWindowLabel = "last 30 min"
     
     private let connectionManager: ConnectionManager
@@ -73,6 +73,7 @@ final class SystemMonitor: ObservableObject {
             latest = try await client.system()
             appendToHistory(latest)
         } catch let err as BridgeError {
+            connectionManager.note(err)
             error = err.errorDescription ?? err.localizedDescription
         } catch {
             self.error = error.localizedDescription
@@ -118,6 +119,6 @@ final class SystemMonitor: ObservableObject {
         if seconds < 86400 {
             return "last \(seconds / 3600) h"
         }
-        return "last \(seconds / 86400 * 24) h"
+        return "last \(seconds / 3600) h"
     }
 }

@@ -1,71 +1,53 @@
 import SwiftUI
+import UIKit
 
-// MARK: - Color(hex:)
+// The 4.0 look: dark basalt with one glowing colour. Surfaces are flat
+// stone, the accent marks what is alive or what to press, and only things
+// that float above the content (composer, toasts) are glass.
 
 extension Color {
-    /// sRGB color from a 0xRRGGBB value, e.g. `Color(hex: 0x0D0A28)`.
     init(hex: UInt32) {
-        let r = Double((hex >> 16) & 0xFF) / 255.0
-        let g = Double((hex >> 8) & 0xFF) / 255.0
-        let b = Double(hex & 0xFF) / 255.0
-        self.init(.sRGB, red: r, green: g, blue: b, opacity: 1)
+        self.init(.sRGB, red: Double((hex >> 16) & 0xFF) / 255,
+                  green: Double((hex >> 8) & 0xFF) / 255,
+                  blue: Double(hex & 0xFF) / 255, opacity: 1)
+    }
+
+    /// A colour that follows light and dark mode.
+    init(dark: UInt32, light: UInt32) {
+        let darkColor = UIColor(Color(hex: dark))
+        let lightColor = UIColor(Color(hex: light))
+        self.init(uiColor: UIColor { traits in
+            traits.userInterfaceStyle == .dark ? darkColor : lightColor
+        })
     }
 }
-
-// MARK: - Brand colors and gradients (DESIGN.md section 1)
 
 enum Theme {
-    // Background gradient
-    static let bgDarkTop = Color(hex: 0x0D0A28)
-    static let bgDarkBottom = Color(hex: 0x1A0838)
-    static let bgLightTop = Color(hex: 0xF6F5FB)
-    static let bgLightBottom = Color(hex: 0xECEAF7)
+    /// Set by SettingsStore from the chosen accent.
+    static var accent = AccentPreset.ember.color
+    /// Text on an accent-coloured button.
+    static let onAccent = Color(dark: 0x170A03, light: 0xFFFFFF)
 
-    // Accent gradient "Nex": cyan -> violet
-    static let accentCyan = Color(hex: 0x00D9FF)
-    static let accentViolet = Color(hex: 0x9E59FF)
-    static let accent = Color(hex: 0x7C6BFF)
+    static let canvas = Color(dark: 0x0C0E11, light: 0xF3F2EF)
+    static let surface = Color(dark: 0x16191E, light: 0xFFFFFF)
+    static let raised = Color(dark: 0x22262D, light: 0xE9E7E2)
+    static let cardStroke = Color(dark: 0x2A2F37, light: 0xDEDBD4)
 
-    // Semantic
-    static let success = Color(hex: 0x3DDC97)
-    static let warning = Color(hex: 0xFFB547)
-    static let danger = Color(hex: 0xFF5C7A)
-    static let info = accentCyan
+    static let success = Color(dark: 0x5BD6A0, light: 0x0F7B52)
+    static let warning = Color(dark: 0xF5B84B, light: 0x8F5A06)
+    static let danger = Color(dark: 0xFF7A75, light: 0xBE2D2D)
 
-    static var backgroundGradient: LinearGradient {
-        LinearGradient(colors: [bgDarkTop, bgDarkBottom],
-                       startPoint: .topLeading, endPoint: .bottomTrailing)
-    }
-
-    /// Background gradient for the current color scheme (DESIGN.md section 1).
-    static func background(scheme: ColorScheme) -> LinearGradient {
-        scheme == .dark
-            ? LinearGradient(colors: [bgDarkTop, bgDarkBottom],
-                             startPoint: .topLeading, endPoint: .bottomTrailing)
-            : LinearGradient(colors: [bgLightTop, bgLightBottom],
-                             startPoint: .topLeading, endPoint: .bottomTrailing)
-    }
-
-    static var accentGradient: LinearGradient {
-        LinearGradient(colors: [accentCyan, accentViolet],
-                       startPoint: .topLeading, endPoint: .bottomTrailing)
-    }
-
-    /// Card background material + stroke per DESIGN.md.
-    static var cardStroke: Color {
-        Color.isDarkEnvironment ? .white.opacity(0.08) : .black.opacity(0.06)
+    /// Colour of a bridge level (good/ok, warn, bad) or service state.
+    static func color(for state: String) -> Color {
+        switch state {
+        case "good", "ok", "ready", "done": success
+        case "warn": warning
+        case "bad", "crashed", "failed": danger
+        case "loading", "starting", "working": accent
+        default: Color.secondary
+        }
     }
 }
-
-extension Color {
-    /// True when the current UI environment is dark mode.
-    /// `UITraitCollection.current` is safe to read from any context.
-    static var isDarkEnvironment: Bool {
-        UITraitCollection.current.userInterfaceStyle == .dark
-    }
-}
-
-// MARK: - Spacing and radii (DESIGN.md section 1)
 
 enum Spacing {
     static let xxs: CGFloat = 4
@@ -78,44 +60,15 @@ enum Spacing {
 
 enum Radii {
     static let chip: CGFloat = 10
-    static let button: CGFloat = 14
-    static let card: CGFloat = 20
-    static let sheet: CGFloat = 24
+    static let button: CGFloat = 16
+    static let card: CGFloat = 22
 }
 
-// MARK: - Typography helpers (DESIGN.md section 2)
-
-enum Type {
-    /// Stats numbers: rounded, monospaced digits, bold.
-    static func statNumber(_ size: CGFloat = 22) -> Font {
-        .system(size: size, weight: .bold, design: .rounded)
-    }
-
-    /// Code font (monospaced), size configurable.
-    static func code(size: CGFloat = 13) -> Font {
-        .system(size: size, design: .monospaced)
-    }
-}
-
-// MARK: - View modifiers
-
-/// Applies the card look: material background, 1 px stroke, radius 20 continuous.
-struct GlassCardModifier: ViewModifier {
-    var padding: CGFloat = Spacing.md
-
-    func body(content: Content) -> some View {
-        content
-            .padding(padding)
-            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: Radii.card, style: .continuous))
-            .overlay {
-                RoundedRectangle(cornerRadius: Radii.card, style: .continuous)
-                    .strokeBorder(Theme.cardStroke, lineWidth: 1)
-            }
-    }
-}
-
-extension View {
-    func glassCard(padding: CGFloat = Spacing.md) -> some View {
-        modifier(GlassCardModifier(padding: padding))
-    }
+/// Wide letters for headings and numbers; everything else is the system
+/// font. All of them scale with Dynamic Type.
+enum NexFont {
+    static let hero = Font.system(.largeTitle).weight(.semibold).width(.expanded)
+    static let heading = Font.system(.headline).weight(.semibold).width(.expanded)
+    static let number = Font.system(.title3).weight(.semibold).width(.expanded).monospacedDigit()
+    static let mono = Font.system(.footnote, design: .monospaced)
 }

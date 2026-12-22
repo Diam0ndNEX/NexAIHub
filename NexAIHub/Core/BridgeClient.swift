@@ -156,6 +156,8 @@ struct BridgeClient {
                      timeout: TimeInterval = 2.5) async throws -> PingInfo {
         let client = BridgeClient(host: host, port: port, token: "",
                                   scheme: scheme, timeout: timeout)
+        // A URLSession lives until it is invalidated; every probe leaked one.
+        defer { client.session.finishTasksAndInvalidate() }
         return try await client.send(PingInfo.self, method: "GET", path: "/ping", auth: false)
     }
 
@@ -165,6 +167,7 @@ struct BridgeClient {
                      timeout: TimeInterval = 10) async throws -> PairResponse {
         let client = BridgeClient(host: host, port: port, token: "",
                                   scheme: scheme, timeout: timeout)
+        defer { client.session.finishTasksAndInvalidate() }
         let data = try BridgeJSON.encoder.encode(PairRequest(pin: pin, device: device))
         return try await client.send(PairResponse.self, method: "POST", path: "/v1/pair",
                                      requestBody: data, auth: false)
@@ -197,10 +200,10 @@ struct BridgeClient {
     func serviceAction(id: String, action: String,
                        stopConflicts: Bool = false) async throws -> ServiceActionResult {
         let requestBody = try body(ServiceActionRequest(stopConflicts: stopConflicts))
-        // Starting can take up to ~20 s (the bridge waits for the port).
+        // The Hermes CLI alone may take up to 90 s for a restart.
         guard let request = makeRequest(method: "POST",
                                         path: "/v1/services/\(id)/\(action)",
-                                        body: requestBody, timeoutOverride: 45) else {
+                                        body: requestBody, timeoutOverride: 110) else {
             throw BridgeError.offline
         }
         let url = request.url?.absoluteString ?? "/v1/services/\(id)/\(action)"
@@ -565,9 +568,83 @@ struct BridgeClient {
             return (try? BridgeJSON.decoder
                 .decode(RamLowEvent.self, from: data))
                 .map(BridgeEvent.ramLow)
+        case "alert":
+            return (try? BridgeJSON.decoder.decode(AlertEvent.self, from: data))
+                .map(BridgeEvent.alert)
         default:
             return nil // ": ping" comments and unknown events
         }
+    }
+
+    // MARK: - 4.0
+
+    func stack() async throws -> StackState {
+        try await send(StackState.self, method: "GET", path: "/v1/stack")
+    }
+
+    /// "start" or "stop".
+    func stackRun(_ action: String) async throws -> StackState {
+        try await send(StackState.self, method: "POST", path: "/v1/stack/\(action)",
+                       requestBody: try body(EmptyBody()))
+    }
+
+    func stackCancel() async throws -> StackState {
+        try await send(StackState.self, method: "POST", path: "/v1/stack/cancel",
+                       requestBody: try body(EmptyBody()))
+    }
+
+    func stackSelect(_ ids: [String]) async throws -> StackState {
+        try await send(StackState.self, method: "POST", path: "/v1/stack/services",
+                       requestBody: try body(StackSelection(services: ids)))
+    }
+
+    func timeline(limit: Int = 200) async throws -> TimelineResponse {
+        try await send(TimelineResponse.self, method: "GET",
+                       path: "/v1/timeline?limit=\(limit)")
+    }
+
+    func clearTimeline() async throws -> OkResponse {
+        try await send(OkResponse.self, method: "DELETE", path: "/v1/timeline")
+    }
+
+    func usage() async throws -> UsageResponse {
+        try await send(UsageResponse.self, method: "GET", path: "/v1/usage")
+    }
+
+    func checkup() async throws -> CheckupResponse {
+        try await send(CheckupResponse.self, method: "GET", path: "/v1/checkup",
+                       timeoutOverride: 30)
+    }
+
+    func updateInfo() async throws -> UpdateInfo {
+        try await send(UpdateInfo.self, method: "GET", path: "/v1/update",
+                       timeoutOverride: 75)
+    }
+
+    func updateApply() async throws -> UpdateResult {
+        try await send(UpdateResult.self, method: "POST", path: "/v1/update",
+                       requestBody: try body(EmptyBody()), timeoutOverride: 150)
+    }
+
+    func quick(_ action: String) async throws -> QuickResult {
+        try await send(QuickResult.self, method: "POST", path: "/v1/quick",
+                       requestBody: try body(QuickRequest(action: action)))
+    }
+
+    func clipboard() async throws -> ClipboardText {
+        try await send(ClipboardText.self, method: "GET", path: "/v1/clipboard",
+                       timeoutOverride: 20)
+    }
+
+    func setClipboard(_ text: String) async throws -> QuickResult {
+        try await send(QuickResult.self, method: "POST", path: "/v1/clipboard",
+                       requestBody: try body(ClipboardRequest(text: text)),
+                       timeoutOverride: 20)
+    }
+
+    func invite(name: String) async throws -> InviteResult {
+        try await send(InviteResult.self, method: "POST", path: "/v1/security/invite",
+                       requestBody: try body(InviteRequest(name: name)))
     }
 
     // MARK: - M21 phase 3 (speed test, watchdog, ntfy, processes, security)

@@ -15,7 +15,8 @@ struct NexStatusWidget: Widget {
         }
         .configurationDisplayName("Nex AI status")
         .description("Model, RAM and battery on your laptop.")
-        .supportedFamilies([.systemSmall])
+        .supportedFamilies([.systemSmall, .systemMedium,
+                            .accessoryRectangular, .accessoryInline])
     }
 }
 
@@ -57,69 +58,92 @@ struct NexStatusEntry: TimelineEntry {
 
 struct NexStatusWidgetView: View {
     var entry: NexStatusEntry
+    @Environment(\.widgetFamily) private var family
 
-    private var isStale: Bool {
-        entry.snapshot.t > 0
-            && Date().timeIntervalSince1970 - entry.snapshot.t
-                > WidgetSnapshot.staleAfterS
+    private var snapshot: WidgetSnapshot.Data { entry.snapshot }
+    private var neverSynced: Bool { snapshot.t == 0 }
+    private var isOld: Bool {
+        Date().timeIntervalSince1970 - snapshot.t > WidgetSnapshot.staleAfterS
+    }
+    private let ember = Color(red: 1, green: 0.48, blue: 0.24)
+
+    private var headline: String {
+        switch snapshot.modelState {
+        case "ready", "running": "Ready"
+        case "loading", "starting": "Loading"
+        case "crashed": "Crashed"
+        case "stopped": "Off"
+        default: "Unknown"
+        }
+    }
+
+    private var speed: String? {
+        snapshot.genTps.map { String(format: "%.0f tok/s", $0) }
+    }
+    private var ram: String {
+        snapshot.ramAvailableMb.map { String(format: "%.1f GB", $0 / 1024) } ?? "–"
+    }
+    private var battery: String {
+        snapshot.batteryPercent.map { String(format: "%.0f %%", $0) } ?? "–"
+    }
+    private var synced: Text {
+        Text(Date(timeIntervalSince1970: snapshot.t), style: .relative)
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 5) {
-            if entry.snapshot.t == 0 {
-                Label("Open Nex AI once to sync",
-                      systemImage: "app.badge")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-            } else {
-                Text(modelLine)
-                    .font(.caption.weight(.semibold))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.6)
-                Text(ramLine)
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-                Text(batteryLine)
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-                Text(isStale ? "stale — open Nex AI"
-                             : "synced \(relativeTime)")
-                    .font(.system(size: 8))
-                    .foregroundStyle(isStale ? .orange : Color.secondary)
+        if neverSynced {
+            Text("Open Nex AI once").font(.caption)
+        } else {
+            switch family {
+            case .accessoryInline:
+                Text("Model \(headline.lowercased()), \(ram) free")
+            case .accessoryRectangular:
+                VStack(alignment: .leading) {
+                    Text("Model \(headline.lowercased())").font(.headline)
+                    Text("\(ram) RAM free")
+                    Text("Battery \(battery)")
+                }
+                .font(.caption)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            case .systemMedium:
+                HStack(alignment: .top) {
+                    model
+                    Spacer()
+                    VStack(alignment: .leading, spacing: 8) {
+                        fact("RAM free", ram)
+                        fact(snapshot.onAc == false ? "On battery" : "Plugged in", battery)
+                    }
+                }
+            default:
+                model
             }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity,
-               alignment: .topLeading)
     }
 
-    private var modelLine: String {
-        let state = entry.snapshot.modelState ?? "unknown"
-        if let tps = entry.snapshot.genTps {
-            return "Model \(state) · \(String(format: "%.0f", tps)) t/s"
+    private var model: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Circle()
+                .fill(headline == "Ready" ? ember : Color.secondary)
+                .frame(width: 10, height: 10)
+            Spacer(minLength: 0)
+            Text(headline)
+                .font(.system(.title3).weight(.semibold).width(.expanded))
+            if let speed { Text(speed).font(.subheadline) }
+            HStack(spacing: 3) {
+                synced
+                Text("ago")
+            }
+            .font(.caption2)
+            .foregroundStyle(isOld ? ember : Color.secondary)
+            .lineLimit(1)
         }
-        return "Model \(state)"
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
     }
 
-    private var ramLine: String {
-        guard let available = entry.snapshot.ramAvailableMb else {
-            return "RAM —"
+    private func fact(_ title: String, _ value: String) -> some View {
+        VStack(alignment: .leading, spacing: 1) {
+            Text(title).font(.caption2).foregroundStyle(.secondary)
+            Text(value).font(.system(.body).weight(.semibold)).monospacedDigit()
         }
-        return String(format: "RAM %.1f GB free", available / 1024.0)
-    }
-
-    private var batteryLine: String {
-        guard let percent = entry.snapshot.batteryPercent else {
-            return "Battery —"
-        }
-        let power = entry.snapshot.onAc == true ? "plugged in"
-                                                : "on battery"
-        return String(format: "Battery %.0f%% %@", percent, power)
-    }
-
-    private var relativeTime: String {
-        let seconds = Date().timeIntervalSince1970 - entry.snapshot.t
-        if seconds < 60 { return "just now" }
-        if seconds < 3600 { return "\(Int(seconds / 60)) min ago" }
-        return "\(Int(seconds / 3600)) h ago"
     }
 }

@@ -125,9 +125,12 @@ final class ConnectionManager: ObservableObject {
     @Published private(set) var bridgeVersion: String?
 
     private let defaults: UserDefaults
-    private static let connectionsKey = "connections.list"
+    static let connectionsKey = "connections.list"
+    static let activeKey = "connections.active"
     private let pathMonitor = NWPathMonitor()
     private var monitorStarted = false
+    private var probing = false
+    private var lastFailureProbe = Date.distantPast
     private var retryLoop: Task<Void, Never>?
     /// Client cache (M11): one BridgeClient/URLSession per (host, port,
     /// scheme, token); rebuilt only when the active endpoint or token changes.
@@ -140,7 +143,10 @@ final class ConnectionManager: ObservableObject {
            let list = try? BridgeJSON.decoder.decode([BridgeConnection].self, from: data),
            !list.isEmpty {
             connections = list
-            activeConnectionID = list.first?.id
+            let saved = defaults.string(forKey: Self.activeKey)
+                .flatMap(UUID.init(uuidString:))
+            activeConnectionID = list.contains { $0.id == saved }
+                ? saved : list.first?.id
         }
     }
 
@@ -183,7 +189,7 @@ final class ConnectionManager: ObservableObject {
         guard retryLoop == nil else { return }
         retryLoop = Task { [weak self] in
             while !Task.isCancelled {
-                try? await Task.sleep(nanoseconds: 30_000_000_000)
+                try? await Task.sleep(nanoseconds: 10_000_000_000)
                 guard let self else { return }
                 if case .offline = self.linkState { await self.probe() }
             }
@@ -230,6 +236,7 @@ final class ConnectionManager: ObservableObject {
     func setActive(id: UUID) {
         guard connections.contains(where: { $0.id == id }) else { return }
         activeConnectionID = id
+        persist()
         linkState = .unknown
         if let name = connections.first(where: { $0.id == id })?.name {
             ActivityLog.shared.log("active connection -> \"\(name)\"", level: "app")
@@ -251,23 +258,31 @@ final class ConnectionManager: ObservableObject {
     func replaceActiveToken(_ newToken: String) {
         guard let connection = activeConnection, !newToken.isEmpty else { return }
         KeychainStore.save(newToken, account: connection.id.uuidString)
+        // The address did not change, so the link stays up and the next
+        // request simply uses the new token.
         cachedClient = nil
         cachedClientKey = nil
-        linkState = .unknown
         ActivityLog.shared.log("token rotated (new token stored)", level: "app")
-        Task { await probe() }
     }
 
     private func persist() {
         if let data = try? BridgeJSON.encoder.encode(connections) {
             defaults.set(data, forKey: Self.connectionsKey)
         }
+        if let activeConnectionID {
+            defaults.set(activeConnectionID.uuidString, forKey: Self.activeKey)
+        }
     }
 
     // MARK: - Probing
 
     func probe() async {
-        linkState = .connecting
+        guard !probing else { return }
+        probing = true
+        defer { probing = false }
+        // Stay connected while re-checking. Dropping to "connecting" here
+        // made every screen flash an error each time the app came back.
+        if !linkState.isConnected { linkState = .connecting }
         let endpoints = activeConnection?.endpoints ?? []
         guard !endpoints.isEmpty else {
             ActivityLog.shared.log("probe: no connection saved yet", level: "app")
@@ -277,12 +292,12 @@ final class ConnectionManager: ObservableObject {
         ActivityLog.shared.log("probe: trying \(endpoints.count) endpoint(s): "
             + endpoints.map { "\($0.baseScheme)://\($0.host):\($0.port)" }
                 .joined(separator: ", "), level: "app")
-        var results: [ProbeResult] = []
-        await withTaskGroup(of: ProbeResult.self) { group in
-            for endpoint in endpoints {
-                group.addTask { await Self.probeEndpoint(endpoint) }
-            }
-            for await result in group { results.append(result) }
+        let connectionID = activeConnection?.id
+        let results = await Self.probeAll(endpoints)
+        // The user switched laptops while this was running.
+        guard connectionID == activeConnection?.id else {
+            Task { await probe() }
+            return
         }
         if let best = chooseEndpoint(results: results), let latency = best.latencyMs {
             ActivityLog.shared.log("probe: CONNECTED via \(best.endpoint.host):\(best.endpoint.port) (\(latency) ms)", level: "app")
@@ -295,6 +310,33 @@ final class ConnectionManager: ObservableObject {
                     .joined(separator: ", ") + "]", level: "app")
             linkState = .offline(message)
             bridgeVersion = nil
+        }
+    }
+
+    /// Asks every address at once. The first bridge that answers starts a
+    /// short grace period for a better one, so one dead address no longer
+    /// costs its full timeout on every connect.
+    private static func probeAll(_ endpoints: [Endpoint]) async -> [ProbeResult] {
+        await withTaskGroup(of: ProbeResult?.self) { group in
+            for endpoint in endpoints {
+                group.addTask { await probeEndpoint(endpoint) }
+            }
+            var results: [ProbeResult] = []
+            var graceStarted = false
+            for await result in group {
+                guard let result else { break }   // grace period is over
+                results.append(result)
+                if results.count == endpoints.count { break }
+                if result.latencyMs != nil, result.isBridge, !graceStarted {
+                    graceStarted = true
+                    group.addTask {
+                        try? await Task.sleep(nanoseconds: 300_000_000)
+                        return nil
+                    }
+                }
+            }
+            group.cancelAll()
+            return results
         }
     }
 
@@ -318,9 +360,28 @@ final class ConnectionManager: ObservableObject {
         }
     }
 
-    /// Call after any request fails with a connection error.
-    func noteRequestFailure() {
-        Task { await probe() }
+    /// Call when a request fails. A connection problem triggers a new
+    /// probe, so the app notices within seconds that the laptop is gone.
+    func note(_ error: Error) {
+        switch error {
+        case BridgeError.offline, BridgeError.timeout:
+            guard Date().timeIntervalSince(lastFailureProbe) > 3 else { return }
+            lastFailureProbe = Date()
+            Task { await probe() }
+        default:
+            break
+        }
+    }
+
+    /// Runs one request on the active connection and reports failures.
+    func call<T>(_ work: (BridgeClient) async throws -> T) async throws -> T {
+        guard let client else { throw BridgeError.offline }
+        do {
+            return try await work(client)
+        } catch {
+            note(error)
+            throw error
+        }
     }
 
     // MARK: - NWPathMonitor

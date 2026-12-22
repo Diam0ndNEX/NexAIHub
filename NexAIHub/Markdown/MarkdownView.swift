@@ -66,7 +66,7 @@ enum MDInlineRenderer {
 
     static func attributed(_ spans: [MDInline], fontSize: CGFloat,
                            baseColor: Color = .primary,
-                           linkColor: Color = Theme.accentCyan,
+                           linkColor: Color = Theme.accent,
                            codeBackground: Color = Color.white.opacity(0.08)) -> AttributedString {
         var result = AttributedString()
         for span in spans {
@@ -108,7 +108,7 @@ enum MDInlineRenderer {
         case .code(let string):
             var run = AttributedString(string)
             run.font = .system(size: fontSize - 1, design: .monospaced)
-            run.foregroundColor = Theme.accentCyan
+            run.foregroundColor = Theme.accent
             run.backgroundColor = codeBackground
             applyIntents(&run, bold: inheritsBold, italic: inheritsItalic)
             return run

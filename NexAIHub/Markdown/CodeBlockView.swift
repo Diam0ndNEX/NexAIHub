@@ -13,7 +13,7 @@ struct CodeBlockView: View {
     @State private var copied = false
     @State private var wrapLines = false
 
-    private var cardBackground: Color { Color(hex: 0x171226) }
+    private var cardBackground: Color { Color(hex: 0x101317) }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -39,7 +39,7 @@ struct CodeBlockView: View {
         HStack(spacing: Spacing.xs) {
             Image(systemName: "chevron.left.forwardslash.chevron.right")
                 .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(Theme.accentCyan.opacity(0.8))
+                .foregroundStyle(Theme.accent.opacity(0.8))
             Text(language?.uppercased() ?? "CODE")
                 .font(.system(size: 11, weight: .bold, design: .rounded))
                 .foregroundStyle(.white.opacity(0.55))
