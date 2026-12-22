@@ -24,6 +24,7 @@ _MAX_JOBS = 200
 _KEEP_AFTER_FINISH_S = 2 * 3600.0
 _MAX_ROUNDS = 24                # tool rounds in one reply
 _ANSWER_WAIT_S = 3600.0         # how long a script waits for the owner
+_MAX_SAME = 3                   # the same failing call, or a cut-off one
 
 
 class _Step:
@@ -100,6 +101,7 @@ class JobManager:
         self.engine = engine
         self.store = store            # optional: persist finished jobs
         self.keepawake = keepawake    # optional: force awake while running
+        self.on_waiting = None        # optional: a script needs the owner
         self._jobs: dict = {}
         self._order: list = []          # job ids, oldest first
         self._lock = threading.Lock()
@@ -228,6 +230,7 @@ class JobManager:
             return []
         first = last = None
         job.usage = None
+        job.finish_reason = None
         chunks = 0
         try:
             for chunk in self.engine.chat_stream(job.model, messages, params,
@@ -282,6 +285,7 @@ class JobManager:
     def _with_tools(self, job: Job) -> None:
         messages = job.tools.messages(job.messages)
         params = dict(job.params, tools=job.tools.specs)
+        failed: dict = {}
         for number in range(_MAX_ROUNDS):
             content, reasoning = len(job.content), len(job.reasoning)
             try:
@@ -309,6 +313,7 @@ class JobManager:
             if len(job.reasoning) > reasoning:
                 message["reasoning_content"] = job.reasoning[reasoning:]
             messages.append(message)
+            cut = job.finish_reason == "length"
             for call in calls:
                 arguments = _parse(call["text"])
                 title = job.tools.title(call["name"], arguments)
@@ -329,6 +334,21 @@ class JobManager:
                     return
                 messages.append({"role": "tool", "tool_call_id": call["id"],
                                  "content": result})
+                if step.fields.get("state") != "failed":
+                    continue
+                # Trying the same thing again and again helps nobody.
+                key = "cut" if cut and arguments is None \
+                    else (call["name"], call["text"])
+                failed[key] = failed.get(key, 0) + 1
+                if failed[key] >= (2 if key == "cut" else _MAX_SAME):
+                    self._absorb(job, {"c": "\n\n" + (
+                        "The file is longer than the length limit allows. "
+                        "Choose a higher \"Longest reply\" in the chat "
+                        "settings and ask again." if key == "cut" else
+                        "I stopped, because the same step failed several "
+                        "times.")})
+                    job.finish_reason = "stop"
+                    return
         self._absorb(job, {"c": "\n\nI stopped here, because this took too "
                                 "many steps. Say \"continue\" to go on."})
 
@@ -338,6 +358,8 @@ class JobManager:
         with job.cond:
             job.waiting = step_id
         step(state="waiting", code=code, first_time=first_time)
+        if self.on_waiting is not None:
+            threading.Thread(target=self.on_waiting, daemon=True).start()
         end = time.time() + _ANSWER_WAIT_S
         with job.cond:
             while step_id not in job.answers and not job.cancelled() \

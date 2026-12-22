@@ -623,6 +623,17 @@ struct BridgeClient {
                            requestBody: try body(ScriptAnswer(step: step, answer: answer)))
     }
 
+    func countTokens(_ request: ChatCountRequest) async throws -> ChatCountResponse {
+        try await send(ChatCountResponse.self, method: "POST", path: "/v1/chat/count",
+                       requestBody: try body(request), timeoutOverride: 60)
+    }
+
+    func copyChatFiles(from source: UUID, to chat: UUID) async throws {
+        _ = try await send(ChatFilesResponse.self, method: "POST",
+                           path: "/v1/chat/files/\(chat.uuidString)/copy",
+                           requestBody: try body(["from": source.uuidString]))
+    }
+
     func chatFiles(chat: UUID) async throws -> [ChatFile] {
         try await send(ChatFilesResponse.self, method: "GET",
                        path: "/v1/chat/files/\(chat.uuidString)").files

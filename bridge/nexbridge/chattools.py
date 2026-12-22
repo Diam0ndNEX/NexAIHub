@@ -25,6 +25,7 @@ PACKAGES = ("python-docx", "openpyxl", "python-pptx", "reportlab", "pypdf",
 _SCRIPT_TIMEOUT_S = 180.0
 _READ_CHARS = 40_000
 _OUTPUT_CHARS = 8_000
+_OUTPUT_BYTES = 20 * 1024 * 1024    # what a script may print at most
 _CREATE_NO_WINDOW = 0x08000000
 
 
@@ -148,8 +149,10 @@ def run(argv: list[str], cwd: str | None, timeout: float,
         end = time.monotonic() + timeout
         note = ""
         while proc.poll() is None:
-            if should_stop() or time.monotonic() > end:
+            too_much = os.fstat(out.fileno()).st_size > _OUTPUT_BYTES
+            if should_stop() or too_much or time.monotonic() > end:
                 note = "\n(stopped by the user)" if should_stop() else \
+                    "\n(stopped: it printed too much)" if too_much else \
                     "\n(stopped after %d s)" % timeout
                 _kill_tree(proc)
                 try:
@@ -159,7 +162,8 @@ def run(argv: list[str], cwd: str | None, timeout: float,
                 break
             time.sleep(0.05)
         out.seek(0)
-        text = _decode(out.read()) + note
+        data = out.read(_OUTPUT_BYTES)
+        text = _decode(data) + note
         return (None if note else proc.returncode), text
 
 

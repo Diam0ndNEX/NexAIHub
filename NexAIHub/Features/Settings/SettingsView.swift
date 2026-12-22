@@ -219,6 +219,12 @@ private struct ChatSettings: View {
             }
             .listRowBackground(Theme.surface)
             Section {
+                Toggle("Name chats automatically", isOn: $chat.writesTitles)
+            } footer: {
+                Text("After the first answer the model gives the chat a short title.")
+            }
+            .listRowBackground(Theme.surface)
+            Section {
                 Toggle("Sync between devices", isOn: $chat.syncsChats)
             } footer: {
                 Text(["Chats, instructions, thinking level, reply length, pinned commands and colours are the same on every device you paired. Your laptop keeps the copy. Deleting a chat deletes it everywhere.",

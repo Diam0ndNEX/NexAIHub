@@ -86,6 +86,7 @@ final class AppStores: ObservableObject {
                  speed: speed.latest, speeds: speed.history, stack: laptop.stack,
                  timeline: laptop.timeline, usage: laptop.usage, checks: laptop.checks,
                  status: laptop.status, updates: laptop.updates).write()
+        chat.saveDrafts()
         ReplyCache.clear()
         CodeColors.clear()
         URLCache.shared.removeAllCachedResponses()

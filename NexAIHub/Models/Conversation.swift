@@ -194,6 +194,8 @@ struct Conversation: Codable, Identifiable, Hashable {
     var params: GenerationParams?  // per-chat override
     var systemPrompt: String?
     var messages: [ChatMessage]
+    /// 4.4: stands for the older messages.
+    var summary: ChatSummary?
 
     init(id: UUID = UUID(), title: String = "New chat", createdAt: Date = Date(),
          updatedAt: Date = Date(), pinned: Bool = false, deleted: Bool = false,

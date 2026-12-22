@@ -311,7 +311,13 @@ final class ConnectionManager: ObservableObject {
             + endpoints.map { "\($0.baseScheme)://\($0.host):\($0.port)" }
                 .joined(separator: ", "), level: "app")
         let connectionID = activeConnection?.id
-        let results = await Self.probeAll(endpoints)
+        var results = await Self.probeAll(endpoints)
+        if linkState.isConnected, chooseEndpoint(results: results) == nil {
+            // One missed answer is often only a hiccup of the network. Ask
+            // again, with more patience, before saying "offline".
+            try? await Task.sleep(nanoseconds: 700_000_000)
+            results = await Self.probeAll(endpoints, timeout: 6)
+        }
         // The user switched laptops while this was running.
         guard connectionID == activeConnection?.id else {
             Task { await probe() }
@@ -338,10 +344,11 @@ final class ConnectionManager: ObservableObject {
     /// Asks every address at once. The first bridge that answers starts a
     /// short grace period for a better one, so one dead address no longer
     /// costs its full timeout on every connect.
-    private static func probeAll(_ endpoints: [Endpoint]) async -> [ProbeResult] {
+    private static func probeAll(_ endpoints: [Endpoint],
+                                 timeout: TimeInterval = 2.5) async -> [ProbeResult] {
         await withTaskGroup(of: ProbeResult?.self) { group in
             for endpoint in endpoints {
-                group.addTask { await probeEndpoint(endpoint) }
+                group.addTask { await probeEndpoint(endpoint, timeout: timeout) }
             }
             var results: [ProbeResult] = []
             var graceStarted = false
@@ -362,7 +369,8 @@ final class ConnectionManager: ObservableObject {
         }
     }
 
-    private static func probeEndpoint(_ endpoint: Endpoint) async -> ProbeResult {
+    private static func probeEndpoint(_ endpoint: Endpoint,
+                                      timeout: TimeInterval) async -> ProbeResult {
         let start = Date()
         do {
             // M17 field fix 4: probe with the endpoint's OWN scheme. The
@@ -372,7 +380,7 @@ final class ConnectionManager: ObservableObject {
             // (scheme nil -> http, as before).
             let info = try await BridgeClient.ping(host: endpoint.host, port: endpoint.port,
                                                    scheme: endpoint.scheme ?? "http",
-                                                   timeout: 2.5)
+                                                   timeout: timeout)
             let ms = Int(Date().timeIntervalSince(start) * 1000)
             return ProbeResult(endpoint: endpoint, latencyMs: max(0, ms),
                                version: info.version,

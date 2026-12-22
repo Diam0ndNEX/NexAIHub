@@ -706,6 +706,12 @@ Scripts run in the chat's folder with their own Python environment
 (`data/chat-python`, made on the first approved script), 180 s at most.
 `stats.context_tokens` is prompt + reply of the last round.
 
+`POST /v1/chat/count {"texts": [str], "chat_id", "tools"}` -> `{"tools",
+"counts": [int], "exact", "limit"}`: tokens of each text by the model's own
+tokenizer (`exact: false` = estimated, the model is off). `tools` is the hidden
+part: the guide and the tool descriptions. (4.4)
+
+- `POST /v1/chat/files/{chat}/copy {"from": chat}` for a duplicated chat. (4.4)
 - `GET /v1/chat/files/{chat}` -> `{"files": [{"path", "size", "modified"}]}`
 - `GET /v1/chat/files/{chat}/content?path=` -> the bytes; `/zip` -> all.
 - `POST /v1/chat/files/{chat}?path=` with the raw bytes -> 201 `{"path",

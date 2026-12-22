@@ -119,6 +119,9 @@ class Bridge:
         self.limiter = RateLimiter()  # per-client failed-attempt cooldowns (M13)
         self.keepawake = KeepAwake(self._keepawake_enabled)
         self.jobs.keepawake = self.keepawake
+        self.jobs.on_waiting = lambda: self.ntfy.send(
+            "NexCore: a script is waiting",
+            "Open the chat to allow or refuse it.")
         # M19: services, model speed from the Basalt log.
         self.services = ServiceManager(cfg_dir, printer=self._print)
         # M21 phase 2: streaming terminal jobs (the synchronous
@@ -1134,18 +1137,45 @@ class Bridge:
         params = body.get("params") or {}
         if not isinstance(params, dict):
             raise ApiError(400, "bad_request", "params must be an object")
-        tools = None
-        wanted = body.get("tools")
-        if isinstance(wanted, dict) and wanted.get("files"):
-            tools = ChatTools(
-                self.workspace(body.get("chat_id")), self.script_python,
-                scripts=bool(self.cfg.get("terminal_enabled")),
-                always=bool(wanted.get("always_run")),
-                log=lambda text: self.timeline.add("command", text))
-        job = self.jobs.submit(model, messages, params, tools=tools,
+        job = self.jobs.submit(model, messages, params,
+                               tools=self._chat_tools(body),
                                conversation_id=body.get("conversation_id"),
                                message_id=body.get("message_id"))
         return {"job_id": job.id}
+
+    def _chat_tools(self, body: dict) -> ChatTools | None:
+        wanted = body.get("tools")
+        if not isinstance(wanted, dict) or not wanted.get("files"):
+            return None
+        return ChatTools(
+            self.workspace(body.get("chat_id")), self.script_python,
+            scripts=bool(self.cfg.get("terminal_enabled")),
+            always=bool(wanted.get("always_run")),
+            log=lambda text: self.timeline.add("command", text))
+
+    def chat_count(self, body: dict) -> dict:
+        """How many tokens each text has, for the context view."""
+        texts = body.get("texts")
+        if not isinstance(texts, list) or len(texts) > 2000 \
+                or not all(isinstance(t, str) for t in texts):
+            raise ApiError(400, "bad_request", "texts must be a list")
+        tools = self._chat_tools(body)
+        hidden = ""
+        if tools is not None:
+            hidden = tools.messages([])[0]["content"] \
+                + json.dumps(tools.specs, ensure_ascii=False)
+        exact = True
+        counts = []
+        for text in [hidden] + texts:
+            # After one failure the rest is estimated too: a closed port
+            # would otherwise cost time for every single text.
+            count = self.engine.count_tokens(text) if exact else None
+            if count is None:
+                exact = False
+                count = (len(text.encode("utf-8")) * 2 + 6) // 7
+            counts.append(count)
+        return {"tools": counts[0], "counts": counts[1:], "exact": exact,
+                "limit": self.engine.context_limit()}
 
     def workspace(self, chat_id) -> Workspace:
         return Workspace(self.chat_folder, str(chat_id or ""))
@@ -1383,6 +1413,11 @@ class Handler(BaseHTTPRequestHandler):
                 (method == "POST" and path.startswith("/v1/chat/jobs/")
                  and path.endswith(("/cancel", "/answer"))):
             self._route_job(bridge, query, path[len("/v1/chat/jobs/"):])
+        elif method == "POST" and path == "/v1/chat/count":
+            try:
+                self.send_json(200, bridge.chat_count(self.read_body()))
+            except FileProblem as exc:
+                raise ApiError(400, "file", str(exc))
         # ------------------------------------------------ files (4.3)
         elif path.startswith(("/v1/chat/files/", "/v1/laptop-files")):
             try:
@@ -1700,6 +1735,9 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json(201, {"path": saved,
                                  "size": os.path.getsize(full),
                                  "text": read_text(full)})
+        elif method == "POST" and what == "copy":
+            space.copy_from(bridge.workspace(self.read_body().get("from")))
+            self.send_json(200, {"files": space.public()})
         elif method == "DELETE" and what == "":
             if name:
                 space.remove(name)

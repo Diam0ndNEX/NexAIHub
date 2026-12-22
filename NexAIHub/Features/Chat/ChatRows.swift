@@ -143,6 +143,8 @@ struct ChatRow: Identifiable {
         case block(MDBlock, streaming: Bool)
         case step(ChatStep)
         case preparing
+        /// The older part ends here; the model only has its summary.
+        case shortened
         case footer(content: String, last: Bool)
     }
 
@@ -152,8 +154,20 @@ struct ChatRow: Identifiable {
     /// First row of a message: more space above.
     var starts = false
 
+    /// What "Find" looks through.
+    var searchText: String {
+        switch kind {
+        case .question: message.content
+        case .block(let block, _): block.plainText
+        case .step(let step): step.title
+        case .thoughts(let text): text
+        default: ""
+        }
+    }
+
     @MainActor
-    static func rows(for messages: [ChatMessage], openThoughts: Set<UUID>) -> [ChatRow] {
+    static func rows(for messages: [ChatMessage], openThoughts: Set<UUID>,
+                     shortenedAt: UUID? = nil) -> [ChatRow] {
         var rows: [ChatRow] = []
         for message in messages {
             let first = rows.count
@@ -192,6 +206,7 @@ struct ChatRow: Identifiable {
                                       last: message.id == messages.last?.id))
             }
             if rows.count > first { rows[first].starts = first > 0 }
+            if message.id == shortenedAt { add("shortened", .shortened) }
         }
         return rows
     }

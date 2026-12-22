@@ -137,6 +137,9 @@ struct ChatListView: View {
                 newTitle = item.title
                 renaming = item
             }
+            Button("Duplicate", systemImage: "plus.square.on.square") {
+                if let copy = chat.duplicate(item.id) { selected = copy }
+            }
             ShareLink(item: ChatExport(chat: item), preview: SharePreview(item.title))
             Button("Delete", systemImage: "trash", role: .destructive) { remove(item) }
         }
@@ -198,6 +201,9 @@ struct ChatScreen: View {
     @State private var editing: UUID?
     @State private var selecting: SelectedText?
     @State private var sheet: ChatSheet?
+    /// Nil: "Find" is closed.
+    @State private var query: String?
+    @State private var match = 0
     @State private var atBottom = true
     @State private var openThoughts: Set<UUID> = []
     /// Goes up when a long reply is ready to be drawn.
@@ -210,11 +216,20 @@ struct ChatScreen: View {
         (conversation?.messages ?? []).filter(ReplyCache.needsPreparing)
     }
     private var context: (used: Int, limit: Int)? {
-        guard let used = conversation?.messages.last(where: { $0.stats?.contextTokens != nil })?
-                .stats?.contextTokens,
+        guard let conversation,
               let limit = services.services.compactMap({ $0.details?.maxContext }).first, limit > 0
         else { return nil }
-        return (used, limit)
+        return (conversation.roughTokens(instructions: chat.instructions(for: id),
+                                         tools: chat.makesFiles), limit)
+    }
+    private func rows(_ messages: [ChatMessage]) -> [ChatRow] {
+        ChatRow.rows(for: messages, openThoughts: openThoughts,
+                     shortenedAt: conversation?.summary?.through)
+    }
+    /// The rows that contain what is searched.
+    private var matches: [String] {
+        guard let query, query.count > 1, let messages = conversation?.messages else { return [] }
+        return rows(messages).filter { $0.searchText.localizedStandardContains(query) }.map(\.id)
     }
     private var canSend: Bool {
         !(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && files.isEmpty)
@@ -226,13 +241,21 @@ struct ChatScreen: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     if let messages = conversation?.messages, !messages.isEmpty, prepared >= 0 {
-                        ForEach(ChatRow.rows(for: messages, openThoughts: openThoughts)) { row in
+                        let found = matches
+                        ForEach(rows(messages)) { row in
                             ChatRowView(row: row, speed: writing ? chat.liveSpeed : nil,
                                         idle: chat.activeID == nil,
                                         speaking: speaker.speaking == row.message.id,
                                         loading: opener.loading,
                                         act: { act($0, on: row.message) })
                                 .padding(.top, row.starts ? Spacing.lg : Spacing.sm)
+                                .background {
+                                    if found.indices.contains(match), found[match] == row.id {
+                                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                            .fill(Theme.accent.opacity(0.18))
+                                            .padding(.horizontal, -6)
+                                    }
+                                }
                         }
                     } else {
                         starters
@@ -258,8 +281,27 @@ struct ChatScreen: View {
             .onChange(of: conversation?.messages.count) { _, _ in
                 withAnimation(Motion.standardSpring) { proxy.scrollTo("end", anchor: .bottom) }
             }
+            .safeAreaInset(edge: .top) {
+                if let text = query {
+                    let found = matches
+                    FindBar(query: Binding(get: { text }, set: { query = $0 }),
+                            position: min(match, max(0, found.count - 1)), count: found.count,
+                            onStep: { step in
+                                guard !found.isEmpty else { return }
+                                match = (match + step + found.count) % found.count
+                                proxy.scrollTo(found[match], anchor: .center)
+                            },
+                            onClose: { query = nil })
+                }
+            }
+            .onChange(of: query) { _, _ in
+                // The newest match first.
+                let found = matches
+                match = max(0, found.count - 1)
+                if let last = found.last { proxy.scrollTo(last, anchor: .center) }
+            }
             .overlay(alignment: .bottomTrailing) {
-                if !atBottom && writing {
+                if !atBottom {
                     Button {
                         withAnimation(Motion.standardSpring) { proxy.scrollTo("end", anchor: .bottom) }
                     } label: {
@@ -282,6 +324,7 @@ struct ChatScreen: View {
         }
         .safeAreaInset(edge: .bottom) { composer }
         .nexCanvas()
+        .environment(\.askAbout) { quote($0) }
         .navigationTitle(conversation?.title ?? "Chat")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -294,10 +337,12 @@ struct ChatScreen: View {
                 Toggle("Make files", systemImage: "doc.badge.plus", isOn: $chat.makesFiles)
                 Button("Files in this chat", systemImage: "folder") { sheet = .files }
                 Button("Instructions for this chat", systemImage: "text.quote") { sheet = .instructions }
-                if let context {
-                    Section("Memory: \(Format.count(context.used)) of \(Format.count(context.limit)) tokens") {}
-                }
                 if let conversation, !conversation.messages.isEmpty {
+                    Button("Context", systemImage: "chart.pie") { sheet = .context }
+                    Button("Find in this chat", systemImage: "magnifyingglass") {
+                        match = 0
+                        query = ""
+                    }
                     ShareLink(item: ChatExport(chat: conversation),
                               preview: SharePreview(conversation.title))
                 }
@@ -326,14 +371,18 @@ struct ChatScreen: View {
                     chat.setInstructions($0, for: id)
                 }
                 .modifier(SheetLook())
+            case .context:
+                ContextView(chatID: id, draft: draft).modifier(SheetLook())
             case .prompts:
                 PromptsView { draft = draft.isEmpty ? $0 : draft + "\n" + $0 }.modifier(SheetLook())
             }
         }
         .onAppear { if draft.isEmpty { draft = chat.drafts[id] ?? "" } }
         .onDisappear {
-            chat.drafts[id] = editing == nil && !draft.isEmpty ? draft : nil
             speaker.stop()
+        }
+        .onChange(of: draft) { _, text in
+            if editing == nil { chat.drafts[id] = text.isEmpty ? nil : text }
         }
         .onChange(of: preparedDraft, initial: true) { _, text in
             guard let text else { return }
@@ -346,8 +395,10 @@ struct ChatScreen: View {
         switch action {
         case .thoughts:
             toggleThoughts(message.id)
-        case .regenerate:
-            chat.regenerate(in: id)
+        case .regenerate(let level):
+            chat.regenerate(in: id, thinking: level)
+        case .summary:
+            selecting = SelectedText(text: conversation?.summary?.text ?? "")
         case .goOn:
             _ = chat.send("Continue exactly where you stopped.", in: id)
         case .select(let text):
@@ -378,6 +429,14 @@ struct ChatScreen: View {
                 }
             }
         }
+    }
+
+    /// "Ask about this": the selected words as a quote above the question.
+    private func quote(_ text: String) {
+        let lines = text.trimmingCharacters(in: .whitespacesAndNewlines).prefix(4000)
+            .split(separator: "\n", omittingEmptySubsequences: false).map { "> \($0)" }
+        draft = lines.joined(separator: "\n") + "\n\n" + draft
+        focused = true
     }
 
     private func toggleThoughts(_ message: UUID) {
@@ -420,12 +479,15 @@ struct ChatScreen: View {
                     .foregroundStyle(Theme.warning)
                     .padding(.horizontal, Spacing.sm)
             }
-            if let context, Double(context.used) > Double(context.limit) * 0.85 {
-                Label("This chat is almost too long for the model. Start a new one soon.",
-                      systemImage: "exclamationmark.triangle")
-                    .font(.caption)
-                    .foregroundStyle(Theme.warning)
-                    .padding(.horizontal, Spacing.sm)
+            if let context, Double(context.used) > Double(context.limit) * 0.8 {
+                Button { sheet = .context } label: {
+                    Label("This chat is getting too long for the model. Tap to shorten it.",
+                          systemImage: "exclamationmark.triangle")
+                        .font(.caption)
+                        .foregroundStyle(Theme.warning)
+                }
+                .buttonStyle(.plain)
+                .padding(.horizontal, Spacing.sm)
             }
             if editing != nil {
                 HStack {
@@ -491,6 +553,12 @@ struct ChatScreen: View {
                         send()
                         return .handled
                     }
+                if let context, conversation?.messages.isEmpty == false {
+                    Button { sheet = .context } label: {
+                        ContextRing(used: context.used, limit: context.limit)
+                    }
+                    .buttonStyle(.plain)
+                }
                 if writing {
                     Button { chat.stop() } label: {
                         Image(systemName: "stop.fill").modifier(RoundIcon(tint: Theme.danger))
@@ -591,7 +659,7 @@ private struct SelectedText: Identifiable {
 }
 
 private enum ChatSheet: String, Identifiable {
-    case files, instructions, prompts
+    case files, instructions, prompts, context
     var id: String { rawValue }
 }
 
@@ -760,7 +828,8 @@ private struct ChatRowView: View {
     let act: (Action) -> Void
 
     enum Action {
-        case thoughts, regenerate, goOn, edit, delete
+        case thoughts, goOn, edit, delete, summary
+        case regenerate(ThinkingLevel?)
         case select(String), speak(String)
         case open(String, FileOpener.Purpose)
         case answer(ChatStep, String, done: () -> Void)
@@ -799,6 +868,17 @@ private struct ChatRowView: View {
             } else {
                 ToolLine(step: step)
             }
+        case .shortened:
+            Button { act(.summary) } label: {
+                Label("The model only knows a summary of everything above", systemImage: "arrow.down.right.and.arrow.up.left")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, minHeight: 44)
+                    .overlay(alignment: .bottom) { Divider() }
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityHint("Shows the summary")
         case .preparing:
             ProgressView().frame(maxWidth: .infinity, minHeight: 80)
         case .footer(let content, let last):
@@ -853,6 +933,15 @@ private struct ChatRowView: View {
         .buttonStyle(.plain)
     }
 
+    private func details(_ stats: GenerationStats) -> [String] {
+        [stats.completionTokens.map { "Written: \($0.formatted()) tokens" },
+         stats.promptTokens.map { "Read: \($0.formatted()) tokens" },
+         stats.tokensPerS.map { String(format: "Speed: %.1f tokens per second", $0) },
+         stats.ttftMs.map { String(format: "First word after %.1f s", Double($0) / 1000) },
+         stats.totalMs.map { String(format: "Finished after %.1f s", Double($0) / 1000) }]
+            .compactMap { $0 }
+    }
+
     private func footer(content: String, last: Bool) -> some View {
         VStack(alignment: .leading, spacing: Spacing.sm) {
             if message.state == .streaming {
@@ -897,16 +986,31 @@ private struct ChatRowView: View {
                         .accessibilityLabel(speaking ? "Stop reading" : "Read aloud")
                     }
                     if last && idle {
-                        Button { act(.regenerate) } label: {
+                        Menu {
+                            Section("Ask again, thinking") {
+                                ForEach(ThinkingLevel.allCases) { level in
+                                    Button(level.label) { act(.regenerate(level)) }
+                                }
+                            }
+                        } label: {
                             Image(systemName: "arrow.clockwise").frame(width: 32, height: 44)
+                        } primaryAction: {
+                            act(.regenerate(nil))
                         }
-                        .accessibilityLabel("Ask again")
+                        .accessibilityLabel("Ask again. Hold to choose how much it thinks.")
                     }
                     if let stats = message.stats {
-                        Text([stats.tokensPerS.map { String(format: "%.0f tok/s", $0) },
-                              stats.completionTokens.map { "\($0) tokens" }]
-                            .compactMap { $0 }.joined(separator: ", "))
-                            .font(.caption)
+                        Menu {
+                            Section("About this reply") {
+                                ForEach(details(stats), id: \.self) { Text($0) }
+                            }
+                        } label: {
+                            Text([stats.tokensPerS.map { String(format: "%.0f tok/s", $0) },
+                                  stats.completionTokens.map { "\($0) tokens" }]
+                                .compactMap { $0 }.joined(separator: ", "))
+                                .font(.caption)
+                                .frame(minHeight: 44)
+                        }
                     }
                 }
                 .font(.footnote)

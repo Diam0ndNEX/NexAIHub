@@ -242,12 +242,65 @@ final class LiveBridgeTests: XCTestCase {
         _ = try await client.laptopFolders()
     }
 
+    /// 4.4: counting, shortening, titles, duplicates.
+    func testContextAndShortening() async throws {
+        let file = FileManager.default.temporaryDirectory
+            .appendingPathComponent("chats-\(UUID().uuidString).json")
+        let chat = ChatStore(connectionManager: stores.connection, fileURL: file)
+        chat.makesFiles = true
+        chat.writesTitles = true
+        let id = chat.newChat()
+        XCTAssertTrue(chat.send("First question", in: id))
+        try await wait("reply") { chat.activeID == nil }
+        try await wait("title") { chat.conversation(id)?.title != "First question" }
+        chat.writesTitles = false
+        for number in 2...4 {
+            XCTAssertTrue(chat.send("Question \(number)", in: id))
+            try await wait("reply \(number)") { chat.activeID == nil }
+        }
+        let before = try await chat.countContext(of: id, draft: "typing")
+        XCTAssertTrue(before.count.exact)
+        XCTAssertGreaterThan(before.count.tools, 200)
+        XCTAssertEqual(before.pieces.filter { $0.part == .questions }.count, 4)
+        XCTAssertEqual(before.pieces.last?.part, .draft)
+
+        try await chat.shorten(id)
+        let short = try XCTUnwrap(chat.conversation(id))
+        XCTAssertEqual(short.messages.count, 8, "everything stays visible")
+        XCTAssertEqual(short.remembered.map(\.content).first, "Question 3")
+        XCTAssertFalse(short.summary?.text.isEmpty ?? true)
+        let after = try await chat.countContext(of: id, draft: "")
+        XCTAssertEqual(after.pieces.filter { $0.part == .questions }.count, 2)
+        for (name, view) in [
+            ("context", AnyView(ContextView(chatID: id, draft: "").environmentObject(chat))),
+            ("chat-short", AnyView(NavigationStack {
+                ChatScreen(id: id, preparedDraft: .constant(nil)).environmentObject(chat)
+            }))] {
+            try await draw(view, named: name, size: CGSize(width: 402, height: 874), dark: true,
+                           router: AppRouter())
+        }
+        let copy = try XCTUnwrap(chat.duplicate(id))
+        XCTAssertEqual(chat.conversation(copy)?.messages.count, 8)
+        chat.undoShorten(id)
+        XCTAssertEqual(chat.conversation(id)?.remembered.count, 8)
+
+        // Unsent text survives iOS closing the app.
+        chat.drafts[id] = "half a thought"
+        chat.saveDrafts()
+        let again = ChatStore(connectionManager: stores.connection, fileURL: file)
+        XCTAssertEqual(again.drafts[id], "half a thought")
+        chat.delete(id)
+        chat.delete(copy)
+    }
+
     /// 4.2: two devices, one laptop.
     func testChatsAreTheSameOnTwoDevices() async throws {
         func device() -> ChatStore {
-            ChatStore(connectionManager: stores.connection,
-                      fileURL: FileManager.default.temporaryDirectory
-                        .appendingPathComponent("chats-\(UUID().uuidString).json"))
+            let store = ChatStore(connectionManager: stores.connection,
+                                  fileURL: FileManager.default.temporaryDirectory
+                                    .appendingPathComponent("chats-\(UUID().uuidString).json"))
+            store.writesTitles = false
+            return store
         }
         let phone = device(), tablet = device()
         let id = phone.newChat()
@@ -272,7 +325,7 @@ final class LiveBridgeTests: XCTestCase {
         await phone.sync()
         await tablet.sync()
         for store in [phone, tablet] {
-            XCTAssertEqual(store.conversation(id)?.messages.count, 4)
+            XCTAssertEqual(store.conversation(id)?.messages.count, 4, store.syncNote ?? "")
             XCTAssertEqual(store.conversation(id)?.pinned, true)
         }
 

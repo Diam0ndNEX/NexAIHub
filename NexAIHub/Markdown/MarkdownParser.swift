@@ -33,6 +33,32 @@ enum MDBlock: Equatable, Hashable {
     case code(language: String?, code: String)
 }
 
+extension MDInline {
+    var plainText: String {
+        switch self {
+        case .text(let string), .code(let string): string
+        case .bold(let nested), .italic(let nested), .link(let nested, _):
+            nested.map(\.plainText).joined()
+        }
+    }
+}
+
+extension MDBlock {
+    /// Everything it says, code included.
+    var plainText: String {
+        switch self {
+        case .heading(_, let spans), .paragraph(let spans): spans.map(\.plainText).joined()
+        case .list(_, let items):
+            items.map { $0.inline.map(\.plainText).joined() }.joined(separator: "\n")
+        case .quote(let blocks): blocks.map(\.plainText).joined(separator: "\n")
+        case .table(let header, let rows, _):
+            ([header] + rows).map { $0.map(\.plainText).joined(separator: " ") }.joined(separator: "\n")
+        case .rule: ""
+        case .code(_, let code): code
+        }
+    }
+}
+
 // MARK: - Block parser
 
 /// Pure line-based markdown parser: String -> [MDBlock] (unit tested).

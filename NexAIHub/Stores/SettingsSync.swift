@@ -69,6 +69,9 @@ final class SettingsSync {
             Item(key: "chat.makesFiles", read: { .bool(chat.makesFiles) }) {
                 if case .bool(let value) = $0 { chat.makesFiles = value }
             },
+            Item(key: "chat.writesTitles", read: { .bool(chat.writesTitles) }) {
+                if case .bool(let value) = $0 { chat.writesTitles = value }
+            },
             Item(key: "chat.prompts", read: {
                 .array(chat.prompts.map {
                     .object(["id": .string($0.id.uuidString), "title": .string($0.title),
@@ -103,6 +106,7 @@ final class SettingsSync {
         chat.$thinking.dropFirst().sink { [weak self] _ in self?.soon() }.store(in: &watchers)
         chat.$maxTokens.dropFirst().sink { [weak self] _ in self?.soon() }.store(in: &watchers)
         chat.$makesFiles.dropFirst().sink { [weak self] _ in self?.soon() }.store(in: &watchers)
+        chat.$writesTitles.dropFirst().sink { [weak self] _ in self?.soon() }.store(in: &watchers)
         chat.$prompts.dropFirst().sink { [weak self] _ in self?.soon() }.store(in: &watchers)
         chat.$syncsChats.dropFirst().sink { [weak self] _ in self?.soon() }.store(in: &watchers)
         connection.$linkState.map(\.isConnected).removeDuplicates().sink { [weak self] connected in

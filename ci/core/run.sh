@@ -11,7 +11,7 @@ mkdir -p "$APP" "$TESTS" "$WORK/answers" "$WORK/data"
 
 # Files that only need Foundation. Everything with a screen is tested by the
 # IPA build (does it compile) and by the full run on a simulator.
-cp "$ROOT"/NexAIHub/Models/{APIModels,ChatFiles,Conversation}.swift \
+cp "$ROOT"/NexAIHub/Models/{APIModels,ChatContext,ChatFiles,Conversation}.swift \
    "$ROOT"/NexAIHub/Markdown/{InlineParser,MarkdownParser,ThinkSplitter}.swift \
    "$ROOT"/NexAIHub/Core/SSEParser.swift "$ROOT"/NexAIHub/Stores/ChatSync.swift "$APP"
 sed -n '/^struct SharedValue/,/^}/p; /^struct SharedSettings/,/^}/p' \
@@ -43,6 +43,7 @@ get stack /v1/stack; get timeline /v1/timeline; get usage /v1/usage; get checkup
 get updates /v1/updates; get keepawake /v1/keepawake; get jobs /v1/chat/jobs
 get laptop-files /v1/laptop-files; get chat-files /v1/chat/files/$CHAT
 ask -X POST $URL/v1/app-settings/sync -d '{"values": {"a": {"v": 1, "t": 5}}}' > "$WORK/answers/app-settings.json"
+ask -X POST $URL/v1/chat/count -d '{"texts": ["abc"]}' > "$WORK/answers/count.json"
 ask -X POST $URL/v1/chats/sync -d '{"have": {}}' > "$WORK/answers/chats.json"
 
 [ "${1:-}" = answers ] && { ls -la "$WORK/answers"; cat "$WORK/answers/reply.txt" | tail -5; exit 0; }

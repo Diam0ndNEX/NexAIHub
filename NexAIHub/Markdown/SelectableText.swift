@@ -1,6 +1,18 @@
 import SwiftUI
 import UIKit
 
+private struct AskAboutKey: EnvironmentKey {
+    static let defaultValue: ((String) -> Void)? = nil
+}
+
+extension EnvironmentValues {
+    /// Set by the chat: adds "Ask about this" to the menu of selected text.
+    var askAbout: ((String) -> Void)? {
+        get { self[AskAboutKey.self] }
+        set { self[AskAboutKey.self] = newValue }
+    }
+}
+
 /// Text where a long press selects words, with handles, like everywhere else
 /// on iOS. SwiftUI's own text selection can only copy a whole paragraph.
 struct SelectableText: UIViewRepresentable {
@@ -8,9 +20,12 @@ struct SelectableText: UIViewRepresentable {
     /// False: long lines stay on one line (code in a horizontal scroll view).
     var wraps = true
 
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
     func makeUIView(context: Context) -> UITextView {
         // TextKit 1 measures short texts reliably and quickly.
         let view = UITextView(usingTextLayoutManager: false)
+        view.delegate = context.coordinator
         view.isEditable = false
         view.isScrollEnabled = false
         view.backgroundColor = .clear
@@ -22,6 +37,7 @@ struct SelectableText: UIViewRepresentable {
     }
 
     func updateUIView(_ view: UITextView, context: Context) {
+        context.coordinator.ask = context.environment.askAbout
         view.linkTextAttributes = [.foregroundColor: UIColor(Theme.accent)]
         view.tintColor = UIColor(Theme.accent)
         if view.attributedText != text { view.attributedText = text }
@@ -34,6 +50,22 @@ struct SelectableText: UIViewRepresentable {
         if !width.isFinite || width <= 0 { width = unlimited }
         let size = uiView.sizeThatFits(CGSize(width: width, height: unlimited))
         return CGSize(width: min(ceil(size.width), width), height: ceil(size.height))
+    }
+
+    final class Coordinator: NSObject, UITextViewDelegate {
+        var ask: ((String) -> Void)?
+
+        func textView(_ textView: UITextView, editMenuForTextIn range: NSRange,
+                      suggestedActions: [UIMenuElement]) -> UIMenu? {
+            guard let ask, range.length > 0,
+                  let text = (textView.text as NSString?)?.substring(with: range) else { return nil }
+            let action = UIAction(title: "Ask about this",
+                                  image: UIImage(systemName: "text.bubble")) { _ in
+                textView.selectedTextRange = nil
+                ask(text)
+            }
+            return UIMenu(children: [action] + suggestedActions)
+        }
     }
 }
 

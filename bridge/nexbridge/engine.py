@@ -31,6 +31,7 @@ class LlamaCppEngine:
         self._health_cache: tuple | None = None
         self._props_cache: tuple | None = None
         self._port_cache: tuple | None = None
+        self._counts: dict[int, int] = {}
 
     # ------------------------------------------------------------- helpers
 
@@ -95,6 +96,36 @@ class LlamaCppEngine:
             pass
         self._props_cache = (now + _CACHE_S, ctx)
         return ctx
+
+    def context_limit(self) -> int | None:
+        return self._context_length()
+
+    def count_tokens(self, text: str) -> int | None:
+        """The model's own count; None when it can't say. Does not disturb
+        a reply that is being written."""
+        if not text:
+            return 0
+        key = hash(text)
+        known = self._counts.get(key)
+        if known is not None:
+            return known
+        if not self._listening():
+            return None
+        request = urllib.request.Request(
+            self._root() + "/tokenize",
+            data=json.dumps({"content": text, "parse_special": False}
+                            ).encode("utf-8"),
+            headers={"Content-Type": "application/json"})
+        try:
+            with urllib.request.urlopen(request, timeout=15) as resp:
+                tokens = json.loads(resp.read().decode("utf-8"))["tokens"]
+            count = len(tokens)
+        except (OSError, ValueError, KeyError, TypeError):
+            return None
+        if len(self._counts) > 2000:
+            self._counts.clear()
+        self._counts[key] = count
+        return count
 
     # ------------------------------------------------------------ interface
 
@@ -192,6 +223,12 @@ class FakeEngine:
 
     def default_model(self) -> str:
         return "fakellm_qwen4-8b-instruct"
+
+    def context_limit(self) -> int:
+        return 8192
+
+    def count_tokens(self, text: str) -> int:
+        return (len(text) + 3) // 4
 
     def loaded(self) -> list:
         from .fake import FAKE_MODELS

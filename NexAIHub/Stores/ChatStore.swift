@@ -59,8 +59,14 @@ final class ChatStore: ObservableObject {
     @Published var prompts: [SavedPrompt] {
         didSet { defaults.set(try? JSONEncoder().encode(prompts), forKey: "chat.prompts") }
     }
-    /// Text that was typed but not sent, by chat.
+    /// Text that was typed but not sent, by chat. Written to disk when the
+    /// app leaves the screen, because iOS may close it there.
     var drafts: [UUID: String] = [:]
+    @Published var writesTitles: Bool {
+        didSet { defaults.set(writesTitles, forKey: "chat.writesTitles") }
+    }
+    /// The chat whose older part is being summed up.
+    @Published private(set) var shortening: UUID?
     /// Chats whose scripts run without asking, until the app is closed.
     @Published private(set) var trusted: Set<UUID> = []
     /// Keep the chats the same on every paired device.
@@ -95,6 +101,11 @@ final class ChatStore: ObservableObject {
         maxTokens = defaults.integer(forKey: "chat.maxTokens")
         syncsChats = defaults.object(forKey: "chat.sync") as? Bool ?? true
         makesFiles = defaults.object(forKey: "chat.makesFiles") as? Bool ?? true
+        writesTitles = defaults.object(forKey: "chat.writesTitles") as? Bool ?? true
+        drafts = (defaults.dictionary(forKey: "chat.drafts") as? [String: String] ?? [:])
+            .reduce(into: [:]) { result, item in
+                if let id = UUID(uuidString: item.key) { result[id] = item.value }
+            }
         prompts = defaults.data(forKey: "chat.prompts")
             .flatMap { try? JSONDecoder().decode([SavedPrompt].self, from: $0) } ?? []
         let base = FileManager.default
@@ -178,9 +189,129 @@ final class ChatStore: ObservableObject {
         syncSoon()
     }
 
+    func saveDrafts() {
+        defaults.set(Dictionary(uniqueKeysWithValues: drafts.map { ($0.key.uuidString, $0.value) }),
+                     forKey: "chat.drafts")
+    }
+
+    /// The same chat again, to try something without losing this one.
+    func duplicate(_ id: UUID) -> UUID? {
+        guard activeID != id, var copy = conversation(id) else { return nil }
+        copy.id = UUID()
+        copy.title = "Copy of \(copy.title)"
+        copy.createdAt = Date()
+        copy.updatedAt = Date()
+        copy.pinned = false
+        conversations.insert(copy, at: 0)
+        sort()
+        save()
+        syncSoon()
+        let new = copy.id
+        Task { try? await connection.call { try await $0.copyChatFiles(from: id, to: new) } }
+        return new
+    }
+
+    // MARK: Context
+
+    func instructions(for id: UUID) -> String {
+        (makesFiles ? "" : Self.codeOnlyGuide) + (conversation(id)?.systemPrompt ?? systemPrompt)
+    }
+
+    /// Exact numbers from the model for everything it gets.
+    func countContext(of id: UUID, draft: String) async throws
+        -> (pieces: [ContextPiece], count: ChatCountResponse) {
+        let pieces = conversation(id)?.pieces(instructions: instructions(for: id), draft: draft) ?? []
+        let request = ChatCountRequest(texts: pieces.map(\.text), chatId: id.uuidString,
+                                       tools: makesFiles ? ChatToolsRequest() : nil)
+        return (pieces, try await connection.call { try await $0.countTokens(request) })
+    }
+
+    /// Lets the model sum up the older part. The messages stay visible.
+    func shorten(_ id: UUID) async throws {
+        guard activeID == nil, shortening == nil, let chat = conversation(id),
+              let last = chat.shortenThrough else { return }
+        shortening = id
+        defer { shortening = nil }
+        let old = Array(chat.remembered.prefix(while: { $0.id != chat.messages[last].id })) + [chat.messages[last]]
+        let transcript = Self.requestMessages(old, systemPrompt: "").map { message in
+            guard case .text(let text) = message.content else { return "" }
+            return "\(message.role == "user" ? "USER" : "ASSISTANT"): \(text)"
+        }.joined(separator: "\n\n")
+        let text = try await quickAnswer(
+            system: """
+                Sum up the conversation for the assistant that will continue it. Keep every fact, \
+                decision, name, number, file name and open question it may need. Leave out small \
+                talk. Write in the language of the conversation, at most 500 words, only the summary.
+                """,
+            question: (chat.summary.map { "Summary so far:\n\($0.text)\n\n" } ?? "") + transcript,
+            maxTokens: 1500)
+        guard !text.isEmpty else {
+            throw BridgeError.server(code: "summary", message: "The model gave no summary. Try again.")
+        }
+        edit(id) {
+            $0.summary = ChatSummary(text: text, through: chat.messages[last].id, at: Date())
+        }
+        save()
+        syncSoon()
+    }
+
+    func undoShorten(_ id: UUID) {
+        edit(id) { $0.summary = nil }
+        save()
+        syncSoon()
+    }
+
+    /// One short answer that is not part of any chat.
+    private func quickAnswer(system: String, question: String, maxTokens: Int) async throws -> String {
+        var params = GenerationParams()
+        params.chatTemplateKwargs = ThinkingLevel.off.templateArguments
+        params.maxTokens = maxTokens
+        let request = ChatJobCreateRequest(
+            model: nil, messages: [ChatRequestMessage(role: "system", content: .text(system)),
+                                   ChatRequestMessage(role: "user", content: .text(question))],
+            params: params, conversationId: nil, messageId: nil)
+        let job = try await connection.call { try await $0.createJob(request) }
+        for _ in 0..<1200 {
+            try await Task.sleep(nanoseconds: 500_000_000)
+            let state = try await connection.call { try await $0.job(id: job.jobId) }
+            switch state.state {
+            case "done":
+                return ThinkSplitter.split(state.content ?? "").content
+            case "error", "cancelled":
+                throw BridgeError.server(code: "model", message: state.error ?? "The model stopped.")
+            default:
+                continue
+            }
+        }
+        throw BridgeError.timeout
+    }
+
+    /// After the first answer the model names the chat, unless the owner
+    /// already did.
+    private func writeTitle(for id: UUID) {
+        guard writesTitles, let chat = conversation(id), chat.messages.count == 2,
+              let question = chat.messages.first, let reply = chat.messages.last,
+              reply.state == .done, chat.title == Self.title(for: question.content) else { return }
+        let old = chat.title
+        Task {
+            let raw = try? await quickAnswer(
+                system: "Name this conversation in 2 to 6 words, in its language. Only the name, no quotes.",
+                question: "\(question.content.prefix(1500))\n\n\(reply.content.prefix(1500))",
+                maxTokens: 30)
+            guard let title = raw.flatMap(ChatTitle.clean), conversation(id)?.title == old,
+                  activeID != id else { return }
+            edit(id) { $0.title = title }
+            save()
+            syncSoon()
+        }
+    }
+
     func deleteMessage(_ message: UUID, in id: UUID) {
         guard activeID != id else { return }
-        edit(id) { $0.messages.removeAll { $0.id == message } }
+        edit(id) {
+            $0.messages.removeAll { $0.id == message }
+            $0.dropLostSummary()
+        }
         save()
         syncSoon()
     }
@@ -212,6 +343,7 @@ final class ChatStore: ObservableObject {
         edit(id) { chat in
             if let replacing, let index = chat.messages.firstIndex(where: { $0.id == replacing }) {
                 chat.messages.removeSubrange(index...)
+                chat.dropLostSummary()
             }
             if chat.messages.isEmpty {
                 chat.title = Self.title(for: trimmed.isEmpty
@@ -225,19 +357,26 @@ final class ChatStore: ObservableObject {
     }
 
     /// Drops everything after the last question and asks again.
-    func regenerate(in id: UUID) {
+    func regenerate(in id: UUID, thinking level: ThinkingLevel? = nil) {
         guard activeID == nil, connection.linkState.isConnected,
               let chat = conversation(id),
               let question = chat.messages.lastIndex(where: { $0.role == .user })
         else { return }
-        edit(id) { $0.messages.removeSubrange((question + 1)...) }
-        ask(in: id)
+        edit(id) {
+            $0.messages.removeSubrange((question + 1)...)
+            $0.dropLostSummary()
+        }
+        ask(in: id, thinking: level)
     }
 
     static func requestMessages(_ messages: [ChatMessage],
-                                systemPrompt: String) -> [ChatRequestMessage] {
+                                systemPrompt: String,
+                                summary: String? = nil) -> [ChatRequestMessage] {
         var result: [ChatRequestMessage] = []
-        let system = systemPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        var system = systemPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let summary {
+            system += (system.isEmpty ? "" : "\n\n") + "Earlier in this conversation:\n\(summary)"
+        }
         if !system.isEmpty {
             result.append(ChatRequestMessage(role: "system", content: .text(system)))
         }
@@ -268,16 +407,15 @@ final class ChatStore: ObservableObject {
 
         """
 
-    private func ask(in id: UUID) {
+    private func ask(in id: UUID, thinking level: ThinkingLevel? = nil) {
         guard let chat = conversation(id) else { return }
         var params = GenerationParams()
-        params.chatTemplateKwargs = thinking.templateArguments
+        params.chatTemplateKwargs = (level ?? thinking).templateArguments
         if maxTokens > 0 { params.maxTokens = maxTokens }
         let request = ChatJobCreateRequest(
             model: nil,
-            messages: Self.requestMessages(chat.messages,
-                                           systemPrompt: (makesFiles ? "" : Self.codeOnlyGuide)
-                                            + (chat.systemPrompt ?? systemPrompt)),
+            messages: Self.requestMessages(Array(chat.remembered), systemPrompt: instructions(for: id),
+                                           summary: chat.summary?.text),
             params: params, conversationId: nil, messageId: nil, chatId: id.uuidString,
             tools: makesFiles ? ChatToolsRequest(alwaysRun: trusted.contains(id)) : nil)
         let reply = ChatMessage(role: .assistant, content: "", state: .streaming)
@@ -315,34 +453,57 @@ final class ChatStore: ObservableObject {
                   let job = current.jobId else { return }
             if let client = connection.client {
                 do {
+                    // The laptop sends one piece per token. Taking each one on its
+                    // own redrew the whole chat up to a hundred times a second.
+                    var text = "", thoughts = "", next: Int?
+                    var shown = Date.distantPast
+                    func show() {
+                        // Not after "Stop": the reply is closed and saved then.
+                        guard let offset = next, conversation(id)?.messages
+                            .first(where: { $0.id == message })?.state == .streaming else { return }
+                        editMessage(message, in: id) {
+                            $0.content += text
+                            if !thoughts.isEmpty { $0.reasoning = ($0.reasoning ?? "") + thoughts }
+                            $0.deltaOffset = offset
+                        }
+                        text = ""
+                        thoughts = ""
+                        next = nil
+                        shown = Date()
+                    }
+                    defer { show() }
                     for try await event in client.streamJob(id: job, from: current.deltaOffset ?? 0) {
                         if Task.isCancelled { return }
-                        reconnecting = false
+                        if reconnecting { reconnecting = false }
                         lastProgress = Date()
                         switch event {
                         case .delta(let delta):
-                            editMessage(message, in: id) {
-                                $0.content += delta.c ?? ""
-                                if let more = delta.r, !more.isEmpty {
-                                    $0.reasoning = ($0.reasoning ?? "") + more
+                            text += delta.c ?? ""
+                            thoughts += delta.r ?? ""
+                            next = delta.i + 1
+                            if let step = delta.e {
+                                show()
+                                editMessage(message, in: id) { $0.apply(step) }
+                                if step.state == "waiting", !isForeground {
+                                    NotificationService.notify(
+                                        title: conversation(id)?.title ?? "NexCore",
+                                        body: "A script is waiting for your OK.")
                                 }
-                                if let step = delta.e { $0.apply(step) }
-                                $0.deltaOffset = delta.i + 1
-                            }
-                            if delta.e?.state == "waiting", !isForeground {
-                                NotificationService.notify(
-                                    title: conversation(id)?.title ?? "NexCore",
-                                    body: "A script is waiting for your OK.")
+                            } else if Date().timeIntervalSince(shown) > 0.08 {
+                                show()
                             }
                         case .stats(let stats):
+                            show()
                             liveSpeed = stats.tokensPerS
                         case .done(let done):
+                            show()
                             editMessage(message, in: id) {
                                 $0.cutOff = done.finishReason == "length" ? true : nil
                             }
                             finish(message: message, in: id, stats: done.stats)
                             return
                         case .failed(let reason):
+                            show()
                             end(message: message, in: id, state: .error(
                                 reason == "job not found"
                                 ? "The laptop no longer has this reply. Ask again." : reason))
@@ -396,6 +557,7 @@ final class ChatStore: ObservableObject {
             NotificationService.notify(title: conversation(id)?.title ?? "NexCore",
                                        body: "Your reply is ready.")
         }
+        writeTitle(for: id)
     }
 
     private func end(message: UUID, in id: UUID, state: ChatMessage.State) {
@@ -455,7 +617,9 @@ final class ChatStore: ObservableObject {
 
     /// Runs on its own, so a screen that closes doesn't cut it off.
     func sync() async {
-        if let syncing { return await syncing.value }
+        // One that is already running may have started before the change
+        // this call is about, so wait for it and then run once more.
+        while let syncing { await syncing.value }
         guard syncsChats, connection.linkState.isConnected else { return }
         let run = Task { await exchange() }
         syncing = run

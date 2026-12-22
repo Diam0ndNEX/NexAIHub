@@ -4,6 +4,24 @@ Plain lines for you as the user — newest version first. This same file
 is bundled into the app: Settings > What's new shows it, and after an
 update the newest entry is shown once on first launch.
 
+## 4.4.0 - 2026-12-22
+
+- Context: a ring next to the text field shows how full the model's memory is.
+  Tap it to see what takes how much, what is left and which messages are the
+  biggest.
+- Shorten a long chat: the model sums up the older part and you can go on. You
+  still see everything, and you can undo it.
+- Select text and tap "Ask about this". Find in a chat. Chats get a title by
+  themselves. Hold "Ask again" to choose how much it thinks. Duplicate a chat.
+  Tap the numbers below a reply for details.
+- Fixed: one short hiccup of the network showed "Can't reach your laptop" and
+  could skip a sync.
+- Fixed: text you had typed but not sent was lost when iOS closed the app.
+- Fixed: long replies made the app slow while they were being written.
+- Fixed: with a short length limit the model tried a long file up to 24 times,
+  and a script could fill the disk with its output.
+- A script that waits for your OK also sends a push, when push alerts are on.
+
 ## 4.3.2 - 2026-12-22
 
 - New name and icon: Nex AI is now NexCore. It installs over the old app, and

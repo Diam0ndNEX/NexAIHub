@@ -481,6 +481,8 @@
     a self-signed app group.
 
 ## Current milestone / Next step
+- **4.4.0 (22 Dec 2026):** context view and shortening (ChatContext.swift,
+  ContextViews.swift, POST /v1/chat/count), find, titles, bug hunt.
 - **4.3.2 (22 Dec 2026):** the app is called NexCore, with a new icon (docs/icon.svg).
 - **4.3.1 (22 Dec 2026):** with "Make files" off nothing is created on the laptop; code
   blocks are saved on the phone (FileName, FileFormat in ChatFiles.swift).

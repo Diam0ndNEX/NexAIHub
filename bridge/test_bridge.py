@@ -1607,6 +1607,17 @@ plt.plot([1, 3, 2]); plt.savefig('chart.png')
     check("4.3 files: Word text is readable",
           chatfiles.read_text(word) == "Hello Word")
 
+    from nexbridge.chattools import run as run_script
+    code, output = run_script(
+        [sys.executable, "-c", "while True: print('x' * 9999)"], None, 60,
+        lambda: False)
+    check("4.4 scripts: endless output is stopped",
+          code is None and output.endswith("printed too much)"))
+    from nexbridge.engine import LlamaCppEngine
+    off = LlamaCppEngine({"llamacpp_url": "http://127.0.0.1:9/v1"})
+    check("4.4 context: no model, no count",
+          off.count_tokens("abc") is None and off.count_tokens("") == 0)
+
     # --- the 24 h graph survives a restart (4.2) --------------------------
     from nexbridge.sysinfo import Sampler
     graph = os.path.join(tmp, "graphs.json")
@@ -2008,7 +2019,31 @@ def v43_chat_file_tests(token: str) -> None:
                    {"step": steps[0]["id"], "answer": "allow"})
     check("chat scripts: an answer nobody waits for -> 409", code == 409)
 
+    steps, content, done, _ = ask("Make it too long")
+    check("chat files: a cut-off file is not tried forever",
+          len(steps) == 2 and "Longest reply" in content
+          and done["finish_reason"] == "stop", str(steps) + content)
+    steps, content, _, _ = ask("Fail again and again")
+    check("chat files: the same failing step stops after three",
+          len(steps) == 3 and "several times" in content, content)
+    code, count = call("POST", "/v1/chat/count", token, {
+        "texts": ["", "abcd" * 10], "chat_id": chat,
+        "tools": {"files": True}})
+    check("context: every text is counted, and the hidden part",
+          code == 200 and count["counts"] == [0, 10] and count["exact"]
+          and count["limit"] == 8192 and count["tools"] > 200, str(count))
+    check("context: without tools nothing is hidden",
+          call("POST", "/v1/chat/count", token, {"texts": ["a"]})[1]["tools"]
+          == 0)
+
     base = "/v1/chat/files/%s" % chat
+    twin = chat[:-1] + "2"
+    copied = call("POST", "/v1/chat/files/%s/copy" % twin, token,
+                  {"from": chat})[1]["files"]
+    check("chat files: a duplicated chat has its own copies",
+          {f["path"] for f in copied} == {"page.html", "archive.zip"},
+          str(copied))
+    raw("DELETE", "/v1/chat/files/%s" % twin)
     code, body, _ = raw("POST", base + "?path=My%20list.csv", b"a;b\n1;2")
     code2, body2, _ = raw("POST", base + "?path=My%20list.csv", b"new")
     check("chat files: uploads keep both versions of a name",

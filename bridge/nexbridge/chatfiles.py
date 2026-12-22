@@ -185,6 +185,12 @@ class Workspace:
         except OSError as exc:
             raise FileProblem("could not delete it: %s" % exc)
 
+    def copy_from(self, other: "Workspace") -> None:
+        """For a duplicated chat."""
+        if os.path.isdir(other.root) and not os.path.exists(self.root):
+            shutil.copytree(other.root, self.root, symlinks=True,
+                            ignore=shutil.ignore_patterns(PRIVATE, "*.part"))
+
     def remove_all(self) -> None:
         shutil.rmtree(self.root, ignore_errors=True)
 

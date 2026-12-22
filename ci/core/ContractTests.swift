@@ -32,6 +32,7 @@ final class ContractTests: XCTestCase {
         XCTAssertEqual(try answer(ChatFilesResponse.self, "chat-files").files.map(\.path), ["page.html"])
         _ = try answer(SharedSettings.self, "app-settings")
         _ = try answer(ChatSyncResponse.self, "chats")
+        XCTAssertEqual(try answer(ChatCountResponse.self, "count").counts, [1])
     }
 
     /// A whole reply with a file, as it came over the wire.
@@ -59,6 +60,39 @@ final class ContractTests: XCTestCase {
         XCTAssertEqual(message.content, "On it.\n\nHere it is.")
         XCTAssertEqual(message.steps?.map(\.path), ["page.html"])
         XCTAssertEqual(done?.stats?.contextTokens, 70)
+    }
+
+    func testShorteningKeepsTheLastTwoQuestions() {
+        func message(_ role: ChatMessage.Role, _ text: String) -> ChatMessage {
+            ChatMessage(role: role, content: text)
+        }
+        var chat = Conversation(messages: [message(.user, "1"), message(.assistant, "a"),
+                                           message(.user, "2"), message(.assistant, "b")])
+        XCTAssertNil(chat.shortenThrough)
+        chat.messages += [message(.user, "3"), message(.assistant, "c")]
+        XCTAssertEqual(chat.shortenThrough, 1)
+        chat.summary = ChatSummary(text: "s", through: chat.messages[1].id, at: Date())
+        XCTAssertEqual(chat.remembered.map(\.content), ["2", "b", "3", "c"])
+        XCTAssertEqual(chat.pieces(instructions: "i").map(\.part),
+                       [.instructions, .summary, .questions, .replies, .questions, .replies])
+        chat.messages.remove(at: 1)
+        chat.dropLostSummary()
+        XCTAssertNil(chat.summary)
+        XCTAssertEqual(chat.remembered.count, 5)
+    }
+
+    func testTitles() {
+        XCTAssertEqual(ChatTitle.clean("**„Urlaub in Wien“**\nmore"), "Urlaub in Wien")
+        XCTAssertNil(ChatTitle.clean("<think>hm</think>"))
+        XCTAssertNil(ChatTitle.clean(String(repeating: "long ", count: 30)))
+    }
+
+    func testFindSeesEverything() {
+        let text = MarkdownParser.parse("# A\n\n**b** `c`\n\n- d\n\n| e | f |\n|---|---|\n| g | h |\n\n```\ni\n```")
+            .map(\.plainText).joined(separator: " ")
+        for letter in ["A", "b", "c", "d", "e", "f", "g", "h", "i"] {
+            XCTAssertTrue(text.contains(letter), letter)
+        }
     }
 
     func testNamesOfCodeBlocks() {

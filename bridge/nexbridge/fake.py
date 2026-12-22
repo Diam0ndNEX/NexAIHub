@@ -158,6 +158,22 @@ def _fake_calls(messages: list):
             "title": "Make archive.zip", "code":
             "import zipfile\nwith zipfile.ZipFile('archive.zip', 'w') as z:\n"
             "    z.writestr('a.txt', 'ä')\nprint('made it')\n"}
+    elif "make it too long" in question.lower():
+        def cut():
+            yield {"c": "", "r": "", "tools": [
+                {"index": 0, "id": "c", "function": {
+                    "name": "write_file",
+                    "arguments": '{"path": "long.txt", "content": "abc'}}]}
+            yield {"c": "", "r": "", "usage": None,
+                   "finish_reason": "length"}
+        return cut()
+    elif "fail again and again" in question.lower():
+        def same():
+            yield {"c": "", "r": "", "tools": [
+                {"index": 0, "id": "c", "function": {
+                    "name": "read_file",
+                    "arguments": '{"path": "missing.txt"}'}}]}
+        return same()
     else:
         return None
     usage = {"prompt_tokens": 50, "completion_tokens": 20, "total_tokens": 70}
