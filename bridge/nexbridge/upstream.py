@@ -26,7 +26,7 @@ class LmUnreachable(Exception):
 def parse_upstream_chunk(chunk: dict) -> dict:
     """Extract content/reasoning/usage/finish_reason from one upstream SSE chunk."""
     result = {"c": None, "r": None, "usage": None, "finish_reason": None,
-              "timings": None}
+              "timings": None, "tools": None}
     choices = chunk.get("choices") or []
     if choices and isinstance(choices[0], dict):
         delta = choices[0].get("delta") or {}
@@ -38,6 +38,9 @@ def parse_upstream_chunk(chunk: dict) -> dict:
             reasoning = delta.get("reasoning")
         if isinstance(reasoning, str):
             result["r"] = reasoning
+        calls = delta.get("tool_calls")
+        if isinstance(calls, list) and calls:
+            result["tools"] = [c for c in calls if isinstance(c, dict)]
         finish = choices[0].get("finish_reason")
         if isinstance(finish, str):
             result["finish_reason"] = finish

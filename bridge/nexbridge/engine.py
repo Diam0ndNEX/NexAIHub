@@ -166,6 +166,8 @@ class LlamaCppEngine:
         ctk = params.get("chat_template_kwargs")
         if isinstance(ctk, dict) and ctk:
             body["chat_template_kwargs"] = ctk
+        if params.get("tools"):         # set by jobs.py, never by a client
+            body["tools"] = params["tools"]
         req = urllib.request.Request(
             self.url + "/chat/completions",
             data=json.dumps(body).encode("utf-8"),

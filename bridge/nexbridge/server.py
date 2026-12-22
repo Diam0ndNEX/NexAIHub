@@ -28,7 +28,10 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from . import VERSION
 from .commands import (_validated_entry, create_command, delete_command,
                        load_commands, run_shell, update_command)
+from .chatfiles import (FileProblem, LaptopFolders, Workspace, content_type,
+                        read_text)
 from .chats import ChatStore, SharedSettings
+from .chattools import ChatTools, ScriptPython
 from .config import (config_path, default_data_dir, project_root,
                      load as load_config, save as save_config)
 from .engine import make_engine
@@ -91,7 +94,16 @@ class Bridge:
         self.last_client_seen = 0.0
         self.engine = make_engine(cfg, fake=fake)
         self.timeline = Timeline(os.path.join(data_dir, "timeline.json"))
-        self.chats = ChatStore(os.path.join(data_dir, "chats"))
+        self.chats = ChatStore(
+            os.path.join(data_dir, "chats"),
+            on_delete=lambda i: self.workspace(i).remove_all())
+        self.chat_folder = os.path.join(data_dir, "chat-files")
+        self.script_python = ScriptPython(
+            os.path.join(data_dir, "chat-python"),
+            sys.executable if fake else None)
+        self.laptop_folders = LaptopFolders(
+            cfg, self._save_cfg, [data_dir, os.path.join(
+                project_root(), "bridge")])
         self.shared_settings = SharedSettings(
             os.path.join(data_dir, "app-settings.json"))
         self.usage = Usage(os.path.join(data_dir, "usage.json"))
@@ -1122,10 +1134,28 @@ class Bridge:
         params = body.get("params") or {}
         if not isinstance(params, dict):
             raise ApiError(400, "bad_request", "params must be an object")
-        job = self.jobs.submit(model, messages, params,
+        tools = None
+        wanted = body.get("tools")
+        if isinstance(wanted, dict) and wanted.get("files"):
+            tools = ChatTools(
+                self.workspace(body.get("chat_id")), self.script_python,
+                scripts=bool(self.cfg.get("terminal_enabled")),
+                always=bool(wanted.get("always_run")),
+                log=lambda text: self.timeline.add("command", text))
+        job = self.jobs.submit(model, messages, params, tools=tools,
                                conversation_id=body.get("conversation_id"),
                                message_id=body.get("message_id"))
         return {"job_id": job.id}
+
+    def workspace(self, chat_id) -> Workspace:
+        return Workspace(self.chat_folder, str(chat_id or ""))
+
+    def answer_script(self, job_id: str, body: dict) -> dict:
+        if not self.jobs.answer(job_id, str(body.get("step") or ""),
+                                str(body.get("answer") or "")):
+            raise ApiError(409, "not_waiting",
+                           "This script is no longer waiting for an answer.")
+        return {"ok": True}
 
     def job(self, job_id: str) -> dict:
         found = self.jobs.get(job_id)
@@ -1351,8 +1381,14 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json(200, bridge.recent_jobs())
         elif (method == "GET" and path.startswith("/v1/chat/jobs/")) or \
                 (method == "POST" and path.startswith("/v1/chat/jobs/")
-                 and path.endswith("/cancel")):
+                 and path.endswith(("/cancel", "/answer"))):
             self._route_job(bridge, query, path[len("/v1/chat/jobs/"):])
+        # ------------------------------------------------ files (4.3)
+        elif path.startswith(("/v1/chat/files/", "/v1/laptop-files")):
+            try:
+                self._route_files(bridge, method, path, query)
+            except FileProblem as exc:
+                raise ApiError(400, "file", str(exc))
         # ------------------------------------------------------ keep awake
         elif method == "GET" and path == "/v1/keepawake":
             self.send_json(200, bridge.keepawake_state())
@@ -1620,6 +1656,88 @@ class Handler(BaseHTTPRequestHandler):
                             "warn")
         self.send_json(200, result)
 
+    def _route_files(self, bridge: Bridge, method: str, path: str,
+                     query: dict) -> None:
+        if path.startswith("/v1/laptop-files"):
+            folders = bridge.laptop_folders
+            what = path[len("/v1/laptop-files"):]
+            if method == "GET" and what == "":
+                self.send_json(200, folders.public())
+            elif method in ("POST", "DELETE") and what == "":
+                body = self.read_body()
+                if not bridge.cfg.get("terminal_enabled"):
+                    raise ApiError(403, "forbidden", "Set \"terminal_enabled\""
+                                   " to true in bridge/config.json to choose "
+                                   "folders from the phone.")
+                change = folders.add if method == "POST" else folders.remove
+                self.send_json(200, change(body.get("path")))
+            elif method == "GET" and what == "/list":
+                self.send_json(200, folders.list(query.get("folder"),
+                                                 query.get("path")))
+            elif method == "GET" and what == "/content":
+                self.send_file(folders.locate(query.get("folder"),
+                                              query.get("path")))
+            else:
+                self.reply_error(404, "not_found", "no such endpoint")
+            return
+        chat_id, _, what = path[len("/v1/chat/files/"):].partition("/")
+        space = bridge.workspace(chat_id)
+        name = query.get("path")
+        if method == "GET" and what == "":
+            self.send_json(200, {"files": space.public()})
+        elif method == "GET" and what == "content":
+            self.send_file(space.locate(name))
+        elif method == "GET" and what == "zip":
+            self.send_file(space.zip_all())
+        elif method == "POST" and what == "":
+            try:
+                length = int(self.headers.get("Content-Length") or 0)
+            except ValueError:
+                length = 0
+            saved = space.receive(name, self.rfile, length)
+            self._body_read = True
+            full = space.locate(saved)
+            self.send_json(201, {"path": saved,
+                                 "size": os.path.getsize(full),
+                                 "text": read_text(full)})
+        elif method == "DELETE" and what == "":
+            if name:
+                space.remove(name)
+            else:
+                space.remove_all()
+            self.send_json(200, {"ok": True})
+        else:
+            self.reply_error(404, "not_found", "no such endpoint")
+
+    def send_file(self, path: str) -> None:
+        try:
+            handle = open(path, "rb")
+        except FileNotFoundError:
+            raise ApiError(404, "gone", "This file is no longer on the "
+                                        "laptop.")
+        except OSError as exc:
+            raise ApiError(400, "file", "Could not open it: %s" % exc)
+        with handle:
+            size = os.fstat(handle.fileno()).st_size
+            self.send_response(200)
+            self.send_header("Content-Type", content_type(path))
+            self.send_header("Content-Length", str(size))
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.end_headers()
+            if self.command == "HEAD":
+                return
+            left = size
+            try:
+                while left > 0:
+                    block = handle.read(min(left, 256 * 1024))
+                    if not block:
+                        self.close_connection = True   # it shrank meanwhile
+                        return
+                    self.wfile.write(block)
+                    left -= len(block)
+            except OSError:
+                self.close_connection = True
+
     def _route_job(self, bridge: Bridge, query: dict, rest: str) -> None:
         if rest.endswith("/stream"):
             job_id = rest[: -len("/stream")]
@@ -1631,6 +1749,9 @@ class Handler(BaseHTTPRequestHandler):
                 self.reply_error(404, "not_found", "job not found")
                 return
             self.send_sse(bridge.jobs.stream(job_id, from_i))
+        elif rest.endswith("/answer") and self.command == "POST":
+            self.send_json(200, bridge.answer_script(
+                rest[: -len("/answer")], self.read_body()))
         elif rest.endswith("/cancel"):
             job_id = rest[: -len("/cancel")]
             self.send_json(200, bridge.cancel_job(job_id))

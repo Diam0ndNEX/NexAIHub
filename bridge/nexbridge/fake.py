@@ -114,6 +114,10 @@ def fake_chat_stream(messages: list, params: dict, should_stop=None):
         if remaining <= 0:
             break
         time.sleep(min(0.05, remaining))
+    plan = _fake_calls(messages) if (params or {}).get("tools") else None
+    if plan is not None:
+        yield from plan
+        return
     for piece in _split_chunks(_REASONING_TEXT, _REASONING_CHUNKS):
         if stopped():
             return
@@ -133,3 +137,49 @@ def fake_chat_stream(messages: list, params: dict, should_stop=None):
                      "completion_tokens": completion_tokens,
                      "total_tokens": prompt_tokens + completion_tokens},
            "finish_reason": "stop"}
+
+
+def _fake_calls(messages: list):
+    """A fake model that uses tools when the last question says so."""
+    import json
+    question = next((str(m.get("content")) for m in reversed(messages)
+                     if m.get("role") == "user"), "")
+    results = 0
+    for message in reversed(messages):
+        if message.get("role") == "user":
+            break
+        results += message.get("role") == "tool"
+    if "make a page" in question.lower():
+        name, arguments = "write_file", {
+            "path": "page.html", "content":
+            "<!DOCTYPE html>\n<title>Hi</title>\n<h1>Grüß dich</h1>\n"}
+    elif "make a zip" in question.lower():
+        name, arguments = "run_python", {
+            "title": "Make archive.zip", "code":
+            "import zipfile\nwith zipfile.ZipFile('archive.zip', 'w') as z:\n"
+            "    z.writestr('a.txt', 'ä')\nprint('made it')\n"}
+    else:
+        return None
+    usage = {"prompt_tokens": 50, "completion_tokens": 20, "total_tokens": 70}
+
+    def first():
+        yield {"c": "On it.\n\n", "r": "", "usage": None,
+               "finish_reason": None}
+        text = json.dumps(arguments)
+        yield {"c": "", "r": "", "tools": [
+            {"index": 0, "id": "call_1", "type": "function",
+             "function": {"name": name, "arguments": ""}}]}
+        for start in range(0, len(text), 40):
+            yield {"c": "", "r": "", "tools": [
+                {"index": 0, "function": {
+                    "arguments": text[start:start + 40]}}]}
+            time.sleep(0.01)
+        yield {"c": "", "r": "", "usage": usage,
+               "finish_reason": "tool_calls"}
+
+    def second():
+        refused = "did not allow" in str(messages[-1].get("content"))
+        yield {"c": "All right, no file." if refused else "Here it is.",
+               "r": "", "usage": None, "finish_reason": None}
+        yield {"c": "", "r": "", "usage": usage, "finish_reason": "stop"}
+    return second() if results else first()

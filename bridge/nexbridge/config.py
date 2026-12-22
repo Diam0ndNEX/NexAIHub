@@ -95,6 +95,8 @@ def default_config() -> dict:
         # Nothing is installed without a tap in the app.
         "updates_check_daily": True,
         "basalt_repo": "jesdga95/basalt",
+        # 4.3: folders the app may download files from. Set in the app.
+        "download_folders": [],
         # M21 phase 3: the speed test's history + optional daily run.
         "speedtest_daily": False,
         "speedtest_daily_at": "09:30",

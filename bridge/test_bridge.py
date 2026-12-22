@@ -1513,6 +1513,89 @@ def v4_unit_tests() -> None:
         else:
             os.environ["HERMES_HOME"] = saved_home
 
+    # --- chat tools without a server (4.3) -------------------------------
+    from nexbridge import chatfiles
+    from nexbridge.chattools import ChatTools, ScriptPython
+    space = chatfiles.Workspace(os.path.join(tmp, "cf"),
+                                "11111111-2222-3333-4444-555555555501")
+    tools = ChatTools(space, ScriptPython("", sys.executable),
+                      scripts=False, always=False)
+    said: list = []
+
+    def use(tool, **arguments):
+        return tools.run(tool, arguments, lambda **c: said.append(c),
+                         None, lambda: False)
+    use("write_file", path="a/b.txt", content="one two\nthree")
+    check("4.3 tools: edit needs exactly one match",
+          use("edit_file", path="a/b.txt", find="t", replace="x")
+          .startswith("Failed")
+          and use("edit_file", path="a/b.txt", find="two", replace="2")
+          .startswith("Changed")
+          and use("read_file", path="a/b.txt") == "one 2\nthree")
+    check("4.3 tools: scripts are not offered while they are off",
+          "run_python" not in str(tools.specs)
+          and use("run_python", title="x", code="1").startswith("Failed")
+          and "switched off" in tools.messages([])[0]["content"])
+    merged = tools.messages([{"role": "system", "content": "Be brief"},
+                             {"role": "user", "content": "Hi"}])
+    check("4.3 tools: own instructions stay, files are named",
+          len(merged) == 2 and merged[0]["content"].endswith("Be brief")
+          and "a/b.txt" in merged[0]["content"])
+    check("4.3 tools: a cut-off call is explained to the model",
+          "not valid JSON" in tools.run("write_file", None,
+                                        lambda **c: None, None,
+                                        lambda: False))
+    if os.environ.get("NEX_TEST_PACKAGES"):
+        # The real thing: downloads the packages and makes every type once.
+        python = ScriptPython(os.path.join(tmp, "chat python ü"))
+        lines: list = []
+        tools = ChatTools(space, python, scripts=True, always=False)
+        made: list = []
+
+        class Line:
+            def __call__(self, **changes):
+                lines.append(changes)
+
+            def new(self, **fields):
+                made.append(fields["path"])
+        code = """
+import docx, openpyxl, pptx
+from reportlab.pdfgen import canvas
+from PIL import Image
+import matplotlib.pyplot as plt
+d = docx.Document(); d.add_paragraph('Grüß dich'); d.save('w.docx')
+b = openpyxl.Workbook(); b.active.append(['a', 1]); b.save('x.xlsx')
+p = pptx.Presentation(); s = p.slides.add_slide(p.slide_layouts[0])
+s.shapes.title.text = 'Titel'; p.save('p.pptx')
+c = canvas.Canvas('p.pdf'); c.drawString(72, 720, 'Hello PDF'); c.save()
+Image.new('RGB', (9, 9), 'red').save('i.png')
+plt.plot([1, 3, 2]); plt.savefig('chart.png')
+"""
+        answer = tools.run("run_python", {"title": "All", "code": code},
+                           Line(), lambda code, first_time:
+                           "allow" if first_time else "deny", lambda: False)
+        check("4.3 packages: Word, Excel, PowerPoint, PDF and pictures",
+              sorted(made) == ["chart.png", "i.png", "p.pdf", "p.pptx",
+                               "w.docx", "x.xlsx"], answer[-900:])
+        read = {n: tools.run("read_file", {"path": n}, Line(), None,
+                             lambda: False)
+                for n in ("w.docx", "x.xlsx", "p.pptx", "p.pdf")}
+        check("4.3 packages: and all of them can be read again",
+              "Grüß dich" in read["w.docx"] and "A1=a" in read["x.xlsx"]
+              and "Titel" in read["p.pptx"] and "Hello PDF" in read["p.pdf"],
+              str(read))
+
+    import zipfile
+    word = os.path.join(tmp, "t.docx")
+    with zipfile.ZipFile(word, "w") as bundle:
+        bundle.writestr("word/document.xml",
+                        '<w:document xmlns:w="http://schemas.openxmlformats.'
+                        'org/wordprocessingml/2006/main"><w:body><w:p><w:r>'
+                        '<w:t>Hello </w:t></w:r><w:r><w:t>Word</w:t></w:r>'
+                        '</w:p></w:body></w:document>')
+    check("4.3 files: Word text is readable",
+          chatfiles.read_text(word) == "Hello Word")
+
     # --- the 24 h graph survives a restart (4.2) --------------------------
     from nexbridge.sysinfo import Sampler
     graph = os.path.join(tmp, "graphs.json")
@@ -1828,6 +1911,156 @@ HTTPServer(("127.0.0.1", int(sys.argv[1])), H).serve_forever()
         manager.stop("basalt")
 
 
+def v43_chat_file_tests(token: str) -> None:
+    """Files in chats and downloads from the laptop, over real HTTP."""
+    import io
+    import tempfile
+    import urllib.error
+    import zipfile
+    chat = "11111111-2222-3333-4444-5555555555F1"
+
+    def raw(method, path, data=None, use=token):
+        request = urllib.request.Request(
+            BASE + path, data=data, method=method,
+            headers={"Authorization": "Bearer " + use})
+        try:
+            with urllib.request.urlopen(request, timeout=20) as answer:
+                return answer.status, answer.read(), dict(answer.headers)
+        except urllib.error.HTTPError as error:
+            return error.code, error.read(), {}
+
+    def ask(text, answer=None, **tools):
+        """One reply. ``answer`` is what the owner says to a script."""
+        code, job = call("POST", "/v1/chat/jobs", token, {
+            "messages": [{"role": "user", "content": text}],
+            "chat_id": chat, "tools": {"files": True, **tools}})
+        steps, content, cursor = {}, "", 0
+        for _ in range(200):
+            state = call("GET", "/v1/chat/jobs/" + job["job_id"], token)[1]
+            request = urllib.request.Request(
+                BASE + "/v1/chat/jobs/%s/stream?from=%d"
+                % (job["job_id"], cursor),
+                headers={"Authorization": "Bearer " + token})
+            with urllib.request.urlopen(request, timeout=20) as stream:
+                kind = ""
+                for line in stream:
+                    line = line.decode("utf-8").strip()
+                    if line.startswith("event:"):
+                        kind = line[7:]
+                    elif line.startswith("data:") and kind == "delta":
+                        delta = json.loads(line[5:])
+                        cursor = delta["i"] + 1
+                        content += delta["c"]
+                        step = delta.get("e")
+                        if step:
+                            steps[step["id"]] = step
+                            if step["state"] == "waiting" and answer:
+                                call("POST", "/v1/chat/jobs/%s/answer"
+                                     % job["job_id"], token,
+                                     {"step": step["id"], "answer": answer})
+                    elif line.startswith("data:") and kind in ("done",
+                                                               "error"):
+                        return list(steps.values()), content, \
+                            json.loads(line[5:]), job["job_id"]
+        raise AssertionError("the reply never ended")
+
+    steps, content, done, _ = ask("Make a page please")
+    check("chat files: the model writes a file and the phone hears of it",
+          [(s["kind"], s["state"], s["path"]) for s in steps]
+          == [("file", "done", "page.html")]
+          and content == "On it.\n\nHere it is.", str(steps) + content)
+    check("chat files: numbers cover both rounds",
+          done["stats"]["completion_tokens"] == 40
+          and done["stats"]["context_tokens"] == 70, str(done))
+    code, data, headers = raw("GET", "/v1/chat/files/%s/content?path=page.html"
+                              % chat)
+    check("chat files: download is exact, with umlauts", code == 200
+          and "Grüß dich" in data.decode("utf-8")
+          and headers["Content-Type"].startswith("text/html"), str(headers))
+
+    steps, content, _, _ = ask("Make a zip", answer="deny")
+    check("chat scripts: nothing runs when the owner says no",
+          steps[0]["state"] == "refused" and "no file" in content
+          and len(steps) == 1, str(steps))
+    steps, content, _, job_id = ask("Make a zip", answer="allow")
+    check("chat scripts: an approved script makes any type of file",
+          steps[0]["state"] == "done" and "zipfile" in steps[0]["code"]
+          and steps[0]["output"] == "made it"
+          and steps[1]["path"] == "archive.zip", str(steps)[:600])
+    data = raw("GET", "/v1/chat/files/%s/content?path=archive.zip" % chat)[1]
+    check("chat scripts: the file is usable", zipfile.ZipFile(
+        io.BytesIO(data)).read("a.txt").decode("utf-8") == "ä")
+    steps, _, _, _ = ask("Make a zip", always_run=True)
+    check("chat scripts: 'always' does not ask again",
+          steps[0]["state"] == "done", str(steps)[:300])
+    code, _ = call("POST", "/v1/chat/jobs/%s/answer" % job_id, token,
+                   {"step": steps[0]["id"], "answer": "allow"})
+    check("chat scripts: an answer nobody waits for -> 409", code == 409)
+
+    base = "/v1/chat/files/%s" % chat
+    code, body, _ = raw("POST", base + "?path=My%20list.csv", b"a;b\n1;2")
+    code2, body2, _ = raw("POST", base + "?path=My%20list.csv", b"new")
+    check("chat files: uploads keep both versions of a name",
+          code == 201 and json.loads(body)["text"] == "a;b\n1;2"
+          and json.loads(body2)["path"] == "My list 2.csv",
+          str(body) + str(body2))
+    listed = {f["path"] for f in call("GET", base, token)[1]["files"]}
+    check("chat files: list shows files, not the scripts",
+          listed == {"page.html", "archive.zip", "My list.csv",
+                     "My list 2.csv"}, str(listed))
+    packed = raw("GET", base + "/zip")[1]
+    check("chat files: everything as one ZIP", set(zipfile.ZipFile(
+        io.BytesIO(packed)).namelist()) == listed)
+    bad = [raw("GET", base + "/content?path=" + p)[0] for p in (
+        "../../config.json", "..%5C..%5Cconfig.json", "C:%5CWindows",
+        "/etc/passwd", ".nex/script.py", "a%00b", "CON", "x:y")]
+    check("chat files: no way out of the folder", bad == [400] * 8, str(bad))
+    check("chat files: a missing one -> 404",
+          raw("GET", base + "/content?path=nope.txt")[0] == 404)
+    check("chat files: not without the token",
+          raw("GET", base, use="wrong")[0] == 401)
+    call("POST", "/v1/chats/sync", token, {"put": [
+        {"id": chat, "updated": 10, "chat": {"title": "x"}}]})
+    call("POST", "/v1/chats/sync", token, {"deleted": {chat: 20}})
+    check("chat files: deleting the chat deletes them",
+          call("GET", base, token)[1]["files"] == [])
+
+    # Folders the owner opened. Not in the temp folder: that is in AppData
+    # on Windows, which is never shared.
+    share = tempfile.mkdtemp(prefix="nex-share-", dir=os.path.expanduser("~"))
+    try:
+        os.makedirs(os.path.join(share, "sub", ".ssh"))
+        for name in ("plan.txt", ".env", "server.key", "sub/ü.txt",
+                     "sub/.ssh/config"):
+            with open(os.path.join(share, name), "w") as fh:
+                fh.write("text")
+        code, state = call("POST", "/v1/laptop-files", token, {"path": share})
+        number = next(f["id"] for f in state["folders"] if f["path"] == share)
+        url = "/v1/laptop-files/list?folder=%d&path=" % number
+        top = [e["name"] for e in call("GET", url, token)[1]["entries"]]
+        sub = [e["name"] for e in call("GET", url + "sub", token)[1]
+               ["entries"]]
+        check("laptop files: list hides passwords and keys",
+              code == 200 and top == ["sub", "plan.txt"] and sub == ["ü.txt"],
+              str((code, top, sub)))
+        get = "/v1/laptop-files/content?folder=%d&path=" % number
+        check("laptop files: download", raw("GET", get + "plan.txt")[1]
+              == b"text")
+        bad = [raw("GET", get + p)[0] for p in (
+            ".env", "server.key", "sub/.ssh/config", "../x", "sub/../../x")]
+        check("laptop files: secrets and other folders stay closed",
+              bad == [400] * 5, str(bad))
+        code, _ = call("POST", "/v1/laptop-files", token,
+                       {"path": os.path.expanduser("~")})
+        check("laptop files: not the whole user folder", code == 400)
+        state = call("DELETE", "/v1/laptop-files", token, {"path": share})[1]
+        check("laptop files: a folder can be closed again",
+              share not in [f["path"] for f in state["folders"]]
+              and raw("GET", get + "plan.txt")[0] == 400)
+    finally:
+        shutil.rmtree(share, ignore_errors=True)
+
+
 def v4_http_tests(token: str) -> None:
     """4.0 routes over real HTTP. Runs with the terminal switched on."""
     code, state = call("GET", "/v1/stack", token)
@@ -1898,6 +2131,8 @@ def v4_http_tests(token: str) -> None:
     sync(deleted={one: 600, two: 600})
     code, _ = call("POST", "/v1/chats/sync", "wrong-token", {"have": {}})
     check("chats: not without the token", code == 401)
+
+    v43_chat_file_tests(token)
 
     def settings(**values):
         return call("POST", "/v1/app-settings/sync", token,

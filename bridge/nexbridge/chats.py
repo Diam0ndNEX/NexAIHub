@@ -30,8 +30,9 @@ def _time(value) -> float | None:
 
 
 class ChatStore:
-    def __init__(self, folder: str) -> None:
+    def __init__(self, folder: str, on_delete=None) -> None:
         self._folder = folder
+        self._on_delete = on_delete     # callable(chat id)
         self._index_path = os.path.join(folder, "index.json")
         self._lock = threading.Lock()
         # id -> {"updated": float, "deleted": bool}
@@ -63,6 +64,8 @@ class ChatStore:
             os.remove(self._file(chat_id))
         except OSError:
             pass
+        if self._on_delete is not None:
+            self._on_delete(chat_id)
         return True
 
     def sync(self, body: dict) -> dict:
