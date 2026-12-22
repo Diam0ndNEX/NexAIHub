@@ -24,6 +24,7 @@ struct ControlView: View {
                     QuickControlsCard()
                     ClipboardCard()
                     PowerCard()
+                    VersionsCard()
                 }
             }
             .navigationTitle("Control")

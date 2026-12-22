@@ -675,13 +675,22 @@ running and before the first run.
   "fix"}]}`, worst first. `level`: bad, warn, ok. `fix` is null,
   `{"kind": "service", "id", "action"}` or `{"kind": "stack"}`.
 
-### Update from GitHub
+### Updates: bridge, Basalt, Hermes
 
-- `GET /v1/update` -> `{"supported", "branch", "current", "behind",
-  "commits": [{"id", "subject", "t"}], "local_changes", "message"}`
-- `POST /v1/update` -> `{"ok", "updated", "restarting", "message"}`.
-  Fast-forward only, refuses with uncommitted changes, goes back when the new
-  code does not load, then restarts the bridge.
+- `GET /v1/updates` -> `{"checking", "checked_at", "components": [{"id",
+  "name", "current", "latest", "state", "detail", "notes", "url", "size",
+  "reports": [{"title", "url"}]}], "job"}`. `state`: current, available,
+  unknown, missing. `reports` = open bug reports naming the new version.
+- `job` is null or `{"running", "ids", "steps": [{"id", "component", "title",
+  "state", "message", "progress"}], "can_cancel", "started", "finished",
+  "ok", "message"}`. `progress` is 0..1 or null. The last job is kept.
+- `POST /v1/updates/check` -> 202, runs in the background (also once a day,
+  config `updates_check_daily`). `POST /v1/updates/run {"ids": [...]}` -> 202,
+  409 while busy. `POST /v1/updates/cancel` works while `can_cancel` is true.
+- Order: hermes, basalt, bridge. Basalt is installed next to the old version
+  (checksum required), tested with a real question and taken back when it
+  fails. The bridge refuses with uncommitted changes, goes back when the new
+  code does not load, and restarts; the new copy finishes the job.
 
 ### Laptop controls
 

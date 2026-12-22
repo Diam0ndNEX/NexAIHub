@@ -1542,6 +1542,222 @@ def v4_unit_tests() -> None:
           "uncommitted" in updater.apply()["message"])
 
 
+def v4_update_tests() -> None:
+    """4.0 updates against a small stand-in for Basalt and for GitHub: a good
+    release, one that can't serve, a damaged download, and Hermes."""
+    import hashlib
+    import zipfile
+
+    from nexbridge.services import ServiceManager
+    from nexbridge.updates import (Updates, read_hermes_check, version_tuple)
+
+    check("updates: versions compare as numbers",
+          version_tuple("v0.10.0") > version_tuple("0.9.0")
+          and version_tuple("1.2") == (1, 2, 0) and version_tuple("x") == ())
+    check("updates: hermes --check wording", [read_hermes_check(t) for t in (
+        "Already up to date.", "Update available: 0.23.2 -> 0.24.0",
+        "Your checkout is newer than the latest release", "???")]
+        == ["current", "available", "current", "unknown"])
+
+    tmp = tempfile.mkdtemp(prefix="nexai upd ")    # a space, like "Ai Model"
+    atexit.register(shutil.rmtree, tmp, True)
+    port = free_port()
+    engine = '''import json, sys
+from http.server import BaseHTTPRequestHandler, HTTPServer
+MODE = %r
+if MODE == "broken":
+    print("error: this build has no such model")
+    sys.exit(1)
+class H(BaseHTTPRequestHandler):
+    def reply(self, code, value):
+        body = json.dumps(value).encode()
+        self.send_response(code)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+    def do_GET(self):
+        self.reply(200, {"loaded": True, "model": MODE})
+    def do_POST(self):
+        self.rfile.read(int(self.headers["Content-Length"]))
+        if MODE == "mute":
+            self.reply(500, {"error": "no tokenizer"})
+        else:
+            self.reply(200, {"choices": [{"message": {"content": "OK"}}]})
+    def log_message(self, *a):
+        pass
+HTTPServer(("127.0.0.1", int(sys.argv[1])), H).serve_forever()
+'''
+
+    def folder(name, mode, version):
+        root = os.path.join(tmp, name)
+        os.makedirs(os.path.join(root, "bin"))
+        with open(os.path.join(root, "bin", "basalt.exe"), "w") as fh:
+            fh.write(engine % mode)
+        with open(os.path.join(root, "pyproject.toml"), "w") as fh:
+            fh.write('[project]\nname = "basalt"\nversion = "%s"\n' % version)
+        with open(os.path.join(root, "uv.lock"), "w") as fh:
+            fh.write("")
+        return root
+    old = folder("basalt-v0.9.0-windows-x64", "v9", "0.9.0")
+    with open(os.path.join(old, "bin", "cublas64_13.dll"), "w") as fh:
+        fh.write("dll")
+    exe = os.path.join(old, "bin", "basalt.exe")
+    services_file = os.path.join(tmp, "services.json")
+    with open(services_file, "w") as fh:
+        json.dump({"_readme": "mine", "services": [
+            {"id": "basalt", "name": "Basalt", "port": port,
+             "health_url": "http://127.0.0.1:%d/health" % port,
+             "log": os.path.join(old, "bin", "basalt.log"),
+             "start": {"command": '"%s" -u "%s" %d'
+                       % (sys.executable, exe, port),
+                       "cwd": os.path.join(old, "bin")}}]}, fh)
+    files: dict = {}
+
+    def publish(version, mode, damaged=False, nested=True):
+        name = "basalt-v%s-windows-x64" % version
+        source = folder("src-" + version, mode, version)
+        blob_path = os.path.join(tmp, name + ".zip")
+        with zipfile.ZipFile(blob_path, "w") as bundle:
+            for base, _, names in os.walk(source):
+                for item in names:
+                    full = os.path.join(base, item)
+                    rel = os.path.relpath(full, source)
+                    bundle.write(full, os.path.join(name, rel)
+                                 if nested else rel)
+        with open(blob_path, "rb") as fh:
+            blob = fh.read()
+        url = "https://github.com/jesdga95/basalt/releases/download/%s" % name
+        files[url] = blob
+        files["https://api.github.com/repos/jesdga95/basalt/releases/latest"] \
+            = json.dumps({"tag_name": "v" + version, "body": "notes",
+                          "assets": [{"name": name + ".zip",
+                                      "size": len(blob),
+                                      "browser_download_url": url,
+                                      "digest": "sha256:" + (
+                                          "0" * 64 if damaged else
+                                          hashlib.sha256(blob).hexdigest())
+                                      }]}).encode()
+
+    def opener(url, timeout=20.0):
+        if "/search/issues" in url:
+            return io.BytesIO(b'{"items": [{"title": "0.10.0 is broken"}]}')
+        return io.BytesIO(files[url])
+    ran: list = []
+    hermes = {"version": "0.23.1", "fail": False, "holders": 0}
+
+    def run(argv, timeout=60.0, cwd=None, on_line=None):
+        text = argv if isinstance(argv, str) else " ".join(argv)
+        ran.append(text)
+        if text == "hermes --version":
+            return 0, "Hermes Agent v%s" % hermes["version"]
+        if text == "hermes update --check":
+            return 0, "Update available: 0.23.1 -> 0.24.0"
+        if text == "hermes update --list-venv-holders":
+            return hermes["holders"], "hermes.exe 4242"
+        if text == "hermes update --yes":
+            on_line("Installing dependencies")
+            if hermes["fail"]:
+                return 1, "network down"
+            hermes["version"] = "0.24.0"
+        return 0, ""
+
+    class _NoGit:
+        def check(self):
+            return {"supported": True, "behind": 0, "commits": []}
+    manager = ServiceManager(tmp, printer=lambda line: None)
+    notes: list = []
+    state_file = os.path.join(tmp, "updates.json")
+
+    def make():
+        return Updates({}, tmp, state_file, manager, manager.action, _NoGit(),
+                       "4.0.0", note=lambda *a: notes.append(a),
+                       opener=opener, run=run, ready_wait_s=20, poll_s=0.1)
+
+    def answer():
+        with urllib.request.urlopen("http://127.0.0.1:%d/" % port,
+                                    timeout=3) as response:
+            return json.loads(response.read())["model"]
+    manager.start("basalt")
+    try:
+        publish("0.9.1", "mute")
+        updates = make()
+        found = {c["id"]: c for c in updates.check(wait=True)["components"]}
+        check("updates: check finds versions and open reports",
+              (found["basalt"]["current"], found["basalt"]["latest"],
+               found["basalt"]["state"]) == ("0.9.0", "0.9.1", "available")
+              and found["basalt"]["reports"][0]["title"] == "0.10.0 is broken"
+              and found["hermes"]["latest"] == "0.24.0"
+              and found["bridge"]["state"] == "current", str(found)[:400])
+        with open(services_file, "rb") as fh:
+            before = fh.read()
+        job = updates.run(["basalt"], wait=True)["job"]
+        with open(services_file, "rb") as fh:
+            after = fh.read()
+        check("updates: a release that can't answer is rolled back",
+              job["ok"] is False and answer() == "v9" and before == after
+              and "back on 0.9.0" in job["message"]
+              and job["steps"][-1]["state"] == "done", str(job)[:900])
+        publish("0.10.0", "broken")
+        updates = make()
+        job = updates.run(["basalt"], wait=True)["job"]
+        check("updates: a release that does not start is rolled back",
+              job["ok"] is False and answer() == "v9"
+              and "no such model" in job["message"], job["message"])
+        publish("0.10.1", "v10", damaged=True)
+        job = make().run(["basalt"], wait=True)["job"]
+        check("updates: a damaged download changes nothing",
+              job["ok"] is False and "checksum" in job["message"]
+              and answer() == "v9", job["message"])
+        shutil.rmtree(os.path.join(tmp, "src-0.10.1"))
+        publish("0.10.1", "v10", nested=False)
+        updates = make()
+        updates.check(wait=True)
+        job = updates.run(["basalt"], wait=True)["job"]
+        new = os.path.join(tmp, "basalt-v0.10.1-windows-x64")
+        with open(services_file) as fh:
+            written = json.load(fh)
+        check("updates: a good release takes over",
+              job["ok"] is True and answer() == "v10"
+              and all(s["state"] == "done" for s in job["steps"])
+              and new in written["services"][0]["start"]["command"]
+              and written["_readme"] == "mine", str(job)[:900])
+        check("updates: cuBLAS and the Python environment come along",
+              os.path.isfile(os.path.join(new, "bin", "cublas64_13.dll"))
+              and "uv sync" in ran)
+        check("updates: the old version stays on the disk",
+              os.path.isfile(exe))
+        check("updates: nothing newer -> nothing to do",
+              updates.run(["basalt"], wait=True)["job"]["ok"] is True
+              and answer() == "v10")
+
+        job = updates.run(["hermes"], wait=True)["job"]
+        check("updates: hermes", job["ok"] is True
+              and "0.24.0" in job["message"], str(job)[:500])
+        hermes["holders"] = 3
+        job = updates.run(["hermes"], wait=True)["job"]
+        check("updates: hermes in use is explained", job["ok"] is False
+              and "Close its windows" in job["message"], job["message"])
+        hermes.update(holders=0, fail=True)
+        job = updates.run(["hermes"], wait=True)["job"]
+        check("updates: hermes failure keeps its reason", job["ok"] is False
+              and "network down" in job["message"], job["message"])
+
+        class _Git(_NoGit):
+            def apply(self):
+                return {"ok": True, "updated": True, "message": "1 change"}
+        updates = make()
+        updates.updater = _Git()
+        restarted = []
+        updates._restart_bridge = lambda: restarted.append(1)
+        updates.run(["bridge"], wait=True)
+        after_restart = make().state()["job"]
+        check("updates: the bridge's own update is finished by the new copy",
+              restarted == [1] and after_restart["running"] is False
+              and after_restart["ok"] is True, str(after_restart)[:500])
+    finally:
+        manager.stop("basalt")
+
+
 def v4_http_tests(token: str) -> None:
     """4.0 routes over real HTTP. Runs with the terminal switched on."""
     code, state = call("GET", "/v1/stack", token)
@@ -1577,6 +1793,11 @@ def v4_http_tests(token: str) -> None:
     check("GET /v1/checkup", code == 200 and any(
         c["id"] == "stack" and c["fix"] == {"kind": "stack"}
         for c in health["checks"]), str(health)[:300])
+    code, ups = call("GET", "/v1/updates", token)
+    check("GET /v1/updates", code == 200 and ups["checking"] is False
+          and ups["job"] is None, str(ups)[:200])
+    code, _ = call("POST", "/v1/updates/run", token, {"ids": ["windows"]})
+    check("updates: unknown component -> 400", code == 400)
     code, _ = call("POST", "/v1/quick", token, {"action": "explode"})
     check("quick: unknown action -> 400", code == 400)
     code, res = call("POST", "/v1/quick", token,
@@ -1655,6 +1876,7 @@ def main() -> int:
     m21_unit_tests()
     m21_p3_unit_tests()
     v4_unit_tests()
+    v4_update_tests()
 
     # Fresh, ISOLATED data dir. It must NOT be bridge/data: that is the
     # real bridge's store dir, and its pairings.json holds the phone's

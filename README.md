@@ -33,7 +33,7 @@ Two switches in `bridge/config.json` are off on purpose: `terminal_enabled` and
 2. Run `ops\pin.ps1` on the laptop, then enter the address and the PIN.
 3. More devices: Settings > Security > Add a device with a QR code.
 
-Later updates of the laptop side: Settings > Laptop update.
+Later updates of the bridge, Basalt and Hermes: Settings > Updates.
 
 ## Working on it
 

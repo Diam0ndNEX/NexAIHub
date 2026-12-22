@@ -11,11 +11,13 @@ final class LaptopStore: ObservableObject {
     @Published private(set) var checks: [CheckItem]?
     @Published private(set) var checking = false
     @Published private(set) var status: StatusInfo?
+    @Published private(set) var updates: UpdatesState?
     /// The bridge on the laptop is older than 4.0.
     @Published private(set) var bridgeTooOld = false
 
     private let connection: ConnectionManager
     private var stackTask: Task<Void, Never>?
+    private var updatesTask: Task<Void, Never>?
     private var link: AnyCancellable?
 
     init(connectionManager: ConnectionManager) {
@@ -42,7 +44,8 @@ final class LaptopStore: ObservableObject {
         async let used: Void = refreshUsage()
         async let health: Void = refreshChecks()
         async let info: Void = refreshStatus()
-        _ = await (line, used, health, info)
+        async let versions: Void = refreshUpdates()
+        _ = await (line, used, health, info, versions)
     }
 
     func refreshStack() async {
@@ -119,6 +122,57 @@ final class LaptopStore: ObservableObject {
             guard let self else { return }
             self.stackTask = nil
             self.stack?.ok == false ? Haptics.error() : Haptics.success()
+            await self.refreshTimeline()
+            await self.refreshChecks()
+        }
+    }
+
+    // MARK: Updates
+
+    func refreshUpdates() async {
+        guard let fresh = try? await connection.call({ try await $0.updates() }) else { return }
+        updates = fresh
+        if fresh.checking || fresh.job?.running == true { followUpdates() }
+    }
+
+    func checkForUpdates() async throws {
+        updates = try await connection.call { try await $0.updatesCheck() }
+        followUpdates()
+    }
+
+    func install(_ ids: [String]) async throws {
+        updates = try await connection.call { try await $0.updatesRun(ids) }
+        followUpdates()
+    }
+
+    func cancelInstall() async throws {
+        updates = try await connection.call { try await $0.updatesCancel() }
+    }
+
+    /// Keeps asking until the work is over. The bridge restarts itself at
+    /// the end of its own update, so missing answers are expected here.
+    private func followUpdates() {
+        guard updatesTask == nil else { return }
+        let installing = updates?.job?.running == true
+        updatesTask = Task { [weak self] in
+            var misses = 0
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
+                guard let self else { return }
+                if let fresh = try? await self.connection.call({ try await $0.updates() }) {
+                    misses = 0
+                    self.updates = fresh
+                    if !fresh.checking && fresh.job?.running != true { break }
+                } else {
+                    misses += 1
+                    if misses > 120 { break }
+                    await self.connection.probe()
+                }
+            }
+            guard let self else { return }
+            self.updatesTask = nil
+            guard installing else { return }
+            self.updates?.job?.ok == true ? Haptics.success() : Haptics.error()
             await self.refreshTimeline()
             await self.refreshChecks()
         }

@@ -91,6 +91,10 @@ def default_config() -> dict:
         # 4.0: what "Start everything" starts, in order. Empty = automatic
         # (every service with a start command, one per port).
         "stack_services": [],
+        # 4.0: look for updates of Basalt, Hermes and the bridge once a day.
+        # Nothing is installed without a tap in the app.
+        "updates_check_daily": True,
+        "basalt_repo": "jesdga95/basalt",
         # M21 phase 3: the speed test's history + optional daily run.
         "speedtest_daily": False,
         "speedtest_daily_at": "09:30",

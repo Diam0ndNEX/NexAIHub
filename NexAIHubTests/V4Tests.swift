@@ -82,6 +82,14 @@ final class V4Tests: XCTestCase {
         XCTAssertEqual(ChatStore.title(for: String(repeating: "a", count: 80)).count, 49)
     }
 
+    func testUpdateJobProgress() throws {
+        let json = #"{"checking":false,"checked_at":1.5,"components":[],"job":{"running":true,"restarting":false,"ids":["basalt"],"steps":[{"id":"a","component":"basalt","title":"Download","state":"done","message":"","progress":null},{"id":"b","component":"basalt","title":"Unpack","state":"working","message":"","progress":0.5},{"id":"c","component":"basalt","title":"Start","state":"pending","message":"","progress":null}],"can_cancel":true,"started":1.0,"finished":null,"ok":null,"message":""}}"#
+        let state = try BridgeJSON.decoder.decode(UpdatesState.self, from: Data(json.utf8))
+        XCTAssertEqual(state.job?.progress ?? 0, 0.5, accuracy: 0.001)
+        XCTAssertEqual(state.job?.currentStep?.title, "Unpack")
+        XCTAssertEqual(state.job?.canCancel, true)
+    }
+
     // MARK: Text
 
     func testScheduleText() {

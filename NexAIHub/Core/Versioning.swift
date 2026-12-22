@@ -64,7 +64,7 @@ enum Versioning {
         case .orderedAscending:
             return "This app is \(appVersion) but the bridge is \(bridgeVersion) — the bridge is newer. Update the app: install a newer IPA."
         case .orderedDescending:
-            return "The bridge is \(bridgeVersion) but this app is \(appVersion), so the bridge is older. Update the bridge: Settings > Laptop update, or git pull and Start Everything.bat."
+            return "The bridge is \(bridgeVersion) but this app is \(appVersion), so the bridge is older. Update the bridge: Settings > Updates, or git pull and Start Everything.bat."
         }
     }
 }

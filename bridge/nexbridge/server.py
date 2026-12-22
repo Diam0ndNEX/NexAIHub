@@ -52,6 +52,7 @@ from .store import Store
 from .sysinfo import Sampler
 from .termjobs import TerminalJobs
 from .update import Updater
+from .updates import Updates, UpdatesBusy
 from .watchdog import Watchdog
 
 
@@ -155,7 +156,11 @@ class Bridge:
         self.events.add_observer(self.timeline.on_event)
         self.stack = Stack(cfg, self.services, self._stack_action,
                            save_cfg=self._save_cfg, note=self.timeline.add)
-        self.updater = Updater(project_root())
+        self.updates = Updates(
+            cfg, cfg_dir, os.path.join(data_dir, "updates.json"),
+            self.services, self._stack_action, Updater(project_root()),
+            VERSION, restart_bridge=lambda: self._bridge_self_action("restart"),
+            note=self.timeline.add, printer=self._print)
         self._command_history: deque = deque(maxlen=50)
         self._pin_timer = None
         self._exiting = False
@@ -315,6 +320,7 @@ class Bridge:
         # M21 phase 3: watchdog loop + the daily speed-test timer.
         self.watchdog.start()
         self.speedtest.start_timer()
+        self.updates.start_timer()
         self._pin_timer = threading.Thread(target=self._pin_loop,
                                            name="nex-pin", daemon=True)
         self._pin_timer.start()
@@ -1009,15 +1015,15 @@ class Bridge:
             issues=self.issues(), uptime_s=system_uptime_s(),
             startup=self.startup_info(), disk=sample.get("disk"))}
 
-    # ------------------------------------------- 4.0: update from GitHub
+    # -------------------------------------------------- 4.0: updates
 
-    def update_apply(self) -> dict:
-        result = self.updater.apply()
-        if result.get("updated"):
-            self.timeline.add("update", result["message"], "good")
-            self._bridge_self_action("restart")
-            result["restarting"] = True
-        return result
+    def updates_run(self, body: dict) -> dict:
+        try:
+            return self.updates.run(body.get("ids"))
+        except UpdatesBusy as exc:
+            raise ApiError(409, "busy", str(exc))
+        except ValueError as exc:
+            raise ApiError(400, "bad_request", str(exc))
 
     # ----------------------------------------- 4.0: laptop quick actions
 
@@ -1501,11 +1507,16 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json(200, bridge.usage.public())
         elif method == "GET" and path == "/v1/checkup":
             self.send_json(200, bridge.checkup())
-        elif method == "GET" and path == "/v1/update":
-            self.send_json(200, bridge.updater.check())
-        elif method == "POST" and path == "/v1/update":
+        elif method == "GET" and path == "/v1/updates":
+            self.send_json(200, bridge.updates.state())
+        elif method == "POST" and path == "/v1/updates/check":
             self.read_body()
-            self.send_json(200, bridge.update_apply())
+            self.send_json(202, bridge.updates.check())
+        elif method == "POST" and path == "/v1/updates/run":
+            self.send_json(202, bridge.updates_run(self.read_body()))
+        elif method == "POST" and path == "/v1/updates/cancel":
+            self.read_body()
+            self.send_json(200, bridge.updates.cancel())
         elif method == "POST" and path == "/v1/quick":
             self.send_json(200, bridge.quick(self.read_body()))
         elif method == "GET" and path == "/v1/clipboard":

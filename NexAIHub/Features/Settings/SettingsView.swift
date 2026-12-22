@@ -47,7 +47,7 @@ struct SettingsView: View {
         case .watchdog: WatchdogSettingsPage()
         case .security: SecuritySettings()
         case .backup: BackupSettings()
-        case .update: UpdateSettings()
+        case .update: UpdatesView()
         case .chat: ChatSettings()
         case .about: AboutSettings()
         }
@@ -545,7 +545,7 @@ enum QRCode {
     }
 }
 
-// MARK: - Backup, update
+// MARK: - Backup
 
 private struct BackupSettings: View {
     @EnvironmentObject private var connection: ConnectionManager
@@ -616,88 +616,6 @@ private struct BackupSettings: View {
                          failed: !result.ok)
             await services.refresh()
             await commands.refresh()
-        }
-    }
-}
-
-/// Brings the bridge up to date from GitHub, from anywhere.
-private struct UpdateSettings: View {
-    @EnvironmentObject private var connection: ConnectionManager
-    @EnvironmentObject private var toaster: Toaster
-    @State private var info: UpdateInfo?
-    @State private var error: String?
-    @State private var working = false
-
-    var body: some View {
-        List {
-            Section {
-                LabeledContent("App", value: Versioning.appVersionBuild)
-                LabeledContent("Laptop", value: connection.bridgeVersion ?? "not connected")
-                if let info, info.supported {
-                    LabeledContent("Status", value: info.behind == 0 ? "Up to date"
-                                   : info.behind == 1 ? "1 change available"
-                                   : "\(info.behind) changes available")
-                } else if info == nil && error == nil {
-                    ProgressView()
-                }
-                if let error { Notice(level: "bad", text: error) }
-                if let message = info?.message, !message.isEmpty { Notice(text: message) }
-                if info?.localChanges == true && (info?.behind ?? 0) > 0 {
-                    Notice(text: "There are unsaved changes in the project folder, maybe from Hermes. Commit them first.")
-                }
-            } footer: {
-                Text("Fetches the bridge from your GitHub repository and restarts it. If the new version does not start, the old one stays. The app itself you install as before.")
-            }
-            .listRowBackground(Theme.surface)
-            if let info, info.behind > 0 {
-                Section {
-                    Button(action: update) {
-                        if working {
-                            HStack { ProgressView(); Text("Updating") }
-                        } else {
-                            Text("Update the laptop")
-                        }
-                    }
-                    .disabled(working || info.localChanges == true)
-                }
-                .listRowBackground(Theme.surface)
-                Section("New") {
-                    ForEach(info.commits) { commit in
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(commit.subject).font(.subheadline)
-                            Text(Format.ago(commit.t)).font(.caption).foregroundStyle(.secondary)
-                        }
-                    }
-                }
-                .listRowBackground(Theme.surface)
-            }
-        }
-        .refreshable { await load() }
-        .task { await load() }
-    }
-
-    private func load() async {
-        do {
-            info = try await connection.call { try await $0.updateInfo() }
-            error = nil
-        } catch is CancellationError {
-        } catch {
-            self.error = error.localizedDescription
-        }
-    }
-
-    private func update() {
-        working = true
-        attempt(toaster) {
-            defer { working = false }
-            guard await BiometricGate.allow("Update the laptop side") else { return }
-            let result = try await connection.call { try await $0.updateApply() }
-            toaster.show(result.message, failed: !result.ok)
-            if result.restarting == true {
-                try await Task.sleep(nanoseconds: 7_000_000_000)
-                await connection.probe()
-            }
-            await load()
         }
     }
 }

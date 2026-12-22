@@ -39,6 +39,11 @@ struct CommandPalette: View {
             },
             Item(id: "checkup", title: "Checkup", group: "Laptop", icon: "stethoscope",
                  keywords: "doctor health problem") { open { router.showCheckup = true } },
+            Item(id: "updates", title: "Check for updates", group: "Laptop", icon: "arrow.down.circle",
+                 keywords: "version basalt hermes bridge") {
+                open { router.openSettings(.update) }
+                Task { try? await laptop.checkForUpdates() }
+            },
             Item(id: "speed", title: "Speed test", group: "Laptop", icon: "speedometer",
                  keywords: "benchmark tokens") { open { router.showSpeedTest = true } },
             Item(id: "processes", title: "Processes", group: "Laptop", icon: "list.bullet.rectangle",

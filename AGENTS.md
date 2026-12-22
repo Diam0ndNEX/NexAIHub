@@ -55,7 +55,7 @@ NexAIHub/                    repo root
                              install/uninstall-startup-task (.ps1, ASCII only)
   bridge/nexbridge/          server (routes), services, stack (start/stop all),
                              watchdog, insights (timeline, usage, checkup),
-                             update (git), quick (lock, volume, clipboard),
+                             updates + update (Basalt, Hermes, git), quick (lock, volume, clipboard),
                              jobs + upstream (chat), termjobs, commands,
                              scheduler, speedtest, modelspeed, store, config ...
   bridge/test_bridge.py      runs on Windows, macOS and Linux

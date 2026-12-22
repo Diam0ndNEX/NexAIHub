@@ -38,7 +38,7 @@ enum SettingsPage: String, Hashable, CaseIterable, Identifiable {
         case .watchdog: "Watchdog"
         case .security: "Security"
         case .backup: "Backup"
-        case .update: "Laptop update"
+        case .update: "Updates"
         case .chat: "Chat"
         case .about: "About and logs"
         }

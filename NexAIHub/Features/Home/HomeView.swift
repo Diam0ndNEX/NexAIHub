@@ -23,6 +23,7 @@ struct HomeView: View {
             } trailing: {
                 if connection.linkState.isConnected {
                     if laptop.bridgeTooOld { oldBridge }
+                    UpdatesHomeCard()
                     if !laptop.problems.isEmpty { ProblemsCard() }
                     if !settings.pinnedCommands.isEmpty { PinnedCommandsCard() }
                 }

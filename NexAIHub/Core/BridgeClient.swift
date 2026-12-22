@@ -616,14 +616,23 @@ struct BridgeClient {
                        timeoutOverride: 30)
     }
 
-    func updateInfo() async throws -> UpdateInfo {
-        try await send(UpdateInfo.self, method: "GET", path: "/v1/update",
-                       timeoutOverride: 75)
+    func updates() async throws -> UpdatesState {
+        try await send(UpdatesState.self, method: "GET", path: "/v1/updates")
     }
 
-    func updateApply() async throws -> UpdateResult {
-        try await send(UpdateResult.self, method: "POST", path: "/v1/update",
-                       requestBody: try body(EmptyBody()), timeoutOverride: 150)
+    func updatesCheck() async throws -> UpdatesState {
+        try await send(UpdatesState.self, method: "POST", path: "/v1/updates/check",
+                       requestBody: try body(EmptyBody()))
+    }
+
+    func updatesRun(_ ids: [String]) async throws -> UpdatesState {
+        try await send(UpdatesState.self, method: "POST", path: "/v1/updates/run",
+                       requestBody: try body(UpdatesRunRequest(ids: ids)))
+    }
+
+    func updatesCancel() async throws -> UpdatesState {
+        try await send(UpdatesState.self, method: "POST", path: "/v1/updates/cancel",
+                       requestBody: try body(EmptyBody()))
     }
 
     func quick(_ action: String) async throws -> QuickResult {

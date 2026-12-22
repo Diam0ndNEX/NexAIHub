@@ -968,27 +968,74 @@ struct CheckupResponse: Codable, Hashable {
     var checks: [CheckItem]
 }
 
-struct UpdateCommit: Codable, Hashable, Identifiable {
+struct UpdateReport: Codable, Hashable {
+    var title: String
+    var url: String?
+}
+
+/// One thing that can be updated: basalt, hermes or bridge.
+struct UpdateComponent: Codable, Hashable, Identifiable {
     var id: String
-    var subject: String
-    var t: Double
-}
-
-struct UpdateInfo: Codable, Hashable {
-    var supported: Bool
-    var branch: String?
+    var name: String
     var current: String?
-    var behind: Int
-    var commits: [UpdateCommit]
-    var localChanges: Bool?
-    var message: String?
+    var latest: String?
+    /// current, available, unknown or missing.
+    var state: String
+    var detail: String
+    var notes: String
+    var url: String?
+    var size: Int?
+    /// Open bug reports that name the new version.
+    var reports: [UpdateReport]
 }
 
-struct UpdateResult: Codable, Hashable {
-    var ok: Bool
-    var updated: Bool
-    var restarting: Bool?
+struct UpdateStep: Codable, Hashable, Identifiable {
+    var id: String
+    var component: String
+    var title: String
+    /// pending, working, done, failed or skipped.
+    var state: String
     var message: String
+    /// 0 to 1 when the step can tell.
+    var progress: Double?
+}
+
+struct UpdateJob: Codable, Hashable {
+    var running: Bool
+    var ids: [String]
+    var steps: [UpdateStep]
+    var canCancel: Bool
+    var finished: Double?
+    var ok: Bool?
+    var message: String
+
+    /// The whole job as one number for the progress bar.
+    var progress: Double {
+        guard !steps.isEmpty else { return running ? 0 : 1 }
+        let done = steps.reduce(0.0) { sum, step in
+            switch step.state {
+            case "pending": sum
+            case "working": sum + min(1, max(0, step.progress ?? 0.3))
+            default: sum + 1
+            }
+        }
+        return done / Double(steps.count)
+    }
+
+    var currentStep: UpdateStep? { steps.first { $0.state == "working" } }
+}
+
+struct UpdatesState: Codable, Hashable {
+    var checking: Bool
+    var checkedAt: Double?
+    var components: [UpdateComponent]
+    var job: UpdateJob?
+
+    var available: [UpdateComponent] { components.filter { $0.state == "available" } }
+}
+
+struct UpdatesRunRequest: Encodable {
+    var ids: [String]
 }
 
 struct QuickRequest: Encodable {

@@ -469,7 +469,7 @@
 
 - [x] 4.0 - Redesign from the ground up (done by Claude, 2026-12-22)
   - Review of 3.0 first; its bugs are listed in CHANGELOG 4.0.0 "Fixed".
-  - Bridge: stack.py, insights.py, update.py, quick.py; the restart from the
+  - Bridge: stack.py, insights.py, updates.py (+ update.py for git), quick.py; the restart from the
     phone keeps bridge/config.json; one upstream request per chat message.
   - App: all screens new, `AppStores` creates the stores, chats and terminal
     live in stores. StatsStore and the 3.0 screens are gone.

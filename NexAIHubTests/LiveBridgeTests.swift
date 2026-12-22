@@ -62,7 +62,15 @@ final class LiveBridgeTests: XCTestCase {
         XCTAssertEqual(usage.days.count, 14)
         let checkup = try await client.checkup()
         XCTAssertFalse(checkup.checks.isEmpty)
-        _ = try await client.updateInfo()
+        _ = try await client.updates()
+        _ = try await client.updatesCheck()
+        var updates = try await client.updates()
+        for _ in 0..<60 where updates.checking {
+            try await Task.sleep(nanoseconds: 1_000_000_000)
+            updates = try await client.updates()
+        }
+        XCTAssertEqual(updates.components.map(\.id), ["basalt", "hermes", "bridge"])
+        XCTAssertEqual(updates.components.last?.current, Versioning.appVersion)
         _ = try await client.clipboard()
         _ = try await client.serviceLog(id: "fake1")
         let backup = try await client.backupExport()

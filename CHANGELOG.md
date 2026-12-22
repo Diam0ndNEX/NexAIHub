@@ -19,8 +19,10 @@ A completely new app, plus everything that was broken in 3.0.
   also while the app was closed.
 - Checkup: finds what is wrong and fixes most of it with one tap.
 - Usage: tokens, requests and energy of the graphics card per day.
-- Laptop update: get the newest bridge from GitHub without touching the
-  laptop.
+- Updates: see the versions of Basalt, Hermes and the bridge, check all three
+  for updates and install each one from the phone, with a progress bar. They
+  start again by themselves. A Basalt version that doesn't work on your laptop
+  is taken back automatically.
 - Laptop controls: lock, screen off, volume, media keys, and the clipboard in
   both directions.
 - Chat keeps many conversations, reads text files, and picks up where it was
