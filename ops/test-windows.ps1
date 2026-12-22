@@ -26,7 +26,8 @@ $utf8 = New-Object Text.UTF8Encoding($false)
 function Run-Bat($name, $answer) {
     # Output goes to a file: the bridge and the services outlive the script
     # and would keep a pipe open forever.
-    $dir = $env:RUNNER_TEMP
+    $dir = Join-Path $env:RUNNER_TEMP ([guid]::NewGuid())
+    New-Item -ItemType Directory $dir | Out-Null
     Set-Content "$dir\answer.txt" $answer -Encoding ascii
     $p = Start-Process cmd -ArgumentList "/c `"`"$Root\$name`"`"" -PassThru -NoNewWindow `
         -RedirectStandardInput "$dir\answer.txt" `
