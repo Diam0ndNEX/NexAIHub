@@ -449,7 +449,9 @@ class ServiceManager:
         if not spawned:
             return "stopped", None
         elapsed = now - spawned[1]
-        if not self.pid_alive(spawned[0]):
+        # The process list is up to two seconds old, so a process that was
+        # just started may not be in it yet. That is not a crash.
+        if elapsed > _PROC_TABLE_TTL + 1.0 and not self.pid_alive(spawned[0]):
             if defn.id in self._reached_ready:
                 # It ran for a while, then stopped: a stop, not a crash.
                 self._reached_ready.discard(defn.id)
@@ -515,8 +517,11 @@ class ServiceManager:
             # A clean stop clears the spawn record (a "crashed" record
             # stays so the card keeps showing what happened until the
             # next start or stop).
-            self._spawned.pop(defn.id, None)
-            self._reached_ready.discard(defn.id)
+            # Only the record this answer is based on: a start on another
+            # thread may have written a new one in the meantime.
+            if self._spawned.get(defn.id) == spawned:
+                self._spawned.pop(defn.id, None)
+                self._reached_ready.discard(defn.id)
         return {
             "id": defn.id,
             "name": defn.name,
@@ -676,7 +681,8 @@ class ServiceManager:
                     log_handle.close()
                 except OSError:
                     pass
-        self._spawned[defn.id] = (proc.pid, time.time())
+        spawned_at = time.time()
+        self._spawned[defn.id] = (proc.pid, spawned_at)
         self._reached_ready.discard(defn.id)
         self._proc_table = None  # the fresh process must show up at once
         self._netstat_cache = None  # ...and its listener must be found
@@ -695,8 +701,7 @@ class ServiceManager:
             if came_up:
                 actual = self.pid_for_port(defn.port)
                 if actual:
-                    self._spawned[defn.id] = (actual,
-                                              self._spawned[defn.id][1])
+                    self._spawned[defn.id] = (actual, spawned_at)
         elif defn.process:
             came_up = self._wait_until(
                 lambda: self.process_running(defn.process), 8.0)
