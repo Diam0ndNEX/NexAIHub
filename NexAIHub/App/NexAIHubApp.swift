@@ -20,6 +20,7 @@ struct NexAIHubApp: App {
                 .onChange(of: scenePhase) { _, phase in
                     stores.chat.isForeground = phase == .active
                     if phase == .active {
+                        stores.settingsSync.soon()
                         Task {
                             await stores.connection.probe()
                             await stores.laptop.refreshAll()
@@ -46,6 +47,7 @@ final class AppStores: ObservableObject {
     let terminal: TerminalStore
     let chat: ChatStore
     let events: EventsStore
+    let settingsSync: SettingsSync
     let toaster = Toaster()
 
     init() {
@@ -63,6 +65,7 @@ final class AppStores: ObservableObject {
         terminal = TerminalStore(connectionManager: connection)
         chat = ChatStore(connectionManager: connection)
         events = EventsStore(connectionManager: connection, settings: settings)
+        settingsSync = SettingsSync(settings: settings, chat: chat, connection: connection)
     }
 
     /// The home-screen widget shows whatever was written last.

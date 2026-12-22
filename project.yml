@@ -49,6 +49,8 @@ targets:
         NSAppTransportSecurity:
           NSAllowsArbitraryLoads: true
         NSLocalNetworkUsageDescription: Nex AI connects to your laptop on this network.
+        # Without this text iOS silently asks for the passcode instead.
+        NSFaceIDUsageDescription: Face ID confirms risky actions on your laptop and can lock the app.
         NSMicrophoneUsageDescription: Used for voice input when you hold the mic button.
         NSSpeechRecognitionUsageDescription: Turns your voice into text on this device.
         NSCameraUsageDescription: Lets you take a photo to send to a vision model.

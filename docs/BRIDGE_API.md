@@ -688,6 +688,9 @@ the call until `newer`, `wanted` and `conflicts` are empty. A `put` whose
 `base` is older than the bridge's copy is not saved and comes back in
 `conflicts`; the app merges and sends it again.
 
+`POST /v1/app-settings/sync {"values": {key: {"v": any, "t": seconds}}}` ->
+all values in the same shape. For each key the later `t` wins.
+
 ### Updates: bridge, Basalt, Hermes
 
 - `GET /v1/updates` -> `{"checking", "checked_at", "components": [{"id",

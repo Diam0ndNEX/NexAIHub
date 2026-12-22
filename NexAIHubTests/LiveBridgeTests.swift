@@ -220,6 +220,39 @@ final class LiveBridgeTests: XCTestCase {
         XCTAssertNil(phone.conversation(id))
     }
 
+    func testSettingsAreTheSameOnTwoDevices() async throws {
+        func device() throws -> (SettingsStore, ChatStore, SettingsSync) {
+            let defaults = try XCTUnwrap(UserDefaults(suiteName: "device-\(UUID().uuidString)"))
+            let settings = SettingsStore(defaults: defaults)
+            let chat = ChatStore(connectionManager: stores.connection, defaults: defaults,
+                                 fileURL: FileManager.default.temporaryDirectory
+                                    .appendingPathComponent("chats-\(UUID().uuidString).json"))
+            return (settings, chat, SettingsSync(settings: settings, chat: chat,
+                                                 connection: stores.connection, defaults: defaults))
+        }
+        let (phone, phoneChat, phoneSync) = try device()
+        let (tablet, tabletChat, tabletSync) = try device()
+        phone.accentPreset = .moss
+        phone.pinnedCommands = ["a", "b"]
+        phoneChat.systemPrompt = "Answer in German"
+        phoneChat.maxTokens = 4096
+        phoneChat.thinking = .low
+        await phoneSync.sync()
+        await tabletSync.sync()
+        XCTAssertEqual(tablet.accentPreset, .moss)
+        XCTAssertEqual(tablet.pinnedCommands, ["a", "b"])
+        XCTAssertEqual(tabletChat.systemPrompt, "Answer in German")
+        XCTAssertEqual(tabletChat.maxTokens, 4096)
+        XCTAssertEqual(tabletChat.thinking, .low)
+        tabletChat.thinking = .high
+        await tabletSync.sync()
+        await phoneSync.sync()
+        XCTAssertEqual(phoneChat.thinking, .high)
+        XCTAssertEqual(phone.accentPreset, .moss)
+        phone.accentPreset = .ember
+        await phoneSync.sync()
+    }
+
     /// 4.2: a reply of about 29,000 tokens took seconds to open.
     func testLongReplyOpensQuickly() async throws {
         let part = "## Part\n\nSome **bold** text with `code` and a [link](https://example.com), "

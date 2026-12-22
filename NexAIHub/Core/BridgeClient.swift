@@ -609,6 +609,12 @@ struct BridgeClient {
                        requestBody: try body(request), timeoutOverride: 60)
     }
 
+    /// 4.2: the settings that are the same on every device.
+    func syncSettings(_ values: SharedSettings) async throws -> SharedSettings {
+        try await send(SharedSettings.self, method: "POST", path: "/v1/app-settings/sync",
+                       requestBody: try body(values))
+    }
+
     func clearTimeline() async throws -> OkResponse {
         try await send(OkResponse.self, method: "DELETE", path: "/v1/timeline")
     }

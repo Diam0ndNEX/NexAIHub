@@ -28,7 +28,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from . import VERSION
 from .commands import (_validated_entry, create_command, delete_command,
                        load_commands, run_shell, update_command)
-from .chats import ChatStore
+from .chats import ChatStore, SharedSettings
 from .config import (config_path, default_data_dir, project_root,
                      load as load_config, save as save_config)
 from .engine import make_engine
@@ -92,8 +92,11 @@ class Bridge:
         self.engine = make_engine(cfg, fake=fake)
         self.timeline = Timeline(os.path.join(data_dir, "timeline.json"))
         self.chats = ChatStore(os.path.join(data_dir, "chats"))
+        self.shared_settings = SharedSettings(
+            os.path.join(data_dir, "app-settings.json"))
         self.usage = Usage(os.path.join(data_dir, "usage.json"))
-        self.sampler = Sampler(on_sample=self.usage.add_sample)
+        self.sampler = Sampler(on_sample=self.usage.add_sample,
+                               path=os.path.join(data_dir, "graphs.json"))
         self.netinfo = NetInfo()
         self.jobs = JobManager(self.engine, store=store)
         # M17: flush every line - with stdout redirected to bridge.log,
@@ -1507,6 +1510,8 @@ class Handler(BaseHTTPRequestHandler):
         elif method == "DELETE" and path == "/v1/timeline":
             bridge.timeline.clear()
             self.send_json(200, {"ok": True})
+        elif method == "POST" and path == "/v1/app-settings/sync":
+            self.send_json(200, bridge.shared_settings.sync(self.read_body()))
         elif method == "POST" and path == "/v1/chats/sync":
             try:
                 self.send_json(200, bridge.chats.sync(self.read_body()))

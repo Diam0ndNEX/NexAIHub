@@ -213,9 +213,9 @@ private struct ChatSettings: View {
     var body: some View {
         List {
             Section {
-                Toggle("Same chats on every device", isOn: $chat.syncsChats)
+                Toggle("Sync between devices", isOn: $chat.syncsChats)
             } footer: {
-                Text(["Your laptop keeps a copy, and every device you paired shows it. Deleting a chat deletes it everywhere.",
+                Text(["Chats, instructions, thinking level, reply length, pinned commands and colours are the same on every device you paired. Your laptop keeps the copy. Deleting a chat deletes it everywhere.",
                       chat.syncNote].compactMap { $0 }.joined(separator: " "))
             }
             .listRowBackground(Theme.surface)

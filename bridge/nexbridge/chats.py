@@ -143,3 +143,33 @@ class ChatStore:
                        if i not in self._index and i not in skip]
         return {"t": time.time(), "newer": newer, "wanted": wanted,
                 "conflicts": conflicts, "more": more}
+
+
+class SharedSettings:
+    """App settings that are the same on every device: each value with the
+    time it was changed, and the later change wins."""
+
+    def __init__(self, path: str) -> None:
+        self._path = path
+        self._lock = threading.Lock()
+        self._values: dict = _read(path, {})
+
+    def sync(self, body: dict) -> dict:
+        sent = body.get("values")
+        with self._lock:
+            changed = False
+            for key, item in (sent if isinstance(sent, dict) else {}).items():
+                when = _time(item.get("t")) if isinstance(item, dict) else None
+                if when is None or not re.fullmatch(r"[A-Za-z.]{1,60}", key) \
+                        or "v" not in item \
+                        or len(json.dumps(item["v"])) > 50_000 \
+                        or (key not in self._values
+                            and len(self._values) >= 100):
+                    continue
+                known = self._values.get(key) or {}
+                if when > (_time(known.get("t")) or 0.0) + _EPS:
+                    self._values[key] = {"v": item["v"], "t": when}
+                    changed = True
+            if changed:
+                _write(self._path, self._values)
+            return {"values": dict(self._values)}

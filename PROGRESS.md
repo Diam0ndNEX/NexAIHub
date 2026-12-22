@@ -481,7 +481,8 @@
     a self-signed app group.
 
 ## Current milestone / Next step
-- **4.2.0 (22 Dec 2026):** chats sync over the bridge (chats.py, ChatSync.swift);
+- **4.2.0 (22 Dec 2026):** chats and settings sync over the bridge
+  (chats.py, ChatSync.swift, SettingsSync.swift); graphs kept on disk; Face ID text;
   long replies are drawn row by row (ChatRows.swift).
 - **4.1.0 (22 Dec 2026):** CPU power (Windows energy meters) in Monitor and Usage;
   thinking levels Off/Low/High/Extra high instead of a switch.

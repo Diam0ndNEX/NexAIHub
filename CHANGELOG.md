@@ -7,8 +7,12 @@ update the newest entry is shown once on first launch.
 ## 4.2.0 - 2026-12-22
 
 - Your chats are now the same on iPhone and iPad. The laptop keeps a copy, and
-  each device matches it when it is connected. Update the bridge for this. You
-  can turn it off in Settings > Chat.
+  each device matches it when it is connected. Chat settings, pinned commands
+  and colours are shared too. Update the bridge for this. You can turn it off in
+  Settings > Chat.
+- Fixed: the app asked for your passcode instead of using Face ID. iOS asks once
+  for permission.
+- The graphs of the last 24 hours survive a restart of the bridge.
 - Very long replies open much faster and scroll smoothly. Long code starts
   with its first 80 lines, with a button for the rest.
 

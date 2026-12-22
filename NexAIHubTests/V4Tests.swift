@@ -69,6 +69,11 @@ final class V4Tests: XCTestCase {
         }
     }
 
+    func testFaceIDIsAllowedToBeUsed() {
+        // The key was missing up to 4.1, so iOS always asked for the passcode.
+        XCTAssertNotNil(Bundle.main.object(forInfoDictionaryKey: "NSFaceIDUsageDescription"))
+    }
+
     func testLongThoughtsAreSplitWithoutLosingText() {
         let text = (0..<500).map { "Line \($0) of the thoughts" }.joined(separator: "\n")
         let pieces = PreparedReply.pieces(of: text)

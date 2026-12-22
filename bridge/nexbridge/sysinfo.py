@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ctypes
+import json
 import os
 import shutil
 import subprocess
@@ -19,6 +20,7 @@ _MAX_SAMPLES = int(_HISTORY_SECONDS / _SAMPLE_INTERVAL)  # 900
 _COARSE_EVERY = 15
 _COARSE_SECONDS = 24 * 3600
 _COARSE_MAX = _COARSE_SECONDS // int(_SAMPLE_INTERVAL * _COARSE_EVERY)
+_SAVE_EVERY_S = 300.0           # the 24 h graph survives a restart
 _CREATE_NO_WINDOW = 0x08000000
 
 _SMI_QUERY = ("nvidia-smi --query-gpu=name,utilization.gpu,memory.used,memory.total,"
@@ -246,8 +248,10 @@ class Sampler:
     """Background thread sampling every 2 s into a 30-minute fine ring
     buffer plus a 24-hour coarse ring (M21 phase 2)."""
 
-    def __init__(self, on_sample=None) -> None:
+    def __init__(self, on_sample=None, path: str | None = None) -> None:
         self._on_sample = on_sample
+        self._path = path
+        self._saved = time.monotonic()
         self._collector = _SystemSample()
         self._lock = threading.Lock()
         self._history: deque = deque(maxlen=_MAX_SAMPLES)
@@ -255,6 +259,38 @@ class Sampler:
         self._fine_count = 0
         self._stop = threading.Event()
         self._thread = threading.Thread(target=self._loop, name="nex-sampler", daemon=True)
+        self._load()
+
+    def _load(self) -> None:
+        if not self._path:
+            return
+        try:
+            with open(self._path, "r", encoding="utf-8") as handle:
+                saved = json.load(handle)
+        except (OSError, ValueError):
+            return
+        now = time.time()
+        for sample in saved if isinstance(saved, list) else []:
+            t = sample.get("t") if isinstance(sample, dict) else None
+            if not isinstance(t, (int, float)) or not 0 <= now - t \
+                    <= _COARSE_SECONDS:
+                continue
+            self._coarse.append(sample)
+            if now - t <= _HISTORY_SECONDS:
+                self._history.append(sample)
+
+    def save(self) -> None:
+        self._saved = time.monotonic()
+        if not self._path:
+            return
+        with self._lock:
+            samples = list(self._coarse)
+        try:
+            with open(self._path + ".tmp", "w", encoding="utf-8") as handle:
+                json.dump(samples, handle)
+            os.replace(self._path + ".tmp", self._path)
+        except OSError:
+            pass
 
     def start(self) -> None:
         self._sample_now()  # first sample immediately, without waiting 2 s
@@ -262,10 +298,13 @@ class Sampler:
 
     def stop(self) -> None:
         self._stop.set()
+        self.save()
 
     def _loop(self) -> None:
         while not self._stop.wait(_SAMPLE_INTERVAL):
             self._sample_now()
+            if time.monotonic() - self._saved > _SAVE_EVERY_S:
+                self.save()
 
     def _sample_now(self) -> None:
         try:

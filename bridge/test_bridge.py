@@ -1513,6 +1513,21 @@ def v4_unit_tests() -> None:
         else:
             os.environ["HERMES_HOME"] = saved_home
 
+    # --- the 24 h graph survives a restart (4.2) --------------------------
+    from nexbridge.sysinfo import Sampler
+    graph = os.path.join(tmp, "graphs.json")
+    first = Sampler(path=graph)
+    first._coarse.extend({"t": time.time() - age, "cpu_pct": 1.0}
+                         for age in (90000, 7200, 60))
+    first.save()
+    second = Sampler(path=graph)
+    check("4.2 graphs: kept across a restart, a day at most",
+          len(second.history(86400)) == 2 and len(second.history(600)) == 1)
+    with open(graph, "w") as fh:
+        fh.write("{broken")
+    check("4.2 graphs: a damaged file is no error",
+          Sampler(path=graph).history(86400) == [])
+
     # --- CPU power (4.1) --------------------------------------------------
     from nexbridge.sysinfo import PdhCounter, _SystemSample
     reader = _SystemSample()
@@ -1883,6 +1898,15 @@ def v4_http_tests(token: str) -> None:
     sync(deleted={one: 600, two: 600})
     code, _ = call("POST", "/v1/chats/sync", "wrong-token", {"have": {}})
     check("chats: not without the token", code == 401)
+
+    def settings(**values):
+        return call("POST", "/v1/app-settings/sync", token,
+                    {"values": values})[1]["values"]
+    settings(accent={"v": "ice", "t": 100})
+    check("settings: the later change wins, both ways",
+          settings(accent={"v": "moss", "t": 50})["accent"]["v"] == "ice"
+          and settings(accent={"v": ["a"], "t": 150})["accent"]["v"] == ["a"]
+          and settings()["accent"]["t"] == 150)
 
     code, line = call("GET", "/v1/timeline", token)
     check("GET /v1/timeline has the stack run", code == 200 and any(

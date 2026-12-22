@@ -114,7 +114,7 @@ final class ChatStore: ObservableObject {
     func delete(_ id: UUID) {
         if activeID == id { stop() }
         if let chat = conversation(id), !chat.messages.isEmpty {
-            syncState.deleted[id.uuidString] = Date().timeIntervalSince1970
+            syncState.deleted[id.uuidString] = Self.next(after: chat.updatedAt).timeIntervalSince1970
         }
         syncState.base[id.uuidString] = nil
         conversations.removeAll { $0.id == id }
@@ -455,7 +455,7 @@ final class ChatStore: ObservableObject {
                                                     than: syncState.base[record.id] ?? 0)
             if changedHere {
                 chat = ChatMerge.merge(local, chat)
-                chat.updatedAt = max(Date(), chat.updatedAt.addingTimeInterval(1))
+                chat.updatedAt = Self.next(after: chat.updatedAt)
             }
             conversations[mine] = chat
         } else {
@@ -470,7 +470,13 @@ final class ChatStore: ObservableObject {
     private func edit(_ id: UUID, _ change: (inout Conversation) -> Void) {
         guard let index = conversations.firstIndex(where: { $0.id == id }) else { return }
         change(&conversations[index])
-        conversations[index].updatedAt = Date()
+        conversations[index].updatedAt = Self.next(after: conversations[index].updatedAt)
+    }
+
+    /// Now, but always later than the last change: another device's clock
+    /// may be ahead, and an earlier time would lose against its version.
+    private static func next(after last: Date) -> Date {
+        max(Date(), last.addingTimeInterval(0.02))
     }
 
     private func editMessage(_ message: UUID, in id: UUID, _ change: (inout ChatMessage) -> Void) {
