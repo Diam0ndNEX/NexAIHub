@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import argparse
 import http.server
+import socketserver
 
 
 def main() -> int:
@@ -34,8 +35,12 @@ def main() -> int:
         def log_message(self, format, *args):
             pass
 
-    server = http.server.ThreadingHTTPServer(("127.0.0.1", args.port),
-                                             Handler)
+    class Server(http.server.ThreadingHTTPServer):
+        def server_bind(self):   # no name lookup: slow on some machines
+            socketserver.TCPServer.server_bind(self)
+            self.server_name, self.server_port = self.server_address[:2]
+
+    server = Server(("127.0.0.1", args.port), Handler)
     try:
         server.serve_forever()
     except KeyboardInterrupt:

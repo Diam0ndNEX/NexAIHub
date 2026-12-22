@@ -17,6 +17,7 @@ import queue
 import re
 import secrets
 import shutil
+import socketserver
 import subprocess
 import sys
 import threading
@@ -1626,6 +1627,16 @@ class Handler(BaseHTTPRequestHandler):
             self.reply_error(404, "not_found", "no such endpoint")
 
 
+class _Server(ThreadingHTTPServer):
+    daemon_threads = True
+
+    def server_bind(self) -> None:
+        # The standard version also looks up this computer's full name, which
+        # nobody needs and which takes half a minute when DNS is slow.
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
+
+
 def _make_server(bind_host: str, port: int) -> ThreadingHTTPServer:
     """Bind with retries: a bridge restart spawns its replacement before
     the old process has fully exited, so the port may be busy for a moment."""
@@ -1633,7 +1644,7 @@ def _make_server(bind_host: str, port: int) -> ThreadingHTTPServer:
     deadline = time.time() + 10.0
     while True:
         try:
-            return ThreadingHTTPServer((bind_host, port), Handler)
+            return _Server((bind_host, port), Handler)
         except OSError as exc:
             last = exc
             if time.time() > deadline:
