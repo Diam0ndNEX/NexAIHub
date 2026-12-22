@@ -394,6 +394,7 @@ final class ChatStore: ObservableObject {
             $0.state = state
             $0.closeSteps()
         }
+        edit(id) { _ in }
         activeID = nil
         task = nil
         reconnecting = false
@@ -550,9 +551,10 @@ final class ChatStore: ObservableObject {
 
     // MARK: Storage
 
-    private func edit(_ id: UUID, _ change: (inout Conversation) -> Void) {
+    private func edit(_ id: UUID, touch: Bool = true, _ change: (inout Conversation) -> Void) {
         guard let index = conversations.firstIndex(where: { $0.id == id }) else { return }
         change(&conversations[index])
+        guard touch else { return }
         conversations[index].updatedAt = Self.next(after: conversations[index].updatedAt)
     }
 
@@ -562,8 +564,10 @@ final class ChatStore: ObservableObject {
         max(Date(), last.addingTimeInterval(0.02))
     }
 
+    /// Does not count as a change of the chat: a reply arrives in hundreds of
+    /// pieces. `end` marks it once.
     private func editMessage(_ message: UUID, in id: UUID, _ change: (inout ChatMessage) -> Void) {
-        edit(id) { chat in
+        edit(id, touch: false) { chat in
             guard let index = chat.messages.lastIndex(where: { $0.id == message }) else { return }
             change(&chat.messages[index])
         }

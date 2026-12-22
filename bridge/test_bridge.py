@@ -840,7 +840,7 @@ def m21_unit_tests() -> None:
     tj = TerminalJobs()
     job = tj.submit("echo unit-job-marker", 20)
     done = False
-    for _ in range(40):
+    for _ in range(200):     # PowerShell can need seconds to start
         out = job.output(0)
         if out["state"] == "done":
             done = True
