@@ -243,7 +243,7 @@ struct CommandRunRequest: Encodable {
 }
 
 /// Answer of a saved command or a terminal command (same shape).
-struct ShellResult: Codable, Hashable {
+struct ShellResult: Codable, Hashable, Identifiable {
     var ok: Bool
     var exitCode: Int?
     var output: String?
