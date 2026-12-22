@@ -215,7 +215,7 @@ private struct ChatSettings: View {
             Section {
                 Toggle("Make files", isOn: $chat.makesFiles)
             } footer: {
-                Text("The model can write files into a folder of the chat, and you open or save them here. Word, Excel, PDF and other types are made by a script, and you approve each one.")
+                Text("On: the model makes files in a folder on the laptop, also Word, Excel and PDF. You approve every script. Off: it only writes text, nothing is created or run on the laptop, and you save code from the chat straight to this device.")
             }
             .listRowBackground(Theme.surface)
             Section {

@@ -77,7 +77,7 @@ struct ShareSheet: UIViewControllerRepresentable {
 }
 
 /// A web page the model made, running for real.
-private struct PageView: View {
+struct PageView: View {
     let url: URL
     @Environment(\.dismiss) private var dismiss
 
@@ -216,9 +216,9 @@ struct ToolLine: View {
             .buttonStyle(.plain)
             .disabled(!canOpen)
             if open {
-                if let code = step.code { CodeBlockView(language: "python", code: code) }
+                if let code = step.code { CodeBlockView(language: "python", code: code, savable: false) }
                 if let output = step.output, !output.isEmpty {
-                    CodeBlockView(language: "output", code: output, highlighted: false)
+                    CodeBlockView(language: "output", code: output, highlighted: false, savable: false)
                 }
             }
         }
@@ -242,7 +242,7 @@ struct ApprovalCard: View {
             }
             .font(.subheadline)
             if showCode, let code = step.code {
-                CodeBlockView(language: "python", code: code)
+                CodeBlockView(language: "python", code: code, savable: false)
             }
             Text("A script can do everything you can do on the laptop, also change or delete files.")
                 .font(.footnote)

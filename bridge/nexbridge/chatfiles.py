@@ -60,6 +60,19 @@ def clean_path(raw) -> str:
     return "/".join(parts)
 
 
+def file_bytes(name: str, text: str) -> bytes:
+    """A text as Windows expects it: cmd stumbles over Unix line ends, and
+    Windows PowerShell reads umlauts wrong without the mark at the start.
+    The app does the same for files it saves (FileFormat)."""
+    ending = os.path.splitext(name)[1].lower()
+    if ending in (".bat", ".cmd", ".ps1", ".psm1", ".psd1", ".reg", ".vbs"):
+        text = text.lstrip("\ufeff").replace("\r\n", "\n").replace(
+            "\n", "\r\n")
+    if ending in (".ps1", ".psm1", ".psd1"):
+        text = "\ufeff" + text
+    return text.encode("utf-8")
+
+
 def content_type(name: str) -> str:
     kind = mimetypes.guess_type(name)[0] or "application/octet-stream"
     if kind.startswith("text/") or kind in ("application/json",
@@ -122,7 +135,7 @@ class Workspace:
             raise FileProblem("the files of this chat are over 2 GB")
 
     def write_text(self, raw, text: str) -> str:
-        data = text.encode("utf-8")
+        data = file_bytes(clean_path(raw), text)
         self.make()
         path = self.locate(raw)
         self._check_room(len(data))

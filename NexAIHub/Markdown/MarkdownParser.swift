@@ -176,7 +176,8 @@ enum MarkdownParser {
         }
         guard length >= 3 else { return nil }
         let info = String(trimmed[index...]).trimmingCharacters(in: .whitespaces)
-        let language = info.split(separator: " ").first.map(String.init)
+        // With a file name behind it, keep both: the save button needs it.
+        let language = FileName.fence(info).name != nil ? info : info.split(separator: " ").first.map(String.init)
         return Fence(character: marker, length: length,
                      language: language?.isEmpty == true ? nil : language)
     }

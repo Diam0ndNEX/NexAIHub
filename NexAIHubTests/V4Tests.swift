@@ -52,6 +52,17 @@ final class V4Tests: XCTestCase {
         XCTAssertNil(old.cpuPowerW)
     }
 
+    // MARK: 4.3.1
+
+    /// The Core tests (ci/core) check names and formats; this checks that a
+    /// block with a save button really draws.
+    func testSaveButtonDraws() throws {
+        let view = CodeBlockView(language: "html countdown.html", code: "<h1>Hi</h1>")
+        let host = UIHostingController(rootView: view.frame(width: 360))
+        XCTAssertGreaterThan(host.sizeThatFits(in: CGSize(width: 360, height: 2000)).height, 90)
+        XCTAssertTrue(ChatStore.codeOnlyGuide.hasSuffix("countdown.html\n\n"))
+    }
+
     // MARK: 4.3
 
     func testStepsKeepTheirPlace() throws {

@@ -1532,6 +1532,17 @@ def v4_unit_tests() -> None:
           and use("edit_file", path="a/b.txt", find="two", replace="2")
           .startswith("Changed")
           and use("read_file", path="a/b.txt") == "one 2\nthree")
+    use("write_file", path="s.ps1", content="'ü'\n'b'\n")
+    use("edit_file", path="s.ps1", find="'b'\n", replace="'c'\n'd'\n")
+    use("write_file", path="s.bat", content="@echo off\r\ngoto x\n:x\n")
+    with open(space.locate("s.ps1"), "rb") as fh:
+        power = fh.read()
+    with open(space.locate("s.bat"), "rb") as fh:
+        batch = fh.read()
+    check("4.3.1 tools: scripts are saved the way Windows reads them",
+          power == b"\xef\xbb\xbf'\xc3\xbc'\r\n'c'\r\n'd'\r\n"
+          and batch == b"@echo off\r\ngoto x\r\n:x\r\n",
+          str((power, batch)))
     check("4.3 tools: scripts are not offered while they are off",
           "run_python" not in str(tools.specs)
           and use("run_python", title="x", code="1").startswith("Failed")

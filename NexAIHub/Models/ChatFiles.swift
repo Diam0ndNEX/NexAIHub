@@ -165,3 +165,79 @@ enum FileLook {
         }
     }
 }
+
+/// The name of a file the model wrote as a code block.
+enum FileName {
+    /// "```html countdown.html", "```html:countdown.html" or
+    /// "```countdown.html" -> language and name.
+    static func fence(_ info: String) -> (language: String?, name: String?) {
+        let info = info.trimmingCharacters(in: .whitespaces)
+        guard !info.isEmpty else { return (nil, nil) }
+        if !info.contains(" "), !info.contains(":"), let name = clean(info) {
+            return ((name as NSString).pathExtension.lowercased(), name)
+        }
+        let cut = info.firstIndex { $0 == " " || $0 == ":" } ?? info.endIndex
+        let language = String(info[..<cut])
+        guard cut < info.endIndex else { return (language, nil) }
+        var rest = String(info[info.index(after: cut)...]).trimmingCharacters(in: .whitespaces)
+        for key in ["title=", "filename=", "file=", "name="] where rest.lowercased().hasPrefix(key) {
+            rest = String(rest.dropFirst(key.count))
+        }
+        return (language, clean(rest))
+    }
+
+    /// Many models put the name into a comment at the top.
+    static func comment(in code: String) -> String? {
+        for line in code.split(separator: "\n", maxSplits: 3).prefix(3) {
+            var text = line.trimmingCharacters(in: .whitespaces)
+            guard let mark = ["<!--", "//", "/*", "#", "::", "--", ";"].first(where: { text.hasPrefix($0) })
+                    ?? (text.lowercased().hasPrefix("rem ") ? "rem " : nil) else { continue }
+            text = text.dropFirst(mark.count).replacingOccurrences(of: "-->", with: "")
+                .replacingOccurrences(of: "*/", with: "").trimmingCharacters(in: .whitespaces)
+            if !text.contains(" "), let name = clean(text) { return name }
+        }
+        return nil
+    }
+
+    static func guess(fence: String?, code: String) -> String? {
+        fence.flatMap { self.fence($0).name } ?? comment(in: code)
+    }
+
+    /// Only the last part of a path, and only when it looks like a file.
+    private static func clean(_ raw: String) -> String? {
+        let text = raw.trimmingCharacters(in: CharacterSet(charactersIn: "\"'`{} "))
+        let name = text.split { $0 == "/" || $0 == "\\" }.last.map(String.init) ?? ""
+        guard name.count <= 80, name.range(of: #"^[\p{L}\p{N}_][\p{L}\p{N}_ .()\-]*\.[A-Za-z0-9]{1,8}$"#,
+                                           options: .regularExpression) != nil else { return nil }
+        return name
+    }
+}
+
+/// Text as the bytes of a file, the way Windows expects it. The bridge does
+/// the same (`file_bytes`).
+enum FileFormat {
+    static func data(_ text: String, name: String) -> Data {
+        let ending = (name as NSString).pathExtension.lowercased()
+        var text = text
+        if ["bat", "cmd", "ps1", "psm1", "psd1", "reg", "vbs"].contains(ending) {
+            // cmd stumbles over Unix line ends.
+            text = text.replacingOccurrences(of: "\r\n", with: "\n")
+                .replacingOccurrences(of: "\n", with: "\r\n")
+        }
+        if ["ps1", "psm1", "psd1"].contains(ending) {
+            // Without this mark Windows PowerShell reads umlauts wrong.
+            return Data([0xEF, 0xBB, 0xBF]) + Data(text.utf8)
+        }
+        return Data(text.utf8)
+    }
+
+    /// Writes it on this device, for the preview and for saving.
+    static func write(_ text: String, name: String) throws -> URL {
+        let folder = FileManager.default.temporaryDirectory
+            .appendingPathComponent("downloads/\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let file = folder.appendingPathComponent(name)
+        try data(text, name: name).write(to: file)
+        return file
+    }
+}

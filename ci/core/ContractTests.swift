@@ -61,6 +61,31 @@ final class ContractTests: XCTestCase {
         XCTAssertEqual(done?.stats?.contextTokens, 70)
     }
 
+    func testNamesOfCodeBlocks() {
+        func name(_ fence: String?, _ code: String = "") -> String? { FileName.guess(fence: fence, code: code) }
+        XCTAssertEqual(name("html countdown.html"), "countdown.html")
+        XCTAssertEqual(name("html:src/My page.html"), "My page.html")
+        XCTAssertEqual(name("title.py"), "title.py")
+        XCTAssertEqual(name(#"js title="app.js""#), "app.js")
+        XCTAssertNil(name("html"))
+        XCTAssertNil(name("c++"))
+        XCTAssertNil(name("html ../../"))
+        XCTAssertEqual(name("bat", "@echo off\nREM aufräumen.bat\ndel x"), "aufräumen.bat")
+        XCTAssertEqual(name("html", "<!-- index.html -->\n<p>"), "index.html")
+        XCTAssertNil(name("python", "# reads data.csv and more\nimport x"))
+        XCTAssertEqual(FileName.fence("html countdown.html").language, "html")
+        XCTAssertEqual(MarkdownParser.parse("```html a.html\n<p>\n```"),
+                       [.code(language: "html a.html", code: "<p>")])
+        XCTAssertEqual(MarkdownParser.parse("```swift extra words\nx\n```"),
+                       [.code(language: "swift", code: "x")])
+    }
+
+    func testScriptsAreSavedForWindows() {
+        XCTAssertEqual(FileFormat.data("a\r\nb\n", name: "x.bat"), Data("a\r\nb\r\n".utf8))
+        XCTAssertEqual(FileFormat.data("ü\n", name: "x.PS1"), Data([0xEF, 0xBB, 0xBF]) + Data("ü\r\n".utf8))
+        XCTAssertEqual(FileFormat.data("a\n", name: "x.html"), Data("a\n".utf8))
+    }
+
     func testChatSurvivesSaving() throws {
         var message = ChatMessage(role: .assistant, content: "Grüß dich", state: .streaming)
         message.apply(ChatStep(id: "a", kind: "tool", state: "waiting", title: "Script", code: "1"))

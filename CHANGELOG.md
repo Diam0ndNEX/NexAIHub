@@ -4,6 +4,14 @@ Plain lines for you as the user — newest version first. This same file
 is bundled into the app: Settings > What's new shows it, and after an
 update the newest entry is shown once on first launch.
 
+## 4.3.1 - 2026-12-22
+
+- With "Make files" off, the chat only writes text and nothing is created on the
+  laptop. Code now has a "Save countdown.html" button that puts a real file on
+  this device, with the right name. Web pages can be opened right there.
+- Attaching a file with "Make files" off reads it on this device only.
+- .bat and .ps1 files are saved the way Windows expects, also with umlauts.
+
 ## 4.3.0 - 2026-12-22
 
 - The chat can make files of any type. Ask for a web page, an Excel sheet, a

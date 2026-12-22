@@ -260,6 +260,14 @@ final class ChatStore: ObservableObject {
         return result
     }
 
+    /// Without tools the reply itself is the file; the phone saves it.
+    static let codeOnlyGuide = """
+        When you write a complete file, put all of it in one code block and put its file name \
+        behind the language, for example: ```html countdown.html
+
+
+        """
+
     private func ask(in id: UUID) {
         guard let chat = conversation(id) else { return }
         var params = GenerationParams()
@@ -268,7 +276,8 @@ final class ChatStore: ObservableObject {
         let request = ChatJobCreateRequest(
             model: nil,
             messages: Self.requestMessages(chat.messages,
-                                           systemPrompt: chat.systemPrompt ?? systemPrompt),
+                                           systemPrompt: (makesFiles ? "" : Self.codeOnlyGuide)
+                                            + (chat.systemPrompt ?? systemPrompt)),
             params: params, conversationId: nil, messageId: nil, chatId: id.uuidString,
             tools: makesFiles ? ChatToolsRequest(alwaysRun: trusted.contains(id)) : nil)
         let reply = ChatMessage(role: .assistant, content: "", state: .streaming)

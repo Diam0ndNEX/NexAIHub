@@ -528,6 +528,7 @@ struct ChatScreen: View {
                 await upload(url.lastPathComponent) {
                     let scoped = url.startAccessingSecurityScopedResource()
                     defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+                    guard chat.makesFiles else { return try TextFile.read(url) }
                     var saved = try await chat.upload(url, named: url.lastPathComponent, to: id)
                     // The phone reads PDFs best.
                     if saved.text == nil, url.pathExtension.lowercased() == "pdf",
@@ -544,6 +545,10 @@ struct ChatScreen: View {
     private func attach(_ items: [PhotosPickerItem]) {
         guard !items.isEmpty else { return }
         photos = []
+        guard chat.makesFiles else {
+            toaster.show("Switch on Make files in the menu to attach photos", failed: true)
+            return
+        }
         for (index, item) in items.enumerated() {
             Task {
                 let ending = item.supportedContentTypes.first?.preferredFilenameExtension ?? "jpg"
@@ -724,6 +729,18 @@ private struct PromptEditor: View {
 /// Reads a file the user picked, with the permission iOS wants for it.
 enum TextFile {
     static let limit = 400_000
+
+    /// Only the text, read on this device. Nothing is copied to the laptop.
+    static func read(_ url: URL) throws -> Attachment {
+        let name = url.lastPathComponent
+        let text = url.pathExtension.lowercased() == "pdf"
+            ? PDFDocument(url: url)?.string : String(data: try Data(contentsOf: url), encoding: .utf8)
+        guard let text, !text.isEmpty else {
+            throw BridgeError.server(code: "file", message:
+                "\(name) has no plain text. Switch on Make files in the menu to attach it.")
+        }
+        return Attachment(id: UUID(), kind: .text, name: name, text: String(text.prefix(limit)))
+    }
 
     static func data(_ url: URL) throws -> Data {
         let scoped = url.startAccessingSecurityScopedResource()

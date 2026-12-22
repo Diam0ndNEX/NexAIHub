@@ -5,10 +5,29 @@ import UIKit
 /// header with language label + Copy (checkmark feedback) + line-wrap toggle,
 /// horizontal scroll, syntax highlighting on finished blocks only.
 struct CodeBlockView: View {
-    let language: String?
-    let code: String
-    var highlighted = true
-    var codeFontSize: CGFloat = 13
+    /// The language, maybe followed by a file name: "html countdown.html".
+    private let language: String?
+    private let code: String
+    private let highlighted: Bool
+    private let codeFontSize: CGFloat
+    /// What it is saved as. Nil: no save button, because it is not a file.
+    private let fileName: String?
+    private let named: Bool
+
+    init(language info: String?, code: String, highlighted: Bool = true,
+         codeFontSize: CGFloat = 13, savable: Bool = true) {
+        language = info.flatMap { FileName.fence($0).language }
+        self.code = code
+        self.highlighted = highlighted
+        self.codeFontSize = codeFontSize
+        let name = FileName.guess(fence: info, code: code)
+        named = name != nil
+        fileName = savable
+            ? name ?? "code.\(FileLook.ending(for: info.flatMap { FileName.fence($0).language }))" : nil
+    }
+
+    @State private var exporting: FileOpener.Shared?
+    @State private var page: FileOpener.Shared?
 
     @State private var copied = false
     @State private var wrapLines = false
@@ -54,7 +73,13 @@ struct CodeBlockView: View {
                     .frame(maxWidth: .infinity, minHeight: 44)
                     .contentShape(Rectangle())
             }
+            // A few lines without a name are an example, not a file.
+            if highlighted, let fileName, named || code.utf8.lazy.filter({ $0 == 10 }).count >= 4 {
+                saveBar(fileName)
+            }
         }
+        .sheet(item: $exporting) { SaveToFiles(url: $0.url) }
+        .sheet(item: $page) { PageView(url: $0.url) }
         .task(id: "\(highlighted)-\(shown.code.utf8.count)-\(codeFontSize)") {
             guard highlighted else { return }
             await CodeColors.prepare(shown.code, language: language, size: codeFontSize)
@@ -89,14 +114,16 @@ struct CodeBlockView: View {
             .foregroundStyle(.white.opacity(0.55))
             .accessibilityLabel(wrapLines ? "Disable line wrap" : "Wrap lines")
 
-            ShareLink(item: CodeExport(code: code, ending: FileLook.ending(for: language)),
-                      preview: SharePreview("code.\(FileLook.ending(for: language))")) {
-                Image(systemName: "square.and.arrow.up")
-                    .font(.system(size: 12, weight: .medium))
+            if let fileName {
+                ShareLink(item: CodeExport(code: code, name: fileName),
+                          preview: SharePreview(fileName)) {
+                    Image(systemName: "square.and.arrow.up")
+                        .font(.system(size: 12, weight: .medium))
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(.white.opacity(0.55))
+                .accessibilityLabel("Share as a file")
             }
-            .buttonStyle(.plain)
-            .foregroundStyle(.white.opacity(0.55))
-            .accessibilityLabel("Save or share as a file")
 
             Button(action: copy) {
                 HStack(spacing: 4) {
@@ -113,6 +140,39 @@ struct CodeBlockView: View {
         .padding(.horizontal, Spacing.sm)
         .padding(.vertical, Spacing.xs)
         .background(Color.white.opacity(0.04))
+    }
+
+    /// Made on this device: nothing of it touches the laptop.
+    private func saveBar(_ name: String) -> some View {
+        HStack(spacing: 0) {
+            Button { exporting = write(name) } label: {
+                Label("Save \(name)", systemImage: "square.and.arrow.down")
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .frame(maxWidth: .infinity, minHeight: 44)
+                    .contentShape(Rectangle())
+            }
+            if ["html", "htm"].contains((name as NSString).pathExtension.lowercased()) {
+                Button { page = write(name) } label: {
+                    Label("Open", systemImage: "play.fill")
+                        .frame(minWidth: 96, minHeight: 44)
+                        .contentShape(Rectangle())
+                }
+            }
+        }
+        .buttonStyle(.plain)
+        .font(.subheadline.weight(.semibold))
+        .foregroundStyle(Theme.accent)
+        .padding(.horizontal, Spacing.sm)
+        .background(Color.white.opacity(0.04))
+    }
+
+    private func write(_ name: String) -> FileOpener.Shared? {
+        guard let url = try? FileFormat.write(code, name: name) else {
+            Haptics.error()
+            return nil
+        }
+        return FileOpener.Shared(url: url)
     }
 
     private func codeText(_ code: String) -> some View {
@@ -181,16 +241,41 @@ enum CodeColors {
 /// A code block as a real file for the share sheet.
 struct CodeExport: Transferable {
     let code: String
-    let ending: String
+    let name: String
 
     static var transferRepresentation: some TransferRepresentation {
         FileRepresentation(exportedContentType: .data) { item in
-            let folder = FileManager.default.temporaryDirectory
-                .appendingPathComponent("downloads/\(UUID().uuidString)")
-            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-            let file = folder.appendingPathComponent("code.\(item.ending)")
-            try Data(item.code.utf8).write(to: file)
-            return SentTransferredFile(file)
+            SentTransferredFile(try FileFormat.write(item.code, name: item.name))
         }
+    }
+}
+
+/// Asks where in the Files app to put a file. The name can be changed there.
+struct SaveToFiles: UIViewControllerRepresentable {
+    let url: URL
+    @Environment(\.dismiss) private var dismiss
+
+    func makeCoordinator() -> Coordinator { Coordinator { dismiss() } }
+
+    func makeUIViewController(context: Context) -> UIDocumentPickerViewController {
+        let picker = UIDocumentPickerViewController(forExporting: [url], asCopy: true)
+        picker.delegate = context.coordinator
+        return picker
+    }
+
+    func updateUIViewController(_ picker: UIDocumentPickerViewController, context: Context) {}
+
+    final class Coordinator: NSObject, UIDocumentPickerDelegate {
+        let done: () -> Void
+
+        init(done: @escaping () -> Void) { self.done = done }
+
+        func documentPicker(_ controller: UIDocumentPickerViewController,
+                            didPickDocumentsAt urls: [URL]) {
+            Haptics.success()
+            done()
+        }
+
+        func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) { done() }
     }
 }
