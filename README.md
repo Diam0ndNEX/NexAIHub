@@ -28,7 +28,7 @@ Two switches in `bridge/config.json` are off on purpose: `terminal_enabled` and
 
 ## On the phone
 
-1. Get the newest IPA: GitHub > Actions > Build IPA > the latest green run >
+1. Get the newest IPA: GitHub > Actions > Build > the latest green run >
    `NexAIHub-ipa`. Sign and install it as usual.
 2. Run `ops\pin.ps1` on the laptop, then enter the address and the PIN.
 3. More devices: Settings > Security > Add a device with a QR code.

@@ -1,48 +1,212 @@
-name: Build IPA
+name: Build
+# One file for everything. Linux and Windows check what they can within two
+# minutes; the Macs only start when that is fine.
+#
+# The IPA: open the newest green run, "Artifacts", NexAIHub-ipa.
+# Unit tests on a simulator run when the commit message contains [test], or
+# when started by hand (Run workflow).
 on:
   push:
     branches: [main]
   workflow_dispatch:
+
+# A newer push makes the older run pointless. Before, the old one kept its
+# place in the queue and the new one waited behind it.
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  HOMEBREW_NO_AUTO_UPDATE: "1"
+  HOMEBREW_NO_INSTALL_CLEANUP: "1"
+
 jobs:
-  ipa:
-    runs-on: macos-latest
-    timeout-minutes: 30
+  bridge:
+    name: Bridge (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Bridge tests
+        run: python bridge/test_bridge.py
+        env:
+          PYTHONUTF8: "1"
+      # The part only Windows can test: the scripts the owner double-clicks.
+      - name: Start Everything.bat and Stop Everything.bat
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./ops/test-windows.ps1
+
+  swift-syntax:
+    name: Swift syntax
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - name: Parse every Swift file
+        run: |
+          if ! command -v swiftc >/dev/null; then
+            echo "::notice::no Swift on this image, the Mac build will tell"
+            exit 0
+          fi
+          find NexAIHub NexWidget NexAIHubTests -name '*.swift' -print0 | xargs -0 swiftc -parse
+
+  # Intel Macs on purpose: the usual Apple silicon ones are often all taken
+  # ("job was not acquired by Runner"). The IPA is arm64 either way.
+  ipa:
+    name: IPA
+    needs: [swift-syntax, bridge]
+    runs-on: macos-26-intel
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
       - run: xcodebuild -version
       - run: brew install xcodegen && xcodegen generate
       - name: Build (unsigned, device)
         run: |
           set -o pipefail
-          # M19: the build number rides the CI run number so two IPAs can
-          # always be told apart ("version (build)" in Settings).
+          # The build number rides the CI run number so two IPAs can always
+          # be told apart ("version (build)" in Settings).
           xcodebuild -project NexAIHub.xcodeproj -scheme NexAIHub -configuration Release \
             -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
             CURRENT_PROJECT_VERSION=${{ github.run_number }} \
-            build 2>&1 | tee build.log | grep -E "error:|warning: unreachable|BUILD (SUCCEEDED|FAILED)" || true
+            build 2>&1 | tee build.log | grep -E "error:|BUILD (SUCCEEDED|FAILED)" || true
           grep -q "BUILD SUCCEEDED" build.log
       - name: Error summary
         if: failure()
         run: |
           echo "===== ERRORS (first 40, unique) ====="
-          grep -E "error:" build.log | sort -u | head -40 || true
+          { echo '```'; grep -E "error:" build.log | sed "s|$PWD/||g" | sort -u | head -40; echo '```'; } \
+            | tee -a "$GITHUB_STEP_SUMMARY" || true
       - name: Package IPA
         run: |
           mkdir -p Payload
           cp -R build/Build/Products/Release-iphoneos/NexAIHub.app Payload/
+          test -d Payload/NexAIHub.app/PlugIns/NexWidget.appex
           zip -qry NexAIHub.ipa Payload
           ls -la NexAIHub.ipa
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v5
         with:
           name: NexAIHub-ipa
           path: NexAIHub.ipa
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v5
         if: failure()
         with:
           name: build-log
           path: build.log
+          if-no-files-found: ignore
 
+  test:
+    name: App tests
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[test]')
+    needs: [swift-syntax, bridge]
+    runs-on: macos-26-intel
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+      - run: brew install xcodegen && xcodegen generate
+      - name: Pick simulator
+        run: |
+          # Prefer a device xcodebuild itself accepts: runner images drift
+          # (new device types/runtimes simctl boots but xcodebuild rejects).
+          UDID=$(xcodebuild -project NexAIHub.xcodeproj -scheme NexAIHub \
+                   -showdestinations 2>/dev/null \
+                 | grep "iPhone" | grep -o 'id:[A-Za-z0-9_-]*' | head -1 | cut -d: -f2)
+          # Runner-image drift can make that grep match a non-UDID token
+          # (e.g. "295057"); only keep it if simctl actually knows the device.
+          if [ -n "$UDID" ] && ! xcrun simctl list devices available -j \
+               | python3 -c "
+          import json,sys
+          udids = {d['udid'] for devs in json.load(sys.stdin)['devices'].values() for d in devs}
+          sys.exit(0 if '$UDID' in udids else 1)
+          "; then
+            UDID=""
+          fi
+          if [ -z "$UDID" ]; then
+            UDID=$(xcrun simctl list devices available -j | python3 -c "
+          import json,sys
+          for rt,devs in sorted(json.load(sys.stdin)['devices'].items(), reverse=True):
+              if 'iOS' not in rt: continue
+              for d in devs:
+                  if d['name'].startswith('iPhone') and d['isAvailable']:
+                      print(d['udid']); sys.exit()
+          ")
+          fi
+          echo "Picked UDID=$UDID"
+          if [ -n "$UDID" ]; then
+            xcrun simctl boot "$UDID" 2>/dev/null || true
+            xcrun simctl bootstatus "$UDID" -b
+          fi
+          echo "UDID=$UDID" >> $GITHUB_ENV
+      - name: Start a test bridge (fake model, fake services)
+        run: |
+          D=$RUNNER_TEMP/bridge && mkdir -p "$D"
+          python3 - "$D" <<'PY'
+          import json, os, sys
+          d, root = sys.argv[1], os.getcwd()
+          run = 'python3 "%s/bridge/fake_service.py" --port %d --tag %s'
+          json.dump({"token": "ci-only-token", "terminal_enabled": True,
+                     "device_name": "Test laptop", "engine": "llamacpp"},
+                    open(d + "/config.json", "w"))
+          json.dump({"services": [
+              {"id": "fake1", "name": "Fake One (test)", "port": 18081, "log": d + "/one.log",
+               "start": {"command": run % (root, 18081, "one")}},
+              {"id": "fake2", "name": "Fake Two", "port": 18082, "log": d + "/two.log",
+               "start": {"command": run % (root, 18082, "two")}}]},
+              open(d + "/services.json", "w"))
+          json.dump({"commands": [
+              {"id": "hello", "name": "Say hello", "command": "echo hello", "confirm": True},
+              {"id": "space", "name": "Free disk space", "command": "df -h /"}]},
+              open(d + "/commands.json", "w"))
+          PY
+          nohup python3 bridge/nex_bridge.py --port 8799 --data-dir "$D" --fake-llm > "$D/out.log" 2>&1 &
+          for i in $(seq 20); do curl -sf http://127.0.0.1:8799/ping && break; sleep 1; done
+      - name: Unit tests
+        run: |
+          set -o pipefail
+          xcodebuild -project NexAIHub.xcodeproj -scheme NexAIHub -configuration Debug \
+            -destination "platform=iOS Simulator,id=$UDID" -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO CURRENT_PROJECT_VERSION=${{ github.run_number }} \
+            test 2>&1 | tee test.log \
+            | grep -E "error:|Test Case .* failed|XCTAssert|Executed [0-9]+ test|Test skipped|TEST (SUCCEEDED|FAILED)" || true
+          grep -q "TEST SUCCEEDED" test.log
+      - name: Launch check (app must stay running 10 s)
+        run: |
+          APP=$(find build/Build/Products/Debug-iphonesimulator -maxdepth 1 -name 'NexAIHub.app' | head -1)
+          xcrun simctl install "$UDID" "$APP"
+          xcrun simctl launch "$UDID" com.diam0ndnex.nexaihub
+          sleep 10
+          mkdir -p shots
+          xcrun simctl io "$UDID" screenshot shots/launch.png
+          if xcrun simctl spawn "$UDID" launchctl list | grep -q "com.diam0ndnex.nexaihub"; then
+            echo "LAUNCH OK: app still running after 10 s"
+          else
+            echo "LAUNCH FAILED: app is not running (crash on start)"
+            ls ~/Library/Logs/DiagnosticReports 2>/dev/null | grep -i nexaihub || true
+            exit 1
+          fi
+      - name: Failure summary
+        if: failure()
+        run: |
+          echo "===== ERRORS / FAILED TESTS ====="
+          { echo '```'; grep -E "error:|failed" test.log | sed "s|$PWD/||g" | sort -u | head -40; echo '```'; } \
+            | tee -a "$GITHUB_STEP_SUMMARY" || true
+      - uses: actions/upload-artifact@v5
+        if: always()
+        with:
+          name: test-results
+          path: |
+            test.log
+            shots
+          if-no-files-found: ignore

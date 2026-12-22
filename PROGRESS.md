@@ -474,7 +474,7 @@
   - App: all screens new, `AppStores` creates the stores, chats and terminal
     live in stores. StatsStore and the 3.0 screens are gone.
   - Start Everything.bat / Stop Everything.bat -> ops/start-all.ps1.
-  - test.yml starts a real fake-model bridge; LiveBridgeTests runs the app's
+  - build.yml starts a real fake-model bridge; LiveBridgeTests runs the app's
     client, chat and every screen against it.
   - Not verified here (needs the laptop): the .bat files and the PowerShell
     parts, quick controls, clipboard, GPU process list, the widget's data with

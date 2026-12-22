@@ -2,7 +2,7 @@ import XCTest
 import SwiftUI
 @testable import NexAIHub
 
-/// The app against the real bridge (started by test.yml with --fake-llm
+/// The app against the real bridge (started by build.yml with --fake-llm
 /// and two harmless fake services). A unit test with made-up JSON can't
 /// notice that both sides disagree; this can. Skipped where no such bridge
 /// is running.

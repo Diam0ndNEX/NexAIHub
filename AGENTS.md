@@ -47,8 +47,7 @@ NexAIHub/                    repo root
   Start Everything.bat       the owner's double-click start (ops/start-all.ps1)
   Stop Everything.bat
   AGENTS.md, PROGRESS.md, CHANGELOG.md, project.yml
-  .github/workflows/         build.yml (IPA), test.yml ([test]: unit tests against
-                             a real --fake-llm bridge, launch check)
+  .github/workflows/         build.yml (everything), retry.yml (no free runner)
   docs/                      BRIDGE_API.md (the contract), DESIGN.md,
                              SWIFT_PITFALLS.md, connect.md, ARCHITECTURE.md (old)
   ops/                       start-all, start-bridge, stop-bridge, pin, doctor,
@@ -83,19 +82,17 @@ the bridge runs locally.
   `ALL BRIDGE TESTS PASSED`. Run after every bridge change.
 - Bridge manually: `python bridge/nex_bridge.py --fake-llm` (only with
   `--fake-llm`; see safety rules).
-- iOS: CI on **push to `main`** — `build.yml` always (~1.5 min, artifact
-  `NexAIHub-ipa`); `test.yml` (~7 min, unit tests + 10 s launch check) only when
-  the commit message contains `[test]` (or via `workflow_dispatch`).
-- macOS arm64 capacity is tight: a run can end "failed" with zero steps and the
-  annotation "The job was not acquired by Runner of type hosted" — that is a
-  GitHub capacity issue, not a code bug (`macos-15` and `macos-latest` share the
-  same pool, so relabelling does not help). Re-dispatch later:
-  `gh workflow run build.yml --ref main` (same for `test.yml`). `gh` is on PATH.
+- CI on **push to `main`** is one workflow, `build.yml`: bridge tests on Linux
+  and Windows (including the `.bat` files, `ops/test-windows.ps1`) and a Swift
+  syntax check first, then the IPA (artifact `NexAIHub-ipa`). App tests on a
+  simulator run when the commit message contains `[test]`.
+- The Mac jobs use `macos-26-intel` because the Apple silicon runners are often
+  all taken. A job that "failed" with zero steps never got a machine;
+  `retry.yml` starts it again by itself. A newer push cancels the older run.
 - Check runs non-blocking: `gh run list --workflow build.yml --limit 1 --json
-  databaseId,status,conclusion`, then `gh run view <id> --json status,conclusion`
-  while continuing work. Failures: `gh run view <id> --log-failed`, read the
-  `===== ERRORS =====` section, fix the FIRST error (later ones are usually
-  follow-ups).
+  databaseId,status,conclusion`, then `gh run view <id>` while continuing work.
+  Failures are in the run's summary and in `gh run view <id> --log-failed`; fix
+  the FIRST error (later ones are usually follow-ups).
 - A milestone is DONE only when its "Done when" in TASK.md is true and the
   relevant CI run is green.
 
@@ -193,8 +190,6 @@ Quality bar (this is what makes the app good, keep it):
 
 - iOS builds and tests only run in GitHub Actions (no Xcode on the laptop),
   which is why every iOS change goes through a push to `main`.
-- macOS runner capacity is tight; a run that "failed" with zero steps is a
-  GitHub capacity issue — re-dispatch it (§3).
 - Older parts of the code and docs mention LM Studio and the `lms` CLI; that
   was the setup before Basalt. M19 removes the parts the new app no longer
   needs.
