@@ -82,10 +82,13 @@ the bridge runs locally.
   `ALL BRIDGE TESTS PASSED`. Run after every bridge change.
 - Bridge manually: `python bridge/nex_bridge.py --fake-llm` (only with
   `--fake-llm`; see safety rules).
-- CI on **push to `main`** is one workflow, `build.yml`: bridge tests on Linux
-  and Windows (including the `.bat` files, `ops/test-windows.ps1`) and a Swift
-  syntax check first, then the IPA (artifact `NexAIHub-ipa`). App tests on a
-  simulator run when the commit message contains `[test]`.
+- CI on **push to `main`** is one workflow, `build.yml`, in two sizes. **Quick**
+  (every push, 7 to 8 minutes): the IPA (artifact `NexAIHub-ipa`), bridge tests
+  on Linux and Windows with the `.bat` files, and `ci/core/run.sh` (the app's
+  models, parsers and sync against a real bridge, on Linux). **Full** (about 25
+  minutes): also the app on a simulator with every screen, and every file type.
+  Use Full for bigger updates and for anything that changes screens, stores or
+  how the app starts: put `[test]` in the commit message.
 - The Mac jobs use `macos-26-intel` because the Apple silicon runners are often
   all taken. A job that "failed" with zero steps never got a machine;
   `retry.yml` starts it again by itself. A newer push cancels the older run.
@@ -156,7 +159,7 @@ Quality bar (this is what makes the app good, keep it):
      sides; update `PROGRESS.md`.
   4. Run the bridge tests and the Swift parse gate
      (`find NexAIHub NexAIHubTests -name "*.swift" -print0 | xargs -0 swiftc -parse`),
-     then push with `[test]` in the commit message so CI runs unit tests too.
+     then push. Bigger updates get `[test]` in the commit message (full run).
 
 ## 6. Safety (these protect the owner's laptop — keep them)
 

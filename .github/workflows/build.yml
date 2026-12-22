@@ -1,10 +1,14 @@
 name: Build
-# One file for everything. Linux and Windows check what they can within two
-# minutes; the Macs only start when that is fine.
-#
+run-name: "${{ contains(github.event.head_commit.message, '[test]') && 'Full' || github.event_name == 'workflow_dispatch' && 'Full' || 'Quick' }}: ${{ github.event.head_commit.message || 'started by hand' }}"
 # The IPA: open the newest green run, "Artifacts", NexAIHub-ipa.
-# Unit tests on a simulator run when the commit message contains [test], or
-# when started by hand (Run workflow).
+#
+# Quick (every push, 7 to 8 minutes): the IPA, and beside it the crucial tests
+# that need no iPhone simulator: bridge on Linux and Windows, the .bat files,
+# and the app's models, parsers and sync against a real bridge.
+#
+# Full (about 25 minutes): also the app on a simulator, every screen and every
+# file type. For bigger updates: put [test] in the commit message, or start it
+# by hand with "Run workflow".
 on:
   push:
     branches: [main]
@@ -37,8 +41,8 @@ jobs:
         run: python bridge/test_bridge.py
         env:
           PYTHONUTF8: "1"
-          # Also downloads the Python packages and makes a file of every type.
-          NEX_TEST_PACKAGES: "1"
+          # Full only: download the Python packages, make a file of every type.
+          NEX_TEST_PACKAGES: ${{ (github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[test]')) && '1' || '' }}
       # The part only Windows can test: the scripts the owner double-clicks.
       - name: Start Everything.bat and Stop Everything.bat
         if: runner.os == 'Windows'
@@ -59,6 +63,15 @@ jobs:
             exit 0
           fi
           find NexAIHub NexWidget NexAIHubTests -name '*.swift' -print0 | xargs -0 swiftc -parse
+
+  core:
+    name: Core tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - name: The app's logic against a real bridge, without a simulator
+        run: ci/core/run.sh
 
   # Intel Macs on purpose: the usual Apple silicon ones are often all taken
   # ("job was not acquired by Runner"). The IPA is arm64 either way.
@@ -158,8 +171,8 @@ jobs:
           fi
           echo "Picked UDID=$UDID"
           if [ -n "$UDID" ]; then
+            # Takes minutes, so it goes on while the app is being built.
             xcrun simctl boot "$UDID" 2>/dev/null || true
-            xcrun simctl bootstatus "$UDID" -b
           fi
           echo "UDID=$UDID" >> $GITHUB_ENV
       - name: Start a test bridge (fake model, fake services)
@@ -185,15 +198,23 @@ jobs:
           PY
           nohup python3 bridge/nex_bridge.py --port 8799 --data-dir "$D" --fake-llm > "$D/out.log" 2>&1 &
           for i in $(seq 20); do curl -sf http://127.0.0.1:8799/ping && break; sleep 1; done
+      - name: Build for testing
+        run: |
+          xcodebuild -project NexAIHub.xcodeproj -scheme NexAIHub -configuration Debug \
+            -destination "platform=iOS Simulator,id=$UDID" -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO CURRENT_PROJECT_VERSION=${{ github.run_number }} \
+            build-for-testing 2>&1 | tee test.log | grep -E "error:|BUILD (SUCC|FAIL)" || true
+          grep -q "BUILD SUCCEEDED" test.log
+          xcrun simctl bootstatus "$UDID" -b
       - name: Unit tests
         run: |
           set -o pipefail
           xcodebuild -project NexAIHub.xcodeproj -scheme NexAIHub -configuration Debug \
             -destination "platform=iOS Simulator,id=$UDID" -derivedDataPath build \
             CODE_SIGNING_ALLOWED=NO CURRENT_PROJECT_VERSION=${{ github.run_number }} \
-            test 2>&1 | tee test.log \
-            | grep -E "error:|Test Case .* failed|XCTAssert|Executed [0-9]+ test|Test skipped|TEST (SUCCEEDED|FAILED)" || true
-          grep -q "TEST SUCCEEDED" test.log
+            test-without-building 2>&1 | tee test.log \
+            | grep -E "error:|Test Case .* failed|XCTAssert|Executed [0-9]+ test|Test skipped|TEST (EXECUTE )?(SUCCEEDED|FAILED)" || true
+          grep -qE "TEST (EXECUTE )?SUCCEEDED" test.log
       - name: Collect the pictures of every screen
         if: always()
         run: mkdir -p shots && cp /tmp/nex-shots/*.png shots/ 2>/dev/null || true
