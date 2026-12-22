@@ -86,6 +86,11 @@ def default_config() -> dict:
             "hermes-gateway": {"enabled": True, "max_restarts_per_hour": 3},
         },
         "watchdog_ram_alert_mb": 1024,
+        "watchdog_gpu_alert_c": 87,
+        "watchdog_disk_alert_gb": 10,
+        # 4.0: what "Start everything" starts, in order. Empty = automatic
+        # (every service with a start command, one per port).
+        "stack_services": [],
         # M21 phase 3: the speed test's history + optional daily run.
         "speedtest_daily": False,
         "speedtest_daily_at": "09:30",

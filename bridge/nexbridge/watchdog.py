@@ -18,8 +18,6 @@ import time
 from collections import deque
 
 _TICK_S = 30.0
-_USER_ACTION_GRACE_S = 10.0   # a stop right after a phone action is
-                              # the owner's own doing, not a crash
 _RAM_RECOVER_FACTOR = 1.5     # the RAM alert re-arms above 1.5x the
                               # threshold
 
@@ -41,7 +39,13 @@ class Watchdog:
         self._print = printer or (lambda line: None)
         self._lock = threading.Lock()
         self._seen_running: dict[str, bool] = {}
-        self._user_actions: dict[str, float] = {}
+        # Services the owner stopped: never restarted until they have been
+        # seen running again. (A 10 s grace against a 30 s check meant most
+        # owner stops looked like crashes.)
+        self._held: set[str] = set()
+        self._busy: dict[str, int] = {}   # an action is running right now
+        self._temp_alerted = False
+        self._disk_alerted = False
         self._restarts: dict[str, deque] = {}
         self._ram_alerted = False
         self._timer: threading.Thread | None = None
@@ -53,6 +57,8 @@ class Watchdog:
             "enabled": bool(self.cfg.get("watchdog_enabled")),
             "services": self.cfg.get("watchdog_services") or {},
             "ram_alert_mb": int(self.cfg.get("watchdog_ram_alert_mb", 1024)),
+            "gpu_alert_c": int(self.cfg.get("watchdog_gpu_alert_c", 87)),
+            "disk_alert_gb": int(self.cfg.get("watchdog_disk_alert_gb", 10)),
         }
 
     def update(self, body: dict) -> dict:
@@ -85,6 +91,14 @@ class Watchdog:
                         128, min(8192, int(body["ram_alert_mb"])))
                 except (TypeError, ValueError):
                     pass
+            for key, low, high in (("gpu_alert_c", 60, 100),
+                                   ("disk_alert_gb", 1, 500)):
+                if key in body:
+                    try:
+                        self.cfg["watchdog_" + key] = max(
+                            low, min(high, int(body[key])))
+                    except (TypeError, ValueError):
+                        pass
             if self._save is not None:
                 self._save()
         return self.settings()
@@ -94,10 +108,26 @@ class Watchdog:
     # ------------------------------------------------------------- wiring
 
     def note_user_action(self, service_id: str) -> None:
-        """The owner just acted on this service from the phone: do not
-        treat the resulting state change as a crash."""
+        """The owner stopped this service: leave it alone until it runs
+        again."""
         with self._lock:
-            self._user_actions[service_id] = time.time()
+            self._held.add(service_id)
+
+    def begin_action(self, service_id: str) -> None:
+        with self._lock:
+            self._busy[service_id] = self._busy.get(service_id, 0) + 1
+
+    def end_action(self, service_id: str, action: str) -> None:
+        with self._lock:
+            left = self._busy.get(service_id, 1) - 1
+            if left > 0:
+                self._busy[service_id] = left
+            else:
+                self._busy.pop(service_id, None)
+            if action == "stop":
+                self._held.add(service_id)
+            else:
+                self._held.discard(service_id)
 
     def start(self) -> None:
         self._timer = threading.Thread(target=self._loop,
@@ -120,6 +150,36 @@ class Watchdog:
         while bucket and now - bucket[0] > 3600.0:
             bucket.popleft()
         return len(bucket)
+
+    def _limits(self, actions: list) -> None:
+        try:
+            sample = (self._ram() if self._ram else None) or {}
+        except Exception:  # noqa: BLE001
+            return
+        limits = self.settings()
+        temp = (sample.get("gpu") or {}).get("temp_c")
+        if isinstance(temp, (int, float)):
+            if temp >= limits["gpu_alert_c"] and not self._temp_alerted:
+                self._temp_alerted = True
+                self._alert(actions, "gpu-hot", "temperature",
+                            "The GPU is at %d °C" % temp)
+            elif temp < limits["gpu_alert_c"] - 5:
+                self._temp_alerted = False
+        free = (sample.get("disk") or {}).get("free_gb")
+        if isinstance(free, (int, float)):
+            if free < limits["disk_alert_gb"] and not self._disk_alerted:
+                self._disk_alerted = True
+                self._alert(actions, "disk-low", "disk",
+                            "Only %.0f GB of disk space left" % free)
+            elif free > limits["disk_alert_gb"] * 1.2:
+                self._disk_alerted = False
+
+    def _alert(self, actions: list, action: str, kind: str,
+               message: str) -> None:
+        actions.append({"service": None, "action": action})
+        self._print("[watchdog] %s" % message)
+        if self.hub is not None:
+            self.hub.publish("alert", {"kind": kind, "message": message})
 
     def tick(self) -> list[dict]:
         """One check. Returns what happened (for tests + the log)."""
@@ -145,10 +205,12 @@ class Watchdog:
                 now_running = running_by_id.get(service_id)
                 if now_running is None:
                     continue  # service disappeared from the list
+                if service_id in self._busy:
+                    continue  # look again once the action is over
+                if now_running:
+                    self._held.discard(service_id)
                 if was_running and not now_running:
-                    # Unexpected stop: the owner did not just act.
-                    last_action = self._user_actions.get(service_id, 0.0)
-                    if time.time() - last_action < _USER_ACTION_GRACE_S:
+                    if service_id in self._held:
                         self._seen_running[service_id] = now_running
                         continue
                     max_restarts = entry.get("max_restarts_per_hour", 3)
@@ -156,7 +218,8 @@ class Watchdog:
                     if used >= max_restarts:
                         continue
                     try:
-                        self._restart(service_id)
+                        if self._restart(service_id) is False:
+                            raise RuntimeError("it did not come up")
                     except Exception as exc:  # noqa: BLE001
                         self._print("[watchdog] restart %s failed: %s"
                                     % (service_id, exc))
@@ -184,7 +247,8 @@ class Watchdog:
             for service_id, now_running in running_by_id.items():
                 if service_id not in self._seen_running:
                     self._seen_running[service_id] = now_running
-        # RAM alert: once per crossing.
+        # Temperature, disk and RAM alerts: once per crossing.
+        self._limits(actions)
         if self._ram is not None:
             try:
                 sample = self._ram() or {}

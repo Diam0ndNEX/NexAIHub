@@ -111,6 +111,8 @@ def parse_metrics_requests(payload: dict, seen: set) -> list[dict]:
                         "pp_tps": pp_tps,
                         "tg_tps": round(float(decode), 1) if decode else None,
                         "acc_pct": acc_pct,
+                        "prompt_tokens": int(prompt),
+                        "output_tokens": int(output),
                         "request_id": rid or None})
         if rid:
             seen.add(rid)
@@ -123,7 +125,8 @@ class SpeedMonitor:
 
     def __init__(self, path_provider, poll_s: float = _POLL_S,
                  keep: int = _KEEP,
-                 metrics_url_provider=None) -> None:
+                 metrics_url_provider=None, on_entries=None) -> None:
+        self._on_entries = on_entries   # callable(list) for new requests
         self._path_provider = path_provider   # callable -> str | None
         self._metrics_url_provider = metrics_url_provider  # callable -> str | None
         self._poll_s = poll_s
@@ -183,6 +186,8 @@ class SpeedMonitor:
                     self._seen_ids.append(rid)
             if entries:
                 self._history.extend(entries)
+        if entries and self._on_entries is not None:
+            self._on_entries(entries)
         return True
 
     # ---------------------------------------------------------------- log

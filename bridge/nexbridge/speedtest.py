@@ -103,7 +103,9 @@ class SpeedTester:
         self._result: dict | None = None
         self._error: str | None = None
         self._history: list = self._load()
-        self._last_daily: str = ""
+        # Remembered on disk: a bridge restart after the daily time must
+        # not run the test a second time.
+        self._last_daily: str = self._load_last_daily()
         self._timer: threading.Thread | None = None
 
     # ------------------------------------------------------------ history
@@ -117,12 +119,22 @@ class SpeedTester:
         except (OSError, ValueError):
             return []
 
+    def _load_last_daily(self) -> str:
+        try:
+            with open(self.path, "r", encoding="utf-8") as handle:
+                data = json.load(handle)
+            return str(data.get("last_daily") or "") \
+                if isinstance(data, dict) else ""
+        except (OSError, ValueError):
+            return ""
+
     def _save(self) -> None:
         try:
             directory = os.path.dirname(self.path) or "."
             tmp = self.path + ".tmp"
             with open(tmp, "w", encoding="utf-8") as handle:
-                json.dump({"history": self._history[-_MAX_HISTORY:]},
+                json.dump({"history": self._history[-_MAX_HISTORY:],
+                           "last_daily": self._last_daily},
                           handle, indent=1, ensure_ascii=False)
             os.replace(tmp, self.path)
         except OSError:
@@ -135,7 +147,8 @@ class SpeedTester:
             running = self._running
             result = self._result
             error = self._error
-        baseline = median_tps(self._history)
+        earlier = [e for e in self._history if e is not result]
+        baseline = median_tps(earlier) or median_tps(self._history)
         latest_tps = None
         if isinstance(result, dict):
             latest_tps = result.get("gen_tps")
@@ -325,6 +338,7 @@ class SpeedTester:
                 if (now.tm_hour, now.tm_min) >= parsed \
                         and self._last_daily != today:
                     self._last_daily = today
+                    self._save()
                     if not self._running:
                         self._print("[speedtest] daily run")
                         self._run_guarded()

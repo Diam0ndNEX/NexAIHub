@@ -18,10 +18,13 @@ an ``after`` offset below ``base`` simply returns from ``base``.
 from __future__ import annotations
 
 import os
+import signal
 import subprocess
 import threading
 import time
 import uuid
+
+from .commands import POWERSHELL_UTF8
 
 _CREATE_NO_WINDOW = 0x08000000
 _MAX_BUFFER = 2_000_000          # characters; the head is dropped past this
@@ -58,13 +61,20 @@ class TerminalJob:
     # ------------------------------------------------------------- runner
 
     def _run(self) -> None:
-        kwargs: dict = {"shell": True, "stdout": subprocess.PIPE,
+        # The app calls this "PowerShell on your laptop", so run it there.
+        argv: object = self.command
+        if os.name == "nt":
+            argv = ["powershell", "-NoProfile", "-NonInteractive",
+                    "-Command", POWERSHELL_UTF8 + self.command]
+        kwargs: dict = {"shell": os.name != "nt", "stdout": subprocess.PIPE,
                         "stderr": subprocess.STDOUT, "text": True,
                         "encoding": "utf-8", "errors": "replace"}
         if os.name == "nt":
             kwargs["creationflags"] = _CREATE_NO_WINDOW
+        else:
+            kwargs["start_new_session"] = True
         try:
-            self._proc = subprocess.Popen(self.command, **kwargs)
+            self._proc = subprocess.Popen(argv, **kwargs)
         except OSError as exc:
             self._append("[could not start: %s]\n" % exc)
             self.exit_code = -1
@@ -132,7 +142,7 @@ class TerminalJob:
                 pass
         else:
             try:
-                proc.terminate()
+                os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
             except OSError:
                 pass
 

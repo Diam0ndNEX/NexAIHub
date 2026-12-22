@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ctypes
 import os
+import shutil
 import subprocess
 import threading
 import time
@@ -24,6 +25,18 @@ _SMI_QUERY = ("nvidia-smi --query-gpu=name,utilization.gpu,memory.used,memory.to
               "temperature.gpu,power.draw --format=csv,noheader,nounits")
 
 
+def disk_usage() -> dict | None:
+    """Free and total space of the system drive."""
+    try:
+        path = (os.environ.get("SystemDrive", "C:") + "\\"
+                if os.name == "nt" else "/")
+        usage = shutil.disk_usage(path)
+        return {"free_gb": round(usage.free / 1024 ** 3, 1),
+                "total_gb": round(usage.total / 1024 ** 3, 1)}
+    except OSError:
+        return None
+
+
 class _SystemSample:
     """Collects one sample; unknown values stay None."""
 
@@ -40,6 +53,7 @@ class _SystemSample:
             "ram_total_mb": ram[1],
             "ram_available_mb": ram[2],
             "battery": self._battery(),
+            "disk": disk_usage(),
         }
 
     def _gpu(self) -> dict | None:
@@ -153,7 +167,8 @@ class Sampler:
     """Background thread sampling every 2 s into a 30-minute fine ring
     buffer plus a 24-hour coarse ring (M21 phase 2)."""
 
-    def __init__(self) -> None:
+    def __init__(self, on_sample=None) -> None:
+        self._on_sample = on_sample
         self._collector = _SystemSample()
         self._lock = threading.Lock()
         self._history: deque = deque(maxlen=_MAX_SAMPLES)
@@ -186,6 +201,11 @@ class Sampler:
             self._fine_count += 1
             if self._fine_count % _COARSE_EVERY == 0:
                 self._coarse.append(sample)
+        if self._on_sample is not None:
+            try:
+                self._on_sample(sample)
+            except Exception:  # noqa: BLE001 - sampling must go on
+                pass
 
     def latest(self) -> dict | None:
         with self._lock:

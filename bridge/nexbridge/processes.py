@@ -24,6 +24,8 @@ _CREATE_NO_WINDOW = 0x08000000
 # Two passes one second apart: CPU% is the delta of the process's
 # total CPU seconds over the wall-clock gap, normalised per core.
 _PS_SCRIPT = r"""
+[Threading.Thread]::CurrentThread.CurrentCulture = 'en-US'
+[Console]::OutputEncoding = [Text.Encoding]::UTF8
 $first = @{}
 Get-Process -ErrorAction SilentlyContinue | ForEach-Object {
     $first[$_.Id] = $_.CPU
@@ -55,6 +57,30 @@ def _run(argv: list, timeout: float) -> str:
     return out.stdout or ""
 
 
+# Laptop GPUs (WDDM) report "[N/A]" per process in nvidia-smi; Windows'
+# own counter knows the number.
+_GPU_SCRIPT = r"""
+[Threading.Thread]::CurrentThread.CurrentCulture = 'en-US'
+$sum = @{}
+(Get-Counter '\GPU Process Memory(*)\Dedicated Usage' -ErrorAction Stop).CounterSamples |
+    ForEach-Object {
+        if ($_.InstanceName -match 'pid_(\d+)_') {
+            $sum[[int]$Matches[1]] += $_.CookedValue
+        }
+    }
+$sum.GetEnumerator() | Where-Object { $_.Value -gt 20MB } |
+    Sort-Object Value -Descending | Select-Object -First 8 | ForEach-Object {
+        $p = Get-Process -Id $_.Key -ErrorAction SilentlyContinue
+        if ($p) { "$($p.Id), $($p.Name), $([math]::Round($_.Value / 1MB))" }
+    }
+"""
+
+
+def _number(value) -> float:
+    """"8123,4" and "8123.4" are the same number."""
+    return float(str(value).strip().replace(",", "."))
+
+
 def parse_process_csv(text: str) -> list:
     """Parse the ConvertTo-Csv output into public process entries."""
     processes = []
@@ -65,8 +91,8 @@ def parse_process_csv(text: str) -> list:
                 processes.append({
                     "pid": int(row["id"]),
                     "name": str(row.get("name") or "")[:80],
-                    "ram_mb": float(row["ram_mb"]),
-                    "cpu_pct": float(row.get("cpu_pct") or 0.0),
+                    "ram_mb": _number(row["ram_mb"]),
+                    "cpu_pct": _number(row.get("cpu_pct") or 0.0),
                 })
             except (KeyError, TypeError, ValueError):
                 continue
@@ -83,11 +109,15 @@ def parse_gpu_csv(text: str) -> list:
         if len(parts) < 3:
             continue
         try:
-            gpu.append({"pid": int(parts[0]),
-                        "name": parts[1][:80],
-                        "vram_mb": float(parts[2])})
+            pid = int(parts[0])
         except ValueError:
             continue
+        try:
+            vram = _number(parts[2])
+        except ValueError:
+            vram = None   # "[N/A]" - the process is still worth showing
+        name = parts[1].replace("\\", "/").rsplit("/", 1)[-1]
+        gpu.append({"pid": pid, "name": name[:80], "vram_mb": vram})
     return gpu
 
 
@@ -110,7 +140,7 @@ class ProcessMonitor:
             try:
                 text = _run(["powershell", "-NoProfile", "-Command",
                              _PS_SCRIPT], timeout=15.0)
-                result["processes"] = parse_process_csv(text)[:limit]
+                result["processes"] = parse_process_csv(text)
             except (OSError, subprocess.SubprocessError) as exc:
                 self._print("[processes] powershell failed: %s" % exc)
             try:
@@ -121,9 +151,16 @@ class ProcessMonitor:
                 result["gpu"] = parse_gpu_csv(gpu_text)
             except (OSError, subprocess.SubprocessError):
                 result["gpu"] = []   # no NVIDIA tooling: not an error
+            if not any(g["vram_mb"] is not None for g in result["gpu"]):
+                try:
+                    better = parse_gpu_csv(_run(
+                        ["powershell", "-NoProfile", "-Command",
+                         _GPU_SCRIPT], timeout=15.0))
+                except (OSError, subprocess.SubprocessError):
+                    better = []
+                result["gpu"] = better or result["gpu"]
         self._cache = (now, result)
-        result["processes"] = result["processes"][:limit]
-        return result
+        return dict(result, processes=result["processes"][:limit])
 
     def end(self, pid) -> dict:
         """End one process (the app confirms first). Windows: taskkill."""

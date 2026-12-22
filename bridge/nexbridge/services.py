@@ -310,7 +310,9 @@ class ServiceManager:
         table: dict[int, int] = {}
         for line in out.splitlines():
             parts = line.split()
-            if len(parts) >= 5 and parts[3].upper().startswith("LISTEN"):
+            # A listener's far end is always port 0; the state word itself is
+            # translated on non-English Windows.
+            if len(parts) >= 5 and parts[2].endswith(":0"):
                 port_s = parts[1].rsplit(":", 1)[-1]
                 if port_s.isdigit():
                     try:
@@ -331,6 +333,7 @@ class ServiceManager:
         if os.name == "nt":
             _, all_pids = self._process_table()
             return pid in all_pids
+        self._reap(pid)
         try:
             os.kill(pid, 0)
             return True
@@ -745,13 +748,17 @@ class ServiceManager:
             # Graceful first (tree kill), then force.
             self._run("taskkill /PID %d /T" % pid if os.name == "nt"
                       else "kill %d" % pid, timeout=10)
-            gone = self._wait_until(
-                lambda: not self._running(defn), 6.0)
+            # "Gone" means the process too: a service that is still loading
+            # has no open port yet, but it is very much alive.
+            def stopped() -> bool:
+                self._proc_table = None
+                return not self._running(defn) and not self.pid_alive(pid)
+            gone = self._wait_until(stopped, 6.0)
             if not gone:
                 self._run(("taskkill /F /PID %d /T" % pid) if os.name == "nt"
                           else "kill -9 %d" % pid, timeout=10)
-                gone = self._wait_until(
-                    lambda: not self._running(defn), 5.0)
+                self._reap(pid)
+                gone = self._wait_until(stopped, 5.0)
         elif defn.process or defn.port:
             gone = self._wait_until(lambda: not self._running(defn), 2.0)
         else:
@@ -763,6 +770,16 @@ class ServiceManager:
             self._printer("[services] stop %s (%s)"
                           % (defn.id, "gone" if gone else "still up"))
         return gone
+
+    @staticmethod
+    def _reap(pid: int) -> None:
+        """POSIX only: collect our own dead child so it stops counting as
+        alive."""
+        if os.name != "nt":
+            try:
+                os.waitpid(pid, os.WNOHANG)
+            except OSError:
+                pass
 
     def stop(self, service_id: str) -> dict:
         defn = self._find(service_id)

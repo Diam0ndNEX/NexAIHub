@@ -21,6 +21,7 @@ class KeepAwake:
         self._active: bool = False
         self._lock = threading.Lock()
         self._stop = threading.Event()
+        self._wake = threading.Event()
         self._thread = threading.Thread(target=self._loop, name="nex-keepawake",
                                         daemon=True)
 
@@ -31,6 +32,7 @@ class KeepAwake:
 
     def set_enabled(self, enabled: bool) -> None:
         self._config(enabled)
+        self._wake.set()
 
     def enabled(self) -> bool:
         return bool(self._config(None))
@@ -39,32 +41,41 @@ class KeepAwake:
         """Job-driven activation, independent of the client-touch rule."""
         with self._lock:
             self._job_active = active
-            if active:
-                self._active = True
-            elif (time.time() - self._last_seen) >= 120.0:
-                self._active = False
-            self._apply(self._active)
+            self._active = self._wanted()
+        self._wake.set()
+
+    def _wanted(self) -> bool:
+        """A running job always counts; a recent client only counts
+        while the owner's switch is on."""
+        if self._job_active:
+            return True
+        return self.enabled() and (time.time() - self._last_seen) < 120.0
 
     def start(self) -> None:
         self._thread.start()
 
     def stop(self) -> None:
         self._stop.set()
+        self._wake.set()
 
     def is_active(self) -> bool:
         with self._lock:
             return self._active
 
+    def tick(self) -> bool:
+        with self._lock:
+            self._active = self._wanted()
+            return self._active
+
     def _loop(self) -> None:
-        while not self._stop.wait(30):
-            now = time.time()
-            client_active = (now - self._last_seen) < 120.0
-            with self._lock:
-                if client_active and not self._job_active:
-                    self._active = True
-                elif not client_active and not self._job_active:
-                    self._active = False
-                self._apply(self._active)
+        # SetThreadExecutionState belongs to the calling thread, so only
+        # this thread ever calls it. Before 4.0 the chat worker set it on
+        # its own thread and nothing could clear it again.
+        while not self._stop.is_set():
+            self._apply(self.tick())
+            self._wake.wait(15)
+            self._wake.clear()
+        self._apply(False)
 
     def _apply(self, active: bool) -> None:
         if os.name != "nt":

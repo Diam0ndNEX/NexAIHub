@@ -15,6 +15,8 @@ import json
 import os
 import queue
 import re
+import secrets
+import shutil
 import subprocess
 import sys
 import threading
@@ -40,12 +42,16 @@ from .processes import ProcessMonitor
 from .ntfy import NtfyClient
 from .ratelimit import RateLimiter
 from .scheduler import Scheduler
+from .insights import Timeline, Usage, checkup
+from .quick import clipboard_get, clipboard_set, has_desktop, run_quick
 from .services import (ServiceConflict, ServiceManager,
                        load_definitions)
 from .speedtest import SpeedTester, parse_hhmm
+from .stack import Stack, StackBusy
 from .store import Store
 from .sysinfo import Sampler
 from .termjobs import TerminalJobs
+from .update import Updater
 from .watchdog import Watchdog
 
 
@@ -70,7 +76,9 @@ class Bridge:
     """Everything the handlers need; owns lifecycle of the worker threads."""
 
     def __init__(self, cfg: dict, store: Store, fake: bool, data_dir: str,
-                 cfg_dir: str):
+                 cfg_dir: str, data_dir_arg: str | None = None):
+        # The --data-dir the bridge was started with; None = repo layout.
+        self.data_dir_arg = data_dir_arg
         self.cfg = cfg
         self.store = store
         self.fake = fake
@@ -79,7 +87,9 @@ class Bridge:
         self.started_at = time.time()
         self.last_client_seen = 0.0
         self.engine = make_engine(cfg, fake=fake)
-        self.sampler = Sampler()
+        self.timeline = Timeline(os.path.join(data_dir, "timeline.json"))
+        self.usage = Usage(os.path.join(data_dir, "usage.json"))
+        self.sampler = Sampler(on_sample=self.usage.add_sample)
         self.netinfo = NetInfo()
         self.jobs = JobManager(self.engine, store=store)
         # M17: flush every line - with stdout redirected to bridge.log,
@@ -100,7 +110,8 @@ class Bridge:
         # "Start Basalt.bat" started Basalt. The log tail stays as the
         # fallback for servers without /metrics.
         self.speed = SpeedMonitor(self._speed_log_path,
-                                  metrics_url_provider=self._speed_metrics_url)
+                                  metrics_url_provider=self._speed_metrics_url,
+                                  on_entries=self.usage.add_requests)
         # M21 bug 3: whether the before-login scheduled task exists is
         # checked with schtasks and cached (it changes rarely).
         self._startup_task_cache: tuple[float, bool] | None = None
@@ -136,7 +147,15 @@ class Bridge:
         self.watchdog._save = self._save_cfg
         # Every alert-worthy event goes through the hub; this observer
         # forwards them to ntfy when it is enabled (off by default).
-        self.events.add_observer(self._ntfy_alert)
+        # On its own thread: ntfy.sh being slow must not hold up the
+        # watcher or the live stream.
+        self.events.add_observer(lambda event_type, payload: threading.Thread(
+            target=self._ntfy_alert, args=(event_type, payload),
+            daemon=True).start())
+        self.events.add_observer(self.timeline.on_event)
+        self.stack = Stack(cfg, self.services, self._stack_action,
+                           save_cfg=self._save_cfg, note=self.timeline.add)
+        self.updater = Updater(project_root())
         self._command_history: deque = deque(maxlen=50)
         self._pin_timer = None
         self._exiting = False
@@ -151,14 +170,25 @@ class Bridge:
         except OSError:
             pass
 
-    def _watchdog_restart(self, service_id: str) -> None:
+    def _watchdog_restart(self, service_id: str) -> bool:
         """The watchdog's restart callback: start the stopped service."""
-        self.services.action(service_id, "start")
-        self._print("[watchdog] started %s" % service_id)
+        result = self.services.action(service_id, "start")
+        self._print("[watchdog] start %s -> %s"
+                    % (service_id, "ok" if result.get("ok") else "failed"))
+        return bool(result.get("ok"))
+
+    def _stack_action(self, service_id: str, action: str) -> dict:
+        """One service action the watchdog knows about."""
+        self.watchdog.begin_action(service_id)
+        try:
+            return self.services.action(service_id, action)
+        finally:
+            self.watchdog.end_action(service_id, action)
 
     def _keepawake_enabled(self, value=None) -> bool:
         if value is not None:
             self.cfg["keep_awake_when_connected"] = bool(value)
+            self._save_cfg()
         return bool(self.cfg.get("keep_awake_when_connected"))
 
     def keepawake_state(self) -> dict:
@@ -361,6 +391,8 @@ class Bridge:
             "commands_editable": self.commands_editable(),
             # M21 bug 3: whether this bridge copy starts before login.
             "startup": self.startup_info(),
+            # 4.0: lock/volume/clipboard need the signed-in desktop.
+            "desktop": has_desktop(),
         }
 
     def system(self) -> dict:
@@ -412,15 +444,22 @@ class Bridge:
                        stop_conflicts: bool = False) -> dict:
         if service_id == _BRIDGE_SERVICE_ID:
             return self._bridge_self_action(action)
+        self.watchdog.begin_action(service_id)
         try:
+            if stop_conflicts:
+                # The services that make room were stopped on purpose too.
+                target = self.services._find(service_id)
+                for other in self.services._conflicts_for(target):
+                    self.watchdog.note_user_action(other.id)
             result = self.services.action(service_id, action,
                                           stop_conflicts=stop_conflicts)
         except KeyError:
             raise ApiError(404, "not_found",
                            "no such service: %s" % service_id)
-        # M21 phase 3: the owner just acted — the watchdog must not
-        # read the resulting state change as a crash.
-        self.watchdog.note_user_action(service_id)
+        finally:
+            self.watchdog.end_action(service_id, action)
+        name = (result.get("service") or {}).get("name") or service_id
+        self.timeline.add("phone", "You asked to %s %s" % (action, name))
         return result
 
     def _bridge_self_action(self, action: str) -> dict:
@@ -458,9 +497,13 @@ class Bridge:
                     continue
                 extra.append(arg)
             ps_parts = ["-Port", str(int(self.cfg.get("port", 8765)))]
-            if self.data_dir:
+            # Only what was passed in: naming the default folder here made the
+            # new copy read bridge/data/config.json, so services, commands and
+            # the terminal switch were gone after a restart from the phone.
+            if self.data_dir_arg:
                 ps_parts += ["-DataDir",
-                             "'%s'" % self.data_dir.replace("'", "''")]
+                             "'%s'" % self.data_dir_arg.replace(
+                                 "'", "''")]
             if extra:
                 ps_parts += ["-ExtraArgs",
                              "'%s'" % " ".join(extra).replace("'", "''")]
@@ -471,7 +514,7 @@ class Bridge:
                               "-ExecutionPolicy", "Bypass", "-Command",
                               command]
             else:
-                spawn_argv = [sys.executable] + [
+                spawn_argv = [sys.executable, os.path.abspath(sys.argv[0])] + [
                     arg for arg in sys.argv[1:] if arg != "--print-token"]
             kwargs: dict = {"stdout": subprocess.DEVNULL,
                             "stderr": subprocess.STDOUT}
@@ -527,6 +570,9 @@ class Bridge:
                 pass
         self._print("[command] %s (%s) running" % (defn["id"], defn["name"]))
         result = run_shell(defn["command"], cwd=defn["cwd"], timeout=timeout)
+        self.timeline.add("command", "Ran %s%s" % (
+            defn["name"], "" if result["ok"] else " - it failed"),
+            "good" if result["ok"] else "bad")
         self._print("[command] %s -> exit %s (%.1fs)%s"
                     % (defn["id"], result["exit_code"], result["seconds"],
                        " TIMED OUT" if result["timed_out"] else ""))
@@ -564,7 +610,14 @@ class Bridge:
             delay_s = int(delay_s) if delay_s is not None else 0
         except (TypeError, ValueError):
             delay_s = 0
-        return run_power(action, delay_s, dry_run=bool(body.get("dry_run")))
+        dry_run = bool(body.get("dry_run"))
+        result = run_power(action, delay_s, dry_run=dry_run)
+        if result.get("ok") and not dry_run:
+            self.timeline.add("power", {"sleep": "Sleep",
+                                        "restart": "Restart",
+                                        "shutdown": "Shutdown"}[action]
+                              + " from your phone", "warn")
+        return result
 
     def power_cancel(self, body: dict) -> dict:
         if not isinstance(body, dict):
@@ -753,12 +806,26 @@ class Bridge:
         present must be a list. services.json and commands.json are
         re-read per request; the scheduler reloads without a restart.
         """
+        if isinstance(body.get("services"), list) \
+                or isinstance(body.get("commands"), list):
+            # Both carry command lines, so a backup is a command editor.
+            self._require_commands_editable()
+        for key in ("services", "commands", "schedules"):
+            items = body.get(key)
+            if items is not None and (
+                    not isinstance(items, list)
+                    or not all(isinstance(i, dict) and i.get("id")
+                               for i in items)):
+                raise ApiError(400, "bad_request",
+                               "%s in this file is damaged" % key)
         written: dict[str, int] = {}
         for key in ("services", "commands"):
             items = body.get(key)
             if not isinstance(items, list):
                 continue
             path = os.path.join(self.cfg_dir, "%s.json" % key)
+            if os.path.isfile(path):
+                shutil.copyfile(path, path + ".bak")   # one step back
             tmp = path + ".tmp"
             with open(tmp, "w", encoding="utf-8") as handle:
                 json.dump({key: items}, handle, indent=2,
@@ -874,6 +941,10 @@ class Bridge:
             self.ntfy.send("Nex AI watchdog",
                            str(payload.get("message") or "")[:300],
                            priority="high", tags="dog,warning")
+        elif event_type == "alert":
+            self.ntfy.send("Nex AI alert",
+                           str(payload.get("message") or "")[:300],
+                           priority="high", tags="warning")
         elif event_type == "ram_low":
             available = payload.get("ram_available_mb")
             if isinstance(available, (int, float)):
@@ -901,7 +972,67 @@ class Bridge:
     def process_end(self, body: dict) -> dict:
         if not isinstance(body, dict):
             raise ApiError(400, "bad_request", "body must be an object")
-        return self.processes.end(body.get("pid"))
+        # Ending a watched service from the list is the owner's doing.
+        for card in self.services.list_public().get("services", []):
+            if card.get("pid") and card["pid"] == body.get("pid"):
+                self.watchdog.note_user_action(str(card.get("id")))
+        result = self.processes.end(body.get("pid"))
+        if result.get("ok"):
+            self.timeline.add("phone", "You ended process %s"
+                              % body.get("pid"), "warn")
+        return result
+
+    # ------------------------------------------------------- 4.0: stack
+
+    def stack_run(self, action: str) -> dict:
+        try:
+            return self.stack.run(action)
+        except StackBusy as exc:
+            raise ApiError(409, "busy", str(exc))
+        except ValueError as exc:
+            raise ApiError(400, "bad_request", str(exc))
+
+    def stack_select(self, body: dict) -> dict:
+        try:
+            return self.stack.select(body.get("services"))
+        except ValueError as exc:
+            raise ApiError(400, "bad_request", str(exc))
+
+    # ---------------------------------------------- 4.0: checkup, usage
+
+    def checkup(self) -> dict:
+        speed = self.speedtest.state()
+        sample = self.sampler.latest() or {}
+        return {"t": time.time(), "checks": checkup(
+            cards=self.services_list()["services"], sample=sample,
+            stack_ids=self.stack.selected(), slowdown=speed.get("slowdown"),
+            issues=self.issues(), uptime_s=system_uptime_s(),
+            startup=self.startup_info(), disk=sample.get("disk"))}
+
+    # ------------------------------------------- 4.0: update from GitHub
+
+    def update_apply(self) -> dict:
+        result = self.updater.apply()
+        if result.get("updated"):
+            self.timeline.add("update", result["message"], "good")
+            self._bridge_self_action("restart")
+            result["restarting"] = True
+        return result
+
+    # ----------------------------------------- 4.0: laptop quick actions
+
+    def quick(self, body: dict) -> dict:
+        try:
+            return run_quick(str(body.get("action") or ""),
+                             dry_run=bool(body.get("dry_run")))
+        except ValueError as exc:
+            raise ApiError(400, "bad_request", str(exc))
+
+    def clipboard_write(self, body: dict) -> dict:
+        text = body.get("text")
+        if not isinstance(text, str) or not text:
+            raise ApiError(400, "bad_request", "text is required")
+        return clipboard_set(text)
 
     # ---------------------------------------- M21 phase 3: security
 
@@ -939,10 +1070,23 @@ class Bridge:
         new_token, removed = self.store.rotate_tokens(
             str(current_token or ""))
         self.store.flush_pairings()
+        # The laptop's own token opens the same doors, so it goes too. The
+        # scripts read it from config.json each time.
+        self.cfg["token"] = secrets.token_urlsafe(32)
+        self._save_cfg()
         return {"ok": True, "token": new_token, "removed": removed,
                 "message": ("token rotated — %d other device(s) were "
                             "signed out; they pair again with a new "
                             "PIN, this phone keeps working" % removed)}
+
+    def security_invite(self, body: dict) -> dict:
+        """POST /v1/security/invite: a separate token for another device,
+        shown as a QR code. It appears in the device list, so it can be
+        removed on its own."""
+        name = str(body.get("name") or "").strip()[:80] or "New device"
+        token = self.store.issue_token(name, "", 365)
+        self.timeline.add("security", "Added a device: %s" % name, "warn")
+        return {"token": token, "name": self.cfg.get("device_name", "")}
 
     # ----------------------------------------------------------- chat jobs
 
@@ -999,6 +1143,7 @@ class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     # The token the current request presented (set by authorized()).
     _presented_token: str = ""
+    _body_read: bool = False
 
     def setup(self) -> None:
         super().setup()
@@ -1046,6 +1191,7 @@ class Handler(BaseHTTPRequestHandler):
         if length > _MAX_BODY_BYTES:
             raise ApiError(413, "too_large", "body larger than 25 MB")
         raw = self.rfile.read(length) if length else b""
+        self._body_read = True
         if not raw:
             return {}
         try:
@@ -1067,8 +1213,17 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(data)))
         self.send_header("X-Nex-Bridge", VERSION)
+        if self._body_pending():
+            # Refused before the body was read. Its bytes would be taken for
+            # the next request on this connection, so close it.
+            self.send_header("Connection", "close")
+            self.close_connection = True
         self.end_headers()
         self.wfile.write(data)
+
+    def _body_pending(self) -> bool:
+        return (not self._body_read
+                and str(self.headers.get("Content-Length") or "0") != "0")
 
     def reply_error(self, status: int, code: str, message: str = "",
                     extra: dict | None = None) -> None:
@@ -1113,6 +1268,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def _dispatch(self, method: str, head: bool = False) -> None:
         bridge = self.bridge
+        self._body_read = False
         path = self.path.split("?", 1)[0]
         bridge.last_client_seen = time.time()
         bridge.keepawake.touch()
@@ -1318,6 +1474,44 @@ class Handler(BaseHTTPRequestHandler):
         elif method == "POST" and path == "/v1/security/rotate":
             self.send_json(200, bridge.security_rotate(
                 self._presented_token or ""))
+        elif method == "POST" and path == "/v1/security/invite":
+            self.send_json(201, bridge.security_invite(self.read_body()))
+        # ------------------------------------------------- 4.0
+        elif method == "GET" and path == "/v1/stack":
+            self.send_json(200, bridge.stack.state())
+        elif method == "POST" and path in ("/v1/stack/start",
+                                           "/v1/stack/stop"):
+            self.read_body()
+            self.send_json(202, bridge.stack_run(path.rsplit("/", 1)[-1]))
+        elif method == "POST" and path == "/v1/stack/cancel":
+            self.read_body()
+            self.send_json(200, bridge.stack.cancel())
+        elif method == "POST" and path == "/v1/stack/services":
+            self.send_json(200, bridge.stack_select(self.read_body()))
+        elif method == "GET" and path == "/v1/timeline":
+            try:
+                limit = max(1, min(500, int(query.get("limit", "100"))))
+            except ValueError:
+                limit = 100
+            self.send_json(200, {"events": bridge.timeline.recent(limit)})
+        elif method == "DELETE" and path == "/v1/timeline":
+            bridge.timeline.clear()
+            self.send_json(200, {"ok": True})
+        elif method == "GET" and path == "/v1/usage":
+            self.send_json(200, bridge.usage.public())
+        elif method == "GET" and path == "/v1/checkup":
+            self.send_json(200, bridge.checkup())
+        elif method == "GET" and path == "/v1/update":
+            self.send_json(200, bridge.updater.check())
+        elif method == "POST" and path == "/v1/update":
+            self.read_body()
+            self.send_json(200, bridge.update_apply())
+        elif method == "POST" and path == "/v1/quick":
+            self.send_json(200, bridge.quick(self.read_body()))
+        elif method == "GET" and path == "/v1/clipboard":
+            self.send_json(200, clipboard_get())
+        elif method == "POST" and path == "/v1/clipboard":
+            self.send_json(200, bridge.clipboard_write(self.read_body()))
         # --------------------------------------- model speed (M19)
         elif method == "GET" and path == "/v1/model/speed":
             self.send_json(200, {
@@ -1392,10 +1586,13 @@ class Handler(BaseHTTPRequestHandler):
     def _route_pair(self, bridge: Bridge) -> None:
         body = self.read_body()
         result = bridge.pair(body, self.client_ip())
-        hosts = ",".join(a["host"] for a in result["addresses"][:2])
-        url = ("nexai://pair?name=%s&port=%d&token=%s&hosts=%s"
-               % (result["name"], result["port"], result["token"], hosts))
-        print(url, flush=True)
+        # Never the token: this goes to bridge.log, and the app shows that
+        # log to every paired device.
+        print("[pair] a new device was paired: %s"
+              % (str(body.get("device") or "unnamed")[:80]), flush=True)
+        bridge.timeline.add("security", "Paired a new device: %s"
+                            % (str(body.get("device") or "unnamed")[:80]),
+                            "warn")
         self.send_json(200, result)
 
     def _route_job(self, bridge: Bridge, query: dict, rest: str) -> None:
@@ -1454,7 +1651,7 @@ def run(port: int | None = None, data_dir: str | None = None,
 
     store = Store(data_directory)
     bridge = Bridge(cfg, store, fake=fake_llm, data_dir=data_directory,
-                    cfg_dir=cfg_dir)
+                    cfg_dir=cfg_dir, data_dir_arg=data_dir)
     bridge.start()
 
     httpd = _make_server(str(cfg.get("bind_host", "127.0.0.1")),

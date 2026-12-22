@@ -38,6 +38,10 @@ def check(name: str, ok: bool, detail: str = "") -> None:
         FAILURES.append(name)
 
 
+# A command that just waits, for the shell each platform really uses.
+SLEEP_30 = "Start-Sleep -Seconds 30" if os.name == "nt" else "sleep 30"
+
+
 def free_port() -> int:
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
@@ -848,7 +852,7 @@ def m21_unit_tests() -> None:
     check("termjob: offsets return nothing new when caught up",
           job.output(out["total"])["output"] == "")
     check("termjob: unknown id is None", tj.get("zzz") is None)
-    slow = tj.submit("ping -n 30 127.0.0.1 >nul", 60)
+    slow = tj.submit(SLEEP_30, 60)
     time.sleep(1.0)
     check("termjob: cancel stops a running command", slow.cancel() is True)
     for _ in range(40):
@@ -1249,6 +1253,363 @@ def start_bridge(proc_args: list) -> subprocess.Popen:
         encoding="utf-8", errors="replace")
 
 
+def v4_unit_tests() -> None:
+    """4.0: the review's bugs stay fixed, plus the new modules."""
+    sys.path.insert(0, "bridge")
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    from nexbridge import config, server, stack, upstream
+    from nexbridge.insights import Timeline, Usage, checkup, describe_event
+    from nexbridge.keepawake import KeepAwake
+    from nexbridge.processes import parse_gpu_csv, parse_process_csv
+    from nexbridge.scheduler import Scheduler
+    from nexbridge.update import Updater
+    from nexbridge.watchdog import Watchdog
+
+    tmp = tempfile.mkdtemp(prefix="nexai-v4-")
+    atexit.register(shutil.rmtree, tmp, True)
+
+    # --- "Restart bridge" keeps the config it was started with -----------
+    class _B:
+        cfg = {"port": 8765}
+        data_dir = config.default_data_dir()
+        data_dir_arg = None
+
+        def _self_exit(self, **kwargs):
+            pass
+    captured = []
+    real_popen, real_name = subprocess.Popen, os.name
+    subprocess.Popen = lambda argv, **kw: captured.append(argv)
+    os.name = "nt"
+    try:
+        server.Bridge._bridge_self_action(_B(), "restart")
+    finally:
+        subprocess.Popen, os.name = real_popen, real_name
+    check("4.0 restart: the default data folder is not passed as -DataDir",
+          "-DataDir" not in captured[0][-1], captured[0][-1])
+
+    # --- watchdog: an owner stop holds until the service runs again -------
+    up = {"on": True}
+    restarts = []
+    cfg = {"watchdog_enabled": True, "watchdog_services": {
+        "basalt": {"enabled": True, "max_restarts_per_hour": 5}}}
+    dog = Watchdog(cfg, lambda: [{"id": "basalt", "running": up["on"]}],
+                   lambda sid: restarts.append(sid))
+    dog.tick()
+    dog.begin_action("basalt")
+    up["on"] = False
+    dog.tick()
+    dog.end_action("basalt", "stop")
+    dog.tick()
+    dog.tick()
+    check("4.0 watchdog: an owner stop is never undone", restarts == [],
+          str(restarts))
+    up["on"] = True
+    dog.tick()
+    up["on"] = False
+    dog.tick()
+    check("4.0 watchdog: a later crash is still caught",
+          restarts == ["basalt"], str(restarts))
+    events = []
+
+    class _Hub:
+        def publish(self, kind, payload):
+            events.append((kind, payload))
+    hot = Watchdog({"watchdog_enabled": True}, lambda: [], lambda s: None,
+                   ram_provider=lambda: {"gpu": {"temp_c": 91},
+                                         "disk": {"free_gb": 3}}, hub=_Hub())
+    hot.tick()
+    hot.tick()
+    check("4.0 watchdog: heat and disk alert once each",
+          [e[1]["kind"] for e in events] == ["temperature", "disk"],
+          str(events))
+
+    # --- keep-awake ---------------------------------------------------------
+    switch = {"on": False}
+
+    def keep(value=None):
+        if value is not None:
+            switch["on"] = value
+        return switch["on"]
+    awake = KeepAwake(keep)
+    awake.touch()
+    check("4.0 keep-awake: off means off", awake.tick() is False)
+    awake.force_active(True)
+    check("4.0 keep-awake: a running reply keeps it awake", awake.tick())
+    awake.force_active(False)
+    check("4.0 keep-awake: released after the reply", not awake.tick())
+    awake.set_enabled(True)
+    check("4.0 keep-awake: on + recent client", awake.tick())
+
+    # --- one request per message, pauses do not cut a reply --------------
+    hits = []
+
+    class _Slow(BaseHTTPRequestHandler):
+        def do_POST(self):
+            hits.append(1)
+            self.rfile.read(int(self.headers["Content-Length"]))
+            time.sleep(0.8)
+            self.send_response(200)
+            self.end_headers()
+            for word in ("one", "two"):
+                self.wfile.write(b'data: {"choices":[{"delta":{"content":"'
+                                 + word.encode() + b'"}}]}\n\n')
+                self.wfile.flush()
+                time.sleep(0.8)
+            self.wfile.write(b"data: [DONE]\n\n")
+
+        def log_message(self, *args):
+            pass
+    slow = ThreadingHTTPServer(("127.0.0.1", 0), _Slow)
+    threading.Thread(target=slow.serve_forever, daemon=True).start()
+
+    def request():
+        return urllib.request.Request(
+            "http://127.0.0.1:%d/v1/chat" % slow.server_port, data=b"{}")
+    text = "".join(c["c"] or "" for c in upstream.stream_sse(
+        upstream.open_sse_stream(request())))
+    check("4.0 stream: a slow model gets one request and is read to the end",
+          text == "onetwo" and len(hits) == 1, "%r %d" % (text, len(hits)))
+    began = time.time()
+    list(upstream.stream_sse(upstream.open_sse_stream(request()),
+                             lambda: True))
+    check("4.0 stream: cancel is quick", time.time() - began < 0.7)
+    slow.shutdown()
+    try:
+        list(upstream.stream_sse(upstream.open_sse_stream(
+            urllib.request.Request("http://127.0.0.1:%d/" % free_port(),
+                                   data=b"{}"))))
+        check("4.0 stream: a dead server is reported", False)
+    except upstream.LmUnreachable:
+        check("4.0 stream: a dead server is reported", True)
+
+    # --- parsing on a German laptop with a laptop GPU --------------------
+    rows = parse_process_csv('"id","name","ram_mb","cpu_pct"\n'
+                             '"42","basalt","8123,4","12,5"\n')
+    check("4.0 processes: comma decimals", rows and rows[0]["ram_mb"] == 8123.4,
+          str(rows))
+    gpu = parse_gpu_csv("25508, C:\\x\\basalt.exe, [N/A]")
+    check("4.0 processes: [N/A] memory still lists the process",
+          gpu == [{"pid": 25508, "name": "basalt.exe", "vram_mb": None}],
+          str(gpu))
+
+    # --- an old backup's schedules wait for their time -------------------
+    with open(os.path.join(tmp, "schedules.json"), "w") as fh:
+        json.dump({"schedules": [
+            {"id": "a", "command_id": "x", "mode": "daily", "at": "03:00",
+             "enabled": True, "next_run": 1},
+            {"id": "b", "command_id": "x", "mode": "interval",
+             "every_minutes": 5, "enabled": True, "last_run": 1}]}, fh)
+    sched = Scheduler(tmp, command_provider=lambda: [])
+    sched.reload()
+    check("4.0 import: old schedules do not fire at once",
+          all(s["next_run"] > time.time() + 1 for s in sched._schedules),
+          str(sched._schedules))
+
+    # --- stack -------------------------------------------------------------
+    class _Def:
+        def __init__(self, sid, port=None, controllable=True):
+            self.id, self.name, self.port = sid, sid.title(), port
+            self.controllable = controllable
+
+    class _Services:
+        def __init__(self):
+            self.defs = [_Def("basalt", 8080), _Def("llama", 8080),
+                         _Def("gateway"), _Def("tailscale",
+                                               controllable=False)]
+            self.states = {}
+
+        def definitions(self):
+            return self.defs, None
+
+        def list_public(self):
+            return {"services": [
+                {"id": d.id, "state": self.states.get(d.id, "stopped")}
+                for d in self.defs]}
+    services = _Services()
+    order = []
+
+    def act(sid, action):
+        order.append((action, sid))
+        services.states[sid] = "ready" if action == "start" else "stopped"
+        if sid == "gateway" and action == "start":
+            services.states[sid] = "crashed"
+        return {"ok": True, "was_running": True}
+    st = stack.Stack({}, services, act, poll_s=0.01, ready_wait_s=1)
+    check("4.0 stack: one service per port, status-only left out",
+          st.selected() == ["basalt", "gateway"], str(st.selected()))
+    done = st.run("start", wait=True)
+    check("4.0 stack: runs in order and names what failed",
+          order == [("start", "basalt"), ("start", "gateway")]
+          and [s["state"] for s in done["steps"]] == ["done", "failed"]
+          and done["ok"] is False, str(done["steps"]))
+    order.clear()
+    done = st.run("stop", wait=True)
+    check("4.0 stack: stops in reverse",
+          order == [("stop", "gateway"), ("stop", "basalt")] and done["ok"])
+    try:
+        st.select(["basalt", "llama"])
+        check("4.0 stack: refuses two services on one port", False)
+    except ValueError:
+        check("4.0 stack: refuses two services on one port", True)
+
+    # --- timeline + usage ------------------------------------------------
+    line = Timeline(os.path.join(tmp, "timeline.json"))
+    line.on_event("service_state", {"name": "Basalt", "running": False,
+                                    "state": "crashed"})
+    line.on_event("snapshot", {})
+    again = Timeline(os.path.join(tmp, "timeline.json"))
+    check("4.0 timeline: survives a restart",
+          [(e["text"], e["level"]) for e in again.recent()]
+          == [("Basalt crashed", "bad")], str(again.recent()))
+    check("4.0 timeline: every alert type has words", all(
+        describe_event(k, p) for k, p in (
+            ("battery", {"why": "low_battery", "percent": 9.6}),
+            ("schedule_run", {"command_name": "x", "ok": False}),
+            ("ram_low", {"ram_available_mb": 500}),
+            ("alert", {"kind": "disk", "message": "m"}))))
+    usage = Usage(os.path.join(tmp, "usage.json"))
+    now = time.time()
+    entry = {"t": now, "prompt_tokens": 100, "output_tokens": 50,
+             "tg_tps": 60.0}
+    usage.add_requests([entry])
+    usage = Usage(os.path.join(tmp, "usage.json"))
+    usage.add_requests([entry])
+    usage.add_sample({"t": now, "gpu": {"power_w": 90}})
+    usage.add_sample({"t": now + 20, "gpu": {"power_w": 90}})
+    today = usage.public()["days"][-1]
+    check("4.0 usage: counted once, energy added up",
+          today["requests"] == 1 and today["output_tokens"] == 50
+          and today["avg_tps"] == 60.0 and today["gpu_wh"] == 0.5
+          and len(usage.public()["days"]) == 14, str(today))
+
+    # --- checkup ----------------------------------------------------------
+    result = checkup(
+        cards=[{"id": "basalt", "name": "Basalt", "running": True,
+                "state": "ready", "port": 8080},
+               {"id": "gateway", "name": "Gateway", "running": False,
+                "state": "stopped"}],
+        sample={"ram_available_mb": 5000, "gpu": {"temp_c": 90},
+                "battery": {"on_ac": False, "percent": 40}},
+        stack_ids=["basalt", "gateway"], slowdown=None, issues=[],
+        uptime_s=100, startup={"mode": "scheduled-task"},
+        disk={"free_gb": 200, "total_gb": 900})
+    levels = {c["id"]: c["level"] for c in result}
+    check("4.0 checkup: finds the problems, worst first",
+          levels.get("service-gateway") == "bad"
+          and levels.get("gpu-temp") == "bad" and levels.get("power") == "warn"
+          and levels.get("service-basalt") == "ok"
+          and result[0]["level"] == "bad", str(levels))
+
+    # --- update, against real git repositories -----------------------------
+    origin, clone = os.path.join(tmp, "origin"), os.path.join(tmp, "clone")
+
+    def git(where, *args):
+        subprocess.run(["git", "-C", where, "-c", "user.name=t", "-c",
+                        "user.email=t@t", *args], check=True,
+                       capture_output=True)
+
+    def commit(where, body, message):
+        folder = os.path.join(where, "bridge", "nexbridge")
+        os.makedirs(folder, exist_ok=True)
+        for name, content in (("__init__.py", ""), ("server.py", body)):
+            with open(os.path.join(folder, name), "w") as handle:
+                handle.write(content)
+        git(where, "add", "-A")
+        git(where, "commit", "-m", message)
+    os.makedirs(origin)
+    git(origin, "init", "-b", "main")
+    commit(origin, "A = 1\n", "first")
+    subprocess.run(["git", "clone", "-q", origin, clone], check=True,
+                   capture_output=True)
+    updater = Updater(clone)
+    check("4.0 update: up to date", updater.check()["behind"] == 0
+          and updater.apply()["updated"] is False)
+    commit(origin, "A = 2\n", "second")
+    seen = updater.check()
+    check("4.0 update: lists what is new",
+          [c["subject"] for c in seen["commits"]] == ["second"], str(seen))
+    check("4.0 update: applies it", updater.apply()["updated"] is True)
+    commit(origin, "this is not python\n", "broken")
+    broken = updater.apply()
+    check("4.0 update: a version that does not start is taken back",
+          broken["ok"] is False and updater.check()["behind"] == 1,
+          str(broken))
+    with open(os.path.join(clone, "bridge", "nexbridge", "server.py"),
+              "a") as fh:
+        fh.write("# local edit\n")
+    check("4.0 update: never runs over local changes",
+          "uncommitted" in updater.apply()["message"])
+
+
+def v4_http_tests(token: str) -> None:
+    """4.0 routes over real HTTP. Runs with the terminal switched on."""
+    code, state = call("GET", "/v1/stack", token)
+    check("GET /v1/stack", code == 200 and state["running"] is False
+          and [s["id"] for s in state["services"] if s["included"]]
+          == ["fake1"], str(state)[:300])
+    code, _ = call("POST", "/v1/stack/services", token,
+                   {"services": ["fake1", "fake2"]})
+    check("stack: two services on one port -> 400", code == 400)
+
+    def settle():
+        latest = {}
+        for _ in range(80):
+            latest = call("GET", "/v1/stack", token)[1]
+            if not latest["running"]:
+                break
+            time.sleep(0.25)
+        return latest
+    code, _ = call("POST", "/v1/stack/start", token, {}, timeout=20)
+    done = settle()
+    check("stack start brings the service up", code == 202
+          and done["ok"] is True, str(done["steps"]))
+    code, _ = call("POST", "/v1/stack/stop", token, {}, timeout=20)
+    done = settle()
+    check("stack stop takes it down", done["ok"] is True, str(done["steps"]))
+    code, line = call("GET", "/v1/timeline", token)
+    check("GET /v1/timeline has the stack run", code == 200 and any(
+        "everything" in e["text"] for e in line["events"]),
+        str(line)[:300])
+    code, used = call("GET", "/v1/usage", token)
+    check("GET /v1/usage", code == 200 and len(used["days"]) == 14)
+    code, health = call("GET", "/v1/checkup", token, timeout=20)
+    check("GET /v1/checkup", code == 200 and any(
+        c["id"] == "stack" and c["fix"] == {"kind": "stack"}
+        for c in health["checks"]), str(health)[:300])
+    code, _ = call("POST", "/v1/quick", token, {"action": "explode"})
+    check("quick: unknown action -> 400", code == 400)
+    code, res = call("POST", "/v1/quick", token,
+                     {"action": "lock", "dry_run": True})
+    check("quick: dry run", code == 200 and res["ok"] is True)
+    code, _ = call("POST", "/v1/clipboard", token, {})
+    check("clipboard: text is required", code == 400)
+    code, invite = call("POST", "/v1/security/invite", token,
+                        {"name": "iPad"})
+    code2, _ = call("GET", "/v1/status", invite.get("token", ""))
+    _, listed = call("GET", "/v1/security/devices", token)
+    check("invite: a separate token that works and is listed",
+          code == 201 and code2 == 200 and any(
+              d["name"] == "iPad" for d in listed["devices"]),
+          str(listed)[:300])
+    code, _ = call("POST", "/v1/backup/import", token,
+                   {"commands": ["not an object"]})
+    check("import: a damaged file changes nothing", code == 400)
+    # A refused request must not leave its body on the connection.
+    with socket.create_connection(("127.0.0.1", PORT), timeout=5) as conn:
+        conn.sendall(b"POST /v1/commands HTTP/1.1\r\nHost: a\r\n"
+                     b"Content-Length: 7\r\n\r\n" + b'{"x":1}')
+        data = b""
+        while True:
+            part = conn.recv(4096)
+            if not part:
+                break
+            data += part
+    check("401 with a body closes the connection",
+          data.startswith(b"HTTP/1.1 401") and data.count(b"HTTP/1.1") == 1,
+          str(data[:200]))
+
+
 def wait_ping(proc: subprocess.Popen, lines: "queue.Queue | None" = None,
               timeout: float = 30) -> "str | bool | None":
     """Wait until /ping answers AND (when a line stream is attached) the
@@ -1293,6 +1654,7 @@ def main() -> int:
     m20_unit_tests()
     m21_unit_tests()
     m21_p3_unit_tests()
+    v4_unit_tests()
 
     # Fresh, ISOLATED data dir. It must NOT be bridge/data: that is the
     # real bridge's store dir, and its pairings.json holds the phone's
@@ -1678,14 +2040,15 @@ def main() -> int:
               status_code == 200 and "sleep" in pwr.get("actions", [])
               and isinstance(pwr.get("system_uptime_s"),
                              (int, float))
-              and pwr.get("supported") is True,
+              and pwr.get("supported") is (os.name == "nt"),
               str(pwr)[:200])
         status_code, dry = call("POST", "/v1/power", token,
                                 {"action": "restart", "delay_s": 5,
                                  "dry_run": True})
         check("power dry_run returns the command without running it",
-              status_code == 200 and dry.get("dry_run") is True
-              and dry.get("command") == "shutdown /r /t 5",
+              os.name != "nt" or (
+                  status_code == 200 and dry.get("dry_run") is True
+                  and dry.get("command") == "shutdown /r /t 5"),
               str(dry)[:200])
         status_code, badp = call("POST", "/v1/power", token,
                                  {"action": "explode"})
@@ -1693,8 +2056,9 @@ def main() -> int:
         status_code, canc = call("POST", "/v1/power/cancel", token,
                                  {"dry_run": True})
         check("power cancel dry_run",
-              status_code == 200 and canc.get("dry_run") is True
-              and canc.get("command") == "shutdown /a",
+              os.name != "nt" or (
+                  status_code == 200 and canc.get("dry_run") is True
+                  and canc.get("command") == "shutdown /a"),
               str(canc)[:200])
 
         # --- M20: schedules ------------------------------------------------
@@ -1944,7 +2308,7 @@ def main() -> int:
 
         status_code, term_to = call(
             "POST", "/v1/terminal", token,
-            {"command": "Start-Sleep -Seconds 30",
+            {"command": SLEEP_30,
              "timeout_s": 1}, timeout=30)
         check("terminal timeout -> timed_out",
               status_code == 200 and term_to.get("timed_out") is True,
@@ -1952,6 +2316,8 @@ def main() -> int:
 
         status_code, term_bad = call("POST", "/v1/terminal", token, {"command": ""})
         check("empty terminal command -> 400", status_code == 400)
+
+        v4_http_tests(token)
 
         # --- M21 phase 2: streaming terminal jobs --------------------------
         status_code, tjob = call("POST", "/v1/terminal/run", token,
@@ -1979,7 +2345,7 @@ def main() -> int:
               str(tout2)[:160])
         status_code, tslow = call(
             "POST", "/v1/terminal/run", token,
-            {"command": "ping -n 30 127.0.0.1 >nul", "timeout_s": 60})
+            {"command": SLEEP_30, "timeout_s": 60})
         tslow_id = tslow.get("job_id", "")
         time.sleep(1.0)
         status_code, tcancel = call("POST",

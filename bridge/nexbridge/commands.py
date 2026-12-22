@@ -27,6 +27,9 @@ _CREATE_NO_WINDOW = 0x08000000
 _MAX_OUTPUT_CHARS = 200_000
 _DEFAULT_TIMEOUT_S = 60
 _MAX_TIMEOUT_S = 600
+# Windows PowerShell writes the old console code page into a pipe, which
+# breaks umlauts; this switches the output to UTF-8 first.
+POWERSHELL_UTF8 = "[Console]::OutputEncoding=[Text.Encoding]::UTF8; "
 _SLUG_RUNS = re.compile(r"[^a-z0-9]+")
 
 
@@ -275,7 +278,7 @@ def run_shell(command: str, cwd: str | None = None,
     timeout = max(1.0, min(float(_MAX_TIMEOUT_S), float(timeout)))
     if powershell and os.name == "nt":
         argv: object = ["powershell", "-NoProfile", "-NonInteractive",
-                        "-Command", command]
+                        "-Command", POWERSHELL_UTF8 + command]
         shell = False
     else:
         argv = command

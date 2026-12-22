@@ -638,3 +638,71 @@ request came from.
 is the only place it exists) and every other pairing is dropped —
 those devices pair again with a new PIN. The caller's OLD token dies
 with the rotation.
+
+## 4.0 additions
+
+Every route needs the bearer token. A request refused before its body was
+read is answered with `Connection: close`.
+
+### Stack: start / stop everything
+
+`GET /v1/stack` ->
+```json
+{"running": true, "action": "start", "ok": null, "started": 0, "finished": null,
+ "steps": [{"id": "basalt", "name": "Basalt", "state": "working", "message": "loading 12 s"}],
+ "services": [{"id": "basalt", "name": "Basalt", "port": 8080, "included": true}]}
+```
+Step `state`: pending, working, done, failed, skipped. `ok` is null while
+running and before the first run.
+
+- `POST /v1/stack/start` / `/v1/stack/stop` -> 202 + the same shape; 409
+  `busy` while a run is active. Stop runs in reverse order. The bridge itself
+  is never stopped.
+- `POST /v1/stack/cancel` skips the steps that have not begun.
+- `POST /v1/stack/services {"services": ["basalt", ...]}` sets what is
+  included and the order (config key `stack_services`; `[]` = automatic). 400
+  for an unknown id or two services on one port.
+
+### Timeline, usage, checkup
+
+- `GET /v1/timeline?limit=100` -> `{"events": [{"n", "t", "kind", "level",
+  "text"}]}`, newest first, kept across restarts (max 1000). `level`: info,
+  good, warn, bad. `DELETE /v1/timeline` clears it.
+- `GET /v1/usage` -> `{"days": [{"day": "2026-12-22", "requests",
+  "prompt_tokens", "output_tokens", "gpu_wh", "avg_tps"}]}`, 14 days, today
+  last.
+- `GET /v1/checkup` -> `{"t", "checks": [{"id", "level", "title", "detail",
+  "fix"}]}`, worst first. `level`: bad, warn, ok. `fix` is null,
+  `{"kind": "service", "id", "action"}` or `{"kind": "stack"}`.
+
+### Update from GitHub
+
+- `GET /v1/update` -> `{"supported", "branch", "current", "behind",
+  "commits": [{"id", "subject", "t"}], "local_changes", "message"}`
+- `POST /v1/update` -> `{"ok", "updated", "restarting", "message"}`.
+  Fast-forward only, refuses with uncommitted changes, goes back when the new
+  code does not load, then restarts the bridge.
+
+### Laptop controls
+
+- `POST /v1/quick {"action"}`: lock, display_off, mute, volume_up,
+  volume_down, play_pause, next, previous. `dry_run: true` only validates.
+- `GET /v1/clipboard` -> `{"ok", "text", "message"}`;
+  `POST /v1/clipboard {"text"}`.
+
+These need the signed-in desktop; `/v1/status` says so in `desktop`.
+
+### Other changes
+
+- `POST /v1/security/invite {"name"}` -> 201 `{"token", "name"}`: a separate,
+  removable token for another device. Rotate now also replaces the config
+  token.
+- `/v1/system` samples carry `disk: {"free_gb", "total_gb"}`.
+- `/v1/watchdog` has `gpu_alert_c` and `disk_alert_gb`; `/v1/events` has an
+  `alert` event `{"kind", "message"}`. A service the owner stopped is left
+  alone until it runs again.
+- `/v1/backup/import` needs command editing to be on when the file carries
+  services or commands (403), keeps the old file as `.bak`, and moves run
+  times that lie in the past to the next regular time.
+- `gpu[].vram_mb` in `/v1/processes` can be null.
+- `/v1/terminal/run` runs PowerShell on Windows, like `/v1/terminal`.

@@ -141,6 +141,13 @@ class Scheduler:
         bridge restart)."""
         with self._lock:
             self._load()
+            # An old backup carries run times from the past. Without this
+            # every schedule in it fires at once - a shutdown included.
+            now = time.time()
+            for sched in self._schedules:
+                fresh = dict(sched, last_run=now)
+                sched["next_run"] = next_run_for(fresh, now)
+            self._save_locked()
 
     # ------------------------------------------------------------- thread
 
