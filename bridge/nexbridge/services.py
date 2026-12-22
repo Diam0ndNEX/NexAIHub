@@ -113,6 +113,25 @@ def load_definitions(cfg_dir: str, key: str) -> tuple[list[dict], str | None]:
     return items, error
 
 
+def hermes_gateway_log() -> str | None:
+    """The log the Hermes gateway writes by itself. Hermes keeps its files in
+    HERMES_HOME, %LOCALAPPDATA%\\hermes on Windows, ~/.hermes elsewhere; the
+    one written to last is the one in use."""
+    homes = [os.environ.get("HERMES_HOME") or "",
+             os.path.join(os.environ.get("LOCALAPPDATA") or "", "hermes")
+             if os.environ.get("LOCALAPPDATA") else "",
+             os.path.join(os.path.expanduser("~"), ".hermes")]
+    found = []
+    for home in homes:
+        path = os.path.join(home, "logs", "gateway.log")
+        if home and os.path.isfile(path):
+            try:
+                found.append((os.path.getmtime(path), path))
+            except OSError:
+                pass
+    return max(found)[1] if found else None
+
+
 class ServiceDef:
     """One validated service definition."""
 
@@ -144,6 +163,17 @@ class ServiceDef:
         self.restart_command = str(restart.get("command") or "").strip() or None
         self.restart_warning = str(raw.get("restart_warning") or "").strip()
         self.stop_warning = str(raw.get("stop_warning") or "").strip()
+
+    @property
+    def shown_log(self) -> str | None:
+        """The log to show. ``log`` is also where the bridge sends the output
+        of what it starts, so a file Hermes writes itself is never put there."""
+        if self.log:
+            return self.log
+        if "hermes gateway" in (self.status_command
+                                or self.start_command or "").lower():
+            return hermes_gateway_log()
+        return None
 
     @property
     def controllable(self) -> bool:
@@ -516,6 +546,7 @@ class ServiceManager:
         else:
             self._first_seen.pop(defn.id, None)
         state, elapsed = self._compute_state(defn, running, spawned)
+        shown_log = defn.shown_log
         if not running and state == "stopped":
             # A clean stop clears the spawn record (a "crashed" record
             # stays so the card keeps showing what happened until the
@@ -541,8 +572,9 @@ class ServiceManager:
             "details": self._details_for(defn),
             "restart_warning": defn.restart_warning,
             "stop_warning": defn.stop_warning,
-            "has_log": defn.log is not None,
-            "log_tail": self.log_tail(defn.log) if (with_log and defn.log) else [],
+            "has_log": shown_log is not None,
+            "log_tail": (self.log_tail(shown_log)
+                         if with_log and shown_log else []),
         }
 
     def list_public(self) -> dict:
@@ -576,21 +608,22 @@ class ServiceManager:
         """
         lines = max(1, min(int(lines), 5000))
         defn = self._find(service_id)
-        if not defn.log:
+        log = defn.shown_log
+        if not log:
             return {"id": defn.id, "name": defn.name, "log": None,
                     "lines": [], "truncated": False}
         try:
-            size = os.path.getsize(defn.log)
-            with open(defn.log, "rb") as handle:
+            size = os.path.getsize(log)
+            with open(log, "rb") as handle:
                 if size > _LOG_VIEW_BYTES:
                     handle.seek(size - _LOG_VIEW_BYTES)
                 data = handle.read()
         except OSError:
-            return {"id": defn.id, "name": defn.name, "log": defn.log,
+            return {"id": defn.id, "name": defn.name, "log": log,
                     "lines": [], "truncated": False}
         all_lines = data.decode("utf-8", errors="replace").splitlines()
         tail = all_lines[-lines:]
-        return {"id": defn.id, "name": defn.name, "log": defn.log,
+        return {"id": defn.id, "name": defn.name, "log": log,
                 "lines": tail, "truncated": len(all_lines) > len(tail)}
 
     # ------------------------------------------------------------ actions

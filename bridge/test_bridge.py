@@ -1486,6 +1486,33 @@ def v4_unit_tests() -> None:
           and today["cpu_wh"] == 0.1
           and len(usage.public()["days"]) == 14, str(today))
 
+    # --- Hermes gateway log (4.1) -----------------------------------------
+    from nexbridge.services import ServiceDef
+    home = os.path.join(tmp, "hermes-home")
+    os.makedirs(os.path.join(home, "logs"))
+    log = os.path.join(home, "logs", "gateway.log")
+    with open(log, "w", encoding="utf-8") as fh:
+        fh.write("gateway is up\n")
+    os.utime(log, (time.time() + 60, time.time() + 60))
+    saved_home = os.environ.get("HERMES_HOME")
+    os.environ["HERMES_HOME"] = home
+    try:
+        gateway = ServiceDef({"id": "g", "status_command":
+                              "hermes gateway status"})
+        check("4.1 gateway log: found, and never written to by the bridge",
+              gateway.shown_log == log and gateway.log is None)
+        check("4.1 gateway log: other services and own settings unchanged",
+              ServiceDef({"id": "d", "start": {
+                  "command": "hermes dashboard"}}).shown_log is None
+              and ServiceDef({"id": "g", "log": "mine.log", "status_command":
+                              "hermes gateway status"}).shown_log
+              == "mine.log")
+    finally:
+        if saved_home is None:
+            del os.environ["HERMES_HOME"]
+        else:
+            os.environ["HERMES_HOME"] = saved_home
+
     # --- CPU power (4.1) --------------------------------------------------
     from nexbridge.sysinfo import PdhCounter, _SystemSample
     reader = _SystemSample()

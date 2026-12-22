@@ -10,6 +10,7 @@ update the newest entry is shown once on first launch.
   graph, and Usage counts it into the energy per day.
 - Thinking now has levels: Off, Low, High and Extra high. Before, "on" always
   meant High. Low gives you some thinking without the long wait.
+- The Hermes gateway's log is now in Control, next to its buttons.
 - Fixed: Updates showed Basalt as version 0 and kept offering the version you
   already have.
 

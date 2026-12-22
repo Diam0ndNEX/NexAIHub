@@ -255,7 +255,8 @@ struct ServiceScreen: View {
             }
             let tail = (service.logTail ?? []).suffix(12)
             if tail.isEmpty {
-                Text("Nothing written yet.")
+                Text(service.hasLog == true ? "Nothing written yet."
+                                            : "This service has no log.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             } else {
