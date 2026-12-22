@@ -52,6 +52,17 @@ final class ChatStore: ObservableObject {
         didSet { defaults.set(maxTokens, forKey: "chat.maxTokens") }
     }
 
+    /// The model may make files in the chat's folder on the laptop.
+    @Published var makesFiles: Bool {
+        didSet { defaults.set(makesFiles, forKey: "chat.makesFiles") }
+    }
+    @Published var prompts: [SavedPrompt] {
+        didSet { defaults.set(try? JSONEncoder().encode(prompts), forKey: "chat.prompts") }
+    }
+    /// Text that was typed but not sent, by chat.
+    var drafts: [UUID: String] = [:]
+    /// Chats whose scripts run without asking, until the app is closed.
+    @Published private(set) var trusted: Set<UUID> = []
     /// Keep the chats the same on every paired device.
     @Published var syncsChats: Bool {
         didSet {
@@ -83,6 +94,9 @@ final class ChatStore: ObservableObject {
         thinking = ThinkingLevel.saved(in: defaults)
         maxTokens = defaults.integer(forKey: "chat.maxTokens")
         syncsChats = defaults.object(forKey: "chat.sync") as? Bool ?? true
+        makesFiles = defaults.object(forKey: "chat.makesFiles") as? Bool ?? true
+        prompts = defaults.data(forKey: "chat.prompts")
+            .flatMap { try? JSONDecoder().decode([SavedPrompt].self, from: $0) } ?? []
         let base = FileManager.default
             .urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? FileManager.default.temporaryDirectory
@@ -117,6 +131,11 @@ final class ChatStore: ObservableObject {
             syncState.deleted[id.uuidString] = Self.next(after: chat.updatedAt).timeIntervalSince1970
         }
         syncState.base[id.uuidString] = nil
+        drafts[id] = nil
+        // The laptop also does this when it hears of the deletion by sync.
+        if let client = connection.client {
+            Task { try? await client.deleteChatFiles(chat: id) }
+        }
         conversations.removeAll { $0.id == id }
         save()
         syncSoon()
@@ -151,12 +170,49 @@ final class ChatStore: ObservableObject {
 
     // MARK: Sending
 
+    /// Instructions for this chat only; empty means the general ones.
+    func setInstructions(_ text: String, for id: UUID) {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        edit(id) { $0.systemPrompt = trimmed.isEmpty ? nil : trimmed }
+        save()
+        syncSoon()
+    }
+
+    func deleteMessage(_ message: UUID, in id: UUID) {
+        guard activeID != id else { return }
+        edit(id) { $0.messages.removeAll { $0.id == message } }
+        save()
+        syncSoon()
+    }
+
+    /// The owner's answer to a script that wants to run.
+    func answer(_ step: ChatStep, of message: ChatMessage, in id: UUID, _ answer: String) async throws {
+        guard let job = message.jobId else { throw BridgeError.offline }
+        try await connection.call { try await $0.answerScript(job: job, step: step.id, answer: answer) }
+        if answer == "always" { trusted.insert(id) }
+    }
+
+    /// Copies a file into the chat's folder on the laptop.
+    func upload(_ file: URL, named name: String, to id: UUID) async throws -> Attachment {
+        let saved = try await connection.call {
+            try await $0.uploadChatFile(chat: id, name: name, file: file)
+        }
+        return Attachment(id: UUID(), kind: saved.text == nil ? .file : .text, name: saved.path,
+                          text: saved.text, path: saved.path)
+    }
+
     /// False when nothing was sent, so the composer keeps its text.
-    func send(_ text: String, attachments: [Attachment] = [], in id: UUID) -> Bool {
+    /// ``replacing`` is a question that was edited: it and everything after
+    /// it go away.
+    func send(_ text: String, attachments: [Attachment] = [], replacing: UUID? = nil,
+              in id: UUID) -> Bool {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !(trimmed.isEmpty && attachments.isEmpty), activeID == nil,
               connection.linkState.isConnected, conversation(id) != nil else { return false }
         edit(id) { chat in
+            if let replacing, let index = chat.messages.firstIndex(where: { $0.id == replacing }) {
+                chat.messages.removeSubrange(index...)
+            }
             if chat.messages.isEmpty {
                 chat.title = Self.title(for: trimmed.isEmpty
                                         ? (attachments.first?.name ?? "New chat") : trimmed)
@@ -188,8 +244,15 @@ final class ChatStore: ObservableObject {
         for message in messages where message.state != .streaming {
             var text = message.content
             for file in message.attachments {
-                guard let body = file.text else { continue }
+                guard let body = file.text else {
+                    text += "\n\n(Attached file: \(file.path ?? file.name))"
+                    continue
+                }
                 text += "\n\nFile \(file.name):\n````\n\(body)\n````"
+            }
+            // A reply that was only files still has to be in the history.
+            if text.isEmpty, let made = message.steps?.filter(\.isFile), !made.isEmpty {
+                text = "(Made \(made.compactMap(\.path).joined(separator: ", ")))"
             }
             guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { continue }
             result.append(ChatRequestMessage(role: message.role.rawValue, content: .text(text)))
@@ -204,8 +267,10 @@ final class ChatStore: ObservableObject {
         if maxTokens > 0 { params.maxTokens = maxTokens }
         let request = ChatJobCreateRequest(
             model: nil,
-            messages: Self.requestMessages(chat.messages, systemPrompt: systemPrompt),
-            params: params, conversationId: nil, messageId: nil)
+            messages: Self.requestMessages(chat.messages,
+                                           systemPrompt: chat.systemPrompt ?? systemPrompt),
+            params: params, conversationId: nil, messageId: nil, chatId: id.uuidString,
+            tools: makesFiles ? ChatToolsRequest(alwaysRun: trusted.contains(id)) : nil)
         let reply = ChatMessage(role: .assistant, content: "", state: .streaming)
         edit(id) { $0.messages.append(reply) }
         sort()
@@ -252,11 +317,20 @@ final class ChatStore: ObservableObject {
                                 if let more = delta.r, !more.isEmpty {
                                     $0.reasoning = ($0.reasoning ?? "") + more
                                 }
+                                if let step = delta.e { $0.apply(step) }
                                 $0.deltaOffset = delta.i + 1
+                            }
+                            if delta.e?.state == "waiting", !isForeground {
+                                NotificationService.notify(
+                                    title: conversation(id)?.title ?? "Nex AI",
+                                    body: "A script is waiting for your OK.")
                             }
                         case .stats(let stats):
                             liveSpeed = stats.tokensPerS
                         case .done(let done):
+                            editMessage(message, in: id) {
+                                $0.cutOff = done.finishReason == "length" ? true : nil
+                            }
                             finish(message: message, in: id, stats: done.stats)
                             return
                         case .failed(let reason):
@@ -288,7 +362,11 @@ final class ChatStore: ObservableObject {
 
     private func finish(message: UUID, in id: UUID, stats: JobDoneStats?) {
         editMessage(message, in: id) {
-            let split = ThinkSplitter.split($0.content)
+            // Positions of files point into the text, so only touch it when
+            // the model wrote its thoughts there.
+            let split = ThinkSplitter.hasThinkBlock($0.content) && ($0.steps ?? []).isEmpty
+                ? ThinkSplitter.split($0.content)
+                : ThinkSplitter.Parts(reasoning: "", content: $0.content)
             $0.content = split.content
             if !split.reasoning.isEmpty {
                 $0.reasoning = [$0.reasoning, split.reasoning].compactMap { $0 }
@@ -299,7 +377,8 @@ final class ChatStore: ObservableObject {
                     ttftMs: stats.ttftMs.map { Int($0) }, tokensPerS: stats.tokensPerS,
                     completionTokens: stats.completionTokens,
                     promptTokens: stats.promptTokens, totalMs: stats.totalMs.map { Int($0) },
-                    tokensEstimated: stats.tokensEstimated ?? false)
+                    tokensEstimated: stats.tokensEstimated ?? false,
+                    contextTokens: stats.contextTokens)
             }
         }
         end(message: message, in: id, state: .done)
@@ -311,7 +390,10 @@ final class ChatStore: ObservableObject {
     }
 
     private func end(message: UUID, in id: UUID, state: ChatMessage.State) {
-        editMessage(message, in: id) { $0.state = state }
+        editMessage(message, in: id) {
+            $0.state = state
+            $0.closeSteps()
+        }
         activeID = nil
         task = nil
         reconnecting = false
@@ -328,7 +410,8 @@ final class ChatStore: ObservableObject {
         if let job = reply.jobId, let client = connection.client {
             Task { _ = try? await client.cancelJob(id: job) }
         }
-        end(message: reply.id, in: id, state: reply.content.isEmpty ? .error("Stopped") : .done)
+        let empty = reply.content.isEmpty && (reply.steps ?? []).isEmpty
+        end(message: reply.id, in: id, state: empty ? .error("Stopped") : .done)
     }
 
     /// After a relaunch: pick up a reply that was still being written.

@@ -39,6 +39,9 @@ struct RootView: View {
         .sheet(isPresented: $router.showProcesses) {
             ProcessesView().modifier(SheetLook())
         }
+        .sheet(isPresented: $router.showLaptopFiles) {
+            LaptopFilesView().modifier(SheetLook())
+        }
         .sheet(isPresented: $router.showCheckup) {
             CheckupView().modifier(SheetLook())
         }

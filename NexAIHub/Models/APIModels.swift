@@ -333,6 +333,9 @@ struct ChatJobCreateRequest: Encodable {
     var params: GenerationParams?
     var conversationId: String?
     var messageId: String?
+    /// 4.3: lets the model make files in this chat's folder.
+    var chatId: String?
+    var tools: ChatToolsRequest?
 }
 
 struct ChatJobCreated: Codable, Hashable {
@@ -343,6 +346,8 @@ struct JobDelta: Codable, Hashable {
     var i: Int
     var c: String?
     var r: String?
+    /// 4.3: a step instead of text.
+    var e: ChatStep?
 }
 
 /// Times are fractional milliseconds. As Int they failed to decode, and
@@ -361,6 +366,7 @@ struct JobDoneStats: Codable, Hashable {
     var tokensPerS: Double?
     var totalMs: Double?
     var tokensEstimated: Bool?
+    var contextTokens: Int?
 }
 
 struct JobDonePayload: Codable, Hashable {

@@ -4,6 +4,22 @@ Plain lines for you as the user — newest version first. This same file
 is bundled into the app: Settings > What's new shows it, and after an
 update the newest entry is shown once on first launch.
 
+## 4.3.0 - 2026-12-22
+
+- The chat can make files of any type. Ask for a web page, an Excel sheet, a
+  PDF or a ZIP, then open it, save it or share it. Word, Excel, PDF, pictures
+  and the like are made by a script on the laptop, and you approve each one.
+- Attach any file and photos. The model reads text, PDF, Word, Excel and
+  PowerPoint. It can't look at pictures, but it can work with them.
+- Files on the laptop: open the folders you want in Control and download from
+  them, for example what Hermes made. Files that may hold passwords stay hidden.
+- Fixed: a long press on a reply shrank the whole chat and copied everything.
+  Now it selects words.
+- Edit a question and ask again, continue a reply that was cut off, read
+  aloud, saved prompts, instructions for one chat, drafts that stay, and how
+  full the model's memory is.
+- Code blocks can be saved as a file.
+
 ## 4.2.0 - 2026-12-22
 
 - Your chats are now the same on iPhone and iPad. The laptop keeps a copy, and

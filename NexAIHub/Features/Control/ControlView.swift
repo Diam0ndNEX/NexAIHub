@@ -22,6 +22,15 @@ struct ControlView: View {
             } trailing: {
                 if connection.linkState.isConnected {
                     QuickControlsCard()
+                    VStack(alignment: .leading, spacing: Spacing.sm) {
+                        CardHeader(title: "Files")
+                        Text("Download files from folders of your laptop, also those Hermes made.")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                        Button("Open files") { router.showLaptopFiles = true }
+                            .buttonStyle(.nexSecondary)
+                    }
+                    .nexCard()
                     ClipboardCard()
                     PowerCard()
                     VersionsCard()

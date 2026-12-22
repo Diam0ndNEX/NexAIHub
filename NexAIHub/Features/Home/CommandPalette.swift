@@ -48,6 +48,8 @@ struct CommandPalette: View {
                  keywords: "benchmark tokens") { open { router.showSpeedTest = true } },
             Item(id: "processes", title: "Processes", group: "Laptop", icon: "list.bullet.rectangle",
                  keywords: "task manager kill memory") { open { router.showProcesses = true } },
+            Item(id: "files", title: "Files on the laptop", group: "Laptop", icon: "folder",
+                 keywords: "download documents hermes projects") { open { router.showLaptopFiles = true } },
             Item(id: "newchat", title: "New chat", group: "Go to", icon: "square.and.pencil") {
                 open {
                     router.tab = .chat

@@ -71,6 +71,7 @@ final class AppRouter: ObservableObject {
     @Published var showSpeedTest = false
     @Published var showProcesses = false
     @Published var showCheckup = false
+    @Published var showLaptopFiles = false
     /// Text for the terminal's input line.
     @Published var terminalDraft: String?
 

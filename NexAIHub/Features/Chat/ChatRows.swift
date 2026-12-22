@@ -4,18 +4,32 @@ import SwiftUI
 /// it is done once, and away from the main thread.
 struct PreparedReply: Sendable {
     var content = ""
-    var blocks: [MDBlock] = []
+    /// The text cut where the model made a file or used a tool:
+    /// `sections[i]` comes before the steps at `cuts[i]`.
+    var sections: [[MDBlock]] = []
+    var cuts: [Int] = []
     /// The thoughts in pieces, so only the visible ones are laid out.
     var thoughts: [String] = []
 
-    static func make(content raw: String, reasoning: String?) -> PreparedReply {
-        // Some models write their thoughts into the text itself.
-        let split = ThinkSplitter.split(raw)
-        let thoughts = [reasoning ?? "", split.reasoning].filter { !$0.isEmpty }
-            .joined(separator: "\n\n")
-        return PreparedReply(content: split.content,
-                             blocks: MarkdownParser.parse(split.content).flatMap(inParts),
-                             thoughts: pieces(of: thoughts))
+    static func make(content raw: String, reasoning: String?, cuts: [Int] = []) -> PreparedReply {
+        var thoughts = [reasoning ?? ""]
+        var content: [String] = []
+        var sections: [[MDBlock]] = []
+        let bytes = Array(raw.utf8)
+        let ends = cuts.map { min(max($0, 0), bytes.count) } + [bytes.count]
+        var start = 0
+        for end in ends {
+            let part = String(decoding: bytes[start..<max(start, end)], as: UTF8.self)
+            start = max(start, end)
+            // Some models write their thoughts into the text itself.
+            let split = ThinkSplitter.split(part)
+            thoughts.append(split.reasoning)
+            if !split.content.isEmpty { content.append(split.content) }
+            sections.append(MarkdownParser.parse(split.content).flatMap(inParts))
+        }
+        return PreparedReply(
+            content: content.joined(separator: "\n\n"), sections: sections, cuts: cuts,
+            thoughts: pieces(of: thoughts.filter { !$0.isEmpty }.joined(separator: "\n\n")))
     }
 
     /// Lines grouped to about 1,500 characters.
@@ -51,6 +65,7 @@ struct PreparedReply: Sendable {
 enum ReplyCache {
     private struct Entry {
         var size: Int
+        var cuts: [Int]
         var finished: Bool
         var at: Date
         var reply: PreparedReply
@@ -64,9 +79,14 @@ enum ReplyCache {
         message.content.utf8.count + (message.reasoning?.utf8.count ?? 0)
     }
 
+    private static func cuts(_ message: ChatMessage) -> [Int] {
+        Set((message.steps ?? []).map { $0.at ?? 0 }).sorted()
+    }
+
     private static func isFresh(_ message: ChatMessage) -> Bool {
         guard let entry = entries[message.id] else { return false }
-        return entry.size == size(message) && (entry.finished || message.state == .streaming)
+        return entry.size == size(message) && entry.cuts == cuts(message)
+            && (entry.finished || message.state == .streaming)
     }
 
     /// Nil: a long reply that still has to be prepared.
@@ -75,14 +95,15 @@ enum ReplyCache {
         let size = size(message)
         if message.state == .streaming {
             // Often enough to look live; less often the longer it gets.
-            if let entry = entries[message.id],
+            if let entry = entries[message.id], entry.cuts == cuts(message),
                Date().timeIntervalSince(entry.at) < max(0.1, Double(size) / 80_000) {
                 return entry.reply
             }
         } else if size > smallSize {
             return entries[message.id]?.reply
         }
-        let reply = PreparedReply.make(content: message.content, reasoning: message.reasoning)
+        let reply = PreparedReply.make(content: message.content, reasoning: message.reasoning,
+                                       cuts: cuts(message))
         store(reply, for: message)
         return reply
     }
@@ -93,8 +114,9 @@ enum ReplyCache {
     }
 
     static func prepare(_ message: ChatMessage) async {
+        let cuts = cuts(message)
         let reply = await Task.detached(priority: .userInitiated) {
-            PreparedReply.make(content: message.content, reasoning: message.reasoning)
+            PreparedReply.make(content: message.content, reasoning: message.reasoning, cuts: cuts)
         }.value
         store(reply, for: message)
     }
@@ -103,7 +125,8 @@ enum ReplyCache {
         if entries.count >= 300, entries[message.id] == nil, let any = entries.keys.first {
             entries[any] = nil
         }
-        entries[message.id] = Entry(size: size(message), finished: message.state != .streaming,
+        entries[message.id] = Entry(size: size(message), cuts: reply.cuts,
+                                    finished: message.state != .streaming,
                                     at: Date(), reply: reply)
     }
 }
@@ -116,6 +139,7 @@ struct ChatRow: Identifiable {
         case thoughtsHeader(open: Bool, live: Bool)
         case thoughts(String)
         case block(MDBlock, streaming: Bool)
+        case step(ChatStep)
         case preparing
         case footer(content: String, last: Bool)
     }
@@ -150,8 +174,14 @@ struct ChatRow: Identifiable {
                             }
                         }
                     }
-                    for (index, block) in reply.blocks.enumerated() {
-                        add("b\(index)", .block(block, streaming: streaming))
+                    for (part, blocks) in reply.sections.enumerated() {
+                        for (index, block) in blocks.enumerated() {
+                            add("b\(part)-\(index)", .block(block, streaming: streaming))
+                        }
+                        guard part < reply.cuts.count else { continue }
+                        for step in message.steps ?? [] where (step.at ?? 0) == reply.cuts[part] {
+                            add("s-\(step.id)", .step(step))
+                        }
                     }
                 } else {
                     add("preparing", .preparing)

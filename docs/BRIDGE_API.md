@@ -691,6 +691,32 @@ the call until `newer`, `wanted` and `conflicts` are empty. A `put` whose
 `POST /v1/app-settings/sync {"values": {key: {"v": any, "t": seconds}}}` ->
 all values in the same shape. For each key the later `t` wins.
 
+### Files in chats (4.3)
+
+`POST /v1/chat/jobs` also takes `chat_id` and `tools: {"files": true,
+"always_run": false}`. The model then has `write_file`, `edit_file`,
+`read_file` and, with `terminal_enabled`, `run_python`. Deltas may carry a step
+instead of text: `{"i", "c": "", "r": "", "e": {"id", "kind": "tool"|"file",
+"state", "title", "detail", "path", "size", "code", "output", "first_time"}}`;
+the same `id` again is an update. `state`: running, waiting, done, failed,
+refused, stopped. A `waiting` step is a script that needs
+`POST /v1/chat/jobs/{id}/answer {"step", "answer": "allow"|"always"|"deny"}`
+(409 when nobody waits; no answer within an hour means no).
+Scripts run in the chat's folder with their own Python environment
+(`data/chat-python`, made on the first approved script), 180 s at most.
+`stats.context_tokens` is prompt + reply of the last round.
+
+- `GET /v1/chat/files/{chat}` -> `{"files": [{"path", "size", "modified"}]}`
+- `GET /v1/chat/files/{chat}/content?path=` -> the bytes; `/zip` -> all.
+- `POST /v1/chat/files/{chat}?path=` with the raw bytes -> 201 `{"path",
+  "size", "text"}`; an existing name gets a number. `DELETE` with `path`, or
+  without it for all. Deleting a chat deletes its files.
+- `GET /v1/laptop-files` -> `{"folders": [{"id", "name", "path", "exists"}],
+  "suggestions": [path]}`; `POST` / `DELETE` `{"path"}` opens or closes one
+  (needs `terminal_enabled`; config key `download_folders`).
+  `/list?folder=&path=` and `/content?folder=&path=` read. Files and folders
+  that usually hold passwords or keys are refused.
+
 ### Updates: bridge, Basalt, Hermes
 
 - `GET /v1/updates` -> `{"checking", "checked_at", "components": [{"id",

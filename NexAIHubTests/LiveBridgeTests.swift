@@ -157,6 +157,7 @@ final class LiveBridgeTests: XCTestCase {
             ("monitor", AnyView(MonitorView())), ("run", AnyView(RunView())),
             ("chat", AnyView(ChatListView())), ("settings", AnyView(SettingsView())),
             ("search", AnyView(CommandPalette())), ("checkup", AnyView(CheckupView())),
+            ("laptop-files", AnyView(LaptopFilesView())),
             ("speedtest", AnyView(SpeedTestView())), ("processes", AnyView(ProcessesView())),
             ("timeline", AnyView(NavigationStack { TimelineScreen() })),
             ("connect", AnyView(ConnectView(prefill: nil, onDone: nil))),
@@ -175,6 +176,70 @@ final class LiveBridgeTests: XCTestCase {
             try await draw(AnyView(SettingsView()), named: "settings-\(page.rawValue)",
                            size: CGSize(width: 402, height: 874), dark: true, router: router)
         }
+    }
+
+    /// 4.3: the model makes files, scripts wait for the owner.
+    func testChatMakesFiles() async throws {
+        let chat = ChatStore(connectionManager: stores.connection,
+                             fileURL: FileManager.default.temporaryDirectory
+                                .appendingPathComponent("chats-\(UUID().uuidString).json"))
+        chat.makesFiles = true
+        let id = chat.newChat()
+        XCTAssertTrue(chat.send("Make a page", in: id))
+        try await wait("page") { chat.activeID == nil }
+        var reply = try XCTUnwrap(chat.conversation(id)?.messages.last)
+        XCTAssertEqual(reply.steps?.compactMap(\.path), ["page.html"])
+        XCTAssertEqual(reply.stats?.contextTokens, 70)
+        let page = try await client.downloadChatFile(chat: id, path: "page.html")
+        XCTAssertEqual(page.lastPathComponent, "page.html")
+        XCTAssertTrue(try String(contentsOf: page, encoding: .utf8).contains("Grüß dich"))
+
+        func script(_ answer: String) async throws {
+            XCTAssertTrue(chat.send("Make a zip", in: id))
+            func waiting() -> ChatStep? {
+                chat.conversation(id)?.messages.last?.steps?.first { $0.state == "waiting" }
+            }
+            try await wait("question") { waiting() != nil }
+            let step = try XCTUnwrap(waiting())
+            XCTAssertTrue(step.code?.contains("zipfile") == true)
+            if answer == "allow" {
+                try await draw(AnyView(NavigationStack {
+                    ChatScreen(id: id, preparedDraft: .constant(nil)).environmentObject(chat)
+                }), named: "chat-approval", size: CGSize(width: 402, height: 874), dark: true,
+                               router: AppRouter())
+            }
+            let message = try XCTUnwrap(chat.conversation(id)?.messages.last)
+            try await chat.answer(step, of: message, in: id, answer)
+            try await wait("script") { chat.activeID == nil }
+            reply = try XCTUnwrap(chat.conversation(id)?.messages.last)
+        }
+        try await script("deny")
+        XCTAssertEqual(reply.steps?.map(\.state), ["refused"])
+        try await script("allow")
+        XCTAssertEqual(reply.steps?.compactMap(\.path), ["archive.zip"])
+        try await draw(AnyView(NavigationStack {
+            ChatScreen(id: id, preparedDraft: .constant(nil)).environmentObject(chat)
+        }), named: "chat-files", size: CGSize(width: 402, height: 874), dark: true, router: AppRouter())
+
+        let local = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try Data("a;b".utf8).write(to: local)
+        let attached = try await chat.upload(local, named: "My list.csv", to: id)
+        XCTAssertEqual(attached.text, "a;b")
+        let files = try await client.chatFiles(chat: id)
+        XCTAssertEqual(Set(files.map(\.path)), ["page.html", "archive.zip", "My list.csv"])
+        let all = try await client.downloadAllChatFiles(chat: id, name: "All.zip")
+        XCTAssertGreaterThan(try Data(contentsOf: all).count, 100)
+
+        // Edit a question: everything after it is replaced.
+        let question = try XCTUnwrap(chat.conversation(id)?.messages.first)
+        XCTAssertTrue(chat.send("Something else", replacing: question.id, in: id))
+        try await wait("edited") { chat.activeID == nil }
+        XCTAssertEqual(chat.conversation(id)?.messages.count, 2)
+        chat.delete(id)
+        try await Task.sleep(nanoseconds: 1_000_000_000)
+        let left = try await client.chatFiles(chat: id)
+        XCTAssertTrue(left.isEmpty)
+        _ = try await client.laptopFolders()
     }
 
     /// 4.2: two devices, one laptop.

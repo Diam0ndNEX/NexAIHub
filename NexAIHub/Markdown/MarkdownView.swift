@@ -105,11 +105,9 @@ struct MarkdownView: View {
         case .heading(let level, let inline):
             headingView(level: level, spans: inline)
         case .paragraph(let inline):
-            Text(MDInlineRenderer.attributed(inline, fontSize: bodyFontSize))
-                .font(.system(size: bodyFontSize))
-                .textSelection(.enabled)
+            SelectableText(text: NativeText.inline(inline, size: bodyFontSize))
         case .list(let ordered, let items):
-            listView(ordered: ordered, items: items)
+            SelectableText(text: NativeText.list(ordered: ordered, items: items, size: bodyFontSize))
         case .quote(let inner):
             quoteView(inner)
         case .table(let header, let rows, let aligns):
@@ -124,8 +122,8 @@ struct MarkdownView: View {
 
     @ViewBuilder
     private func headingView(level: Int, spans: [MDInline]) -> some View {
-        Text(MDInlineRenderer.attributed(spans, fontSize: headingFontSize(level)))
-            .font(.system(size: headingFontSize(level), weight: .bold))
+        SelectableText(text: NativeText.inline(spans, size: headingFontSize(level), weight: .bold))
+            .accessibilityAddTraits(.isHeader)
             .padding(.top, level <= 2 ? Spacing.xxs : 0)
     }
 
@@ -135,25 +133,6 @@ struct MarkdownView: View {
         case 2: bodyFontSize + 5
         case 3: bodyFontSize + 3
         default: bodyFontSize + 1
-        }
-    }
-
-    @ViewBuilder
-    private func listView(ordered: Bool, items: [MDListItem]) -> some View {
-        VStack(alignment: .leading, spacing: Spacing.xxs) {
-            ForEach(Array(items.enumerated()), id: \.offset) { index, item in
-                HStack(alignment: .top, spacing: Spacing.xs) {
-                    Text(ordered ? "\(index + 1)." : "\u{2022}")
-                        .font(.system(size: bodyFontSize))
-                        .foregroundStyle(.secondary)
-                        .frame(minWidth: 18, alignment: .trailing)
-                    Text(MDInlineRenderer.attributed(item.inline, fontSize: bodyFontSize))
-                        .font(.system(size: bodyFontSize))
-                        .textSelection(.enabled)
-                    Spacer(minLength: 0)
-                }
-                .padding(.leading, CGFloat(item.indent) * 18)
-            }
         }
     }
 

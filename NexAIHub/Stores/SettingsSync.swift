@@ -66,6 +66,24 @@ final class SettingsSync {
                     chat.thinking = value
                 }
             },
+            Item(key: "chat.makesFiles", read: { .bool(chat.makesFiles) }) {
+                if case .bool(let value) = $0 { chat.makesFiles = value }
+            },
+            Item(key: "chat.prompts", read: {
+                .array(chat.prompts.map {
+                    .object(["id": .string($0.id.uuidString), "title": .string($0.title),
+                             "text": .string($0.text)])
+                })
+            }) {
+                guard case .array(let list) = $0 else { return }
+                chat.prompts = list.compactMap {
+                    guard case .object(let item) = $0, case .string(let raw)? = item["id"],
+                          case .string(let title)? = item["title"],
+                          case .string(let text)? = item["text"],
+                          let id = UUID(uuidString: raw) else { return nil }
+                    return SavedPrompt(id: id, title: title, text: text)
+                }
+            },
             Item(key: "chat.maxTokens", read: { .int(chat.maxTokens) }) {
                 if case .int(let value) = $0, value >= 0 { chat.maxTokens = value }
             },
@@ -84,6 +102,8 @@ final class SettingsSync {
         chat.$systemPrompt.dropFirst().sink { [weak self] _ in self?.soon() }.store(in: &watchers)
         chat.$thinking.dropFirst().sink { [weak self] _ in self?.soon() }.store(in: &watchers)
         chat.$maxTokens.dropFirst().sink { [weak self] _ in self?.soon() }.store(in: &watchers)
+        chat.$makesFiles.dropFirst().sink { [weak self] _ in self?.soon() }.store(in: &watchers)
+        chat.$prompts.dropFirst().sink { [weak self] _ in self?.soon() }.store(in: &watchers)
         chat.$syncsChats.dropFirst().sink { [weak self] _ in self?.soon() }.store(in: &watchers)
         connection.$linkState.map(\.isConnected).removeDuplicates().sink { [weak self] connected in
             if connected { self?.soon() }

@@ -609,6 +609,115 @@ struct BridgeClient {
                        requestBody: try body(request), timeoutOverride: 60)
     }
 
+    // MARK: - Files (4.3)
+
+    /// A value for a query string: everything special is escaped.
+    static func escape(_ value: String) -> String {
+        var allowed = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ")
+        allowed.insert(charactersIn: "0123456789-._~/")
+        return value.addingPercentEncoding(withAllowedCharacters: allowed) ?? ""
+    }
+
+    func answerScript(job: String, step: String, answer: String) async throws {
+        _ = try await send(OkResponse.self, method: "POST", path: "/v1/chat/jobs/\(job)/answer",
+                           requestBody: try body(ScriptAnswer(step: step, answer: answer)))
+    }
+
+    func chatFiles(chat: UUID) async throws -> [ChatFile] {
+        try await send(ChatFilesResponse.self, method: "GET",
+                       path: "/v1/chat/files/\(chat.uuidString)").files
+    }
+
+    func deleteChatFile(chat: UUID, path: String) async throws {
+        _ = try await send(OkResponse.self, method: "DELETE",
+                           path: "/v1/chat/files/\(chat.uuidString)?path=\(Self.escape(path))")
+    }
+
+    func deleteChatFiles(chat: UUID) async throws {
+        _ = try await send(OkResponse.self, method: "DELETE",
+                           path: "/v1/chat/files/\(chat.uuidString)")
+    }
+
+    func uploadChatFile(chat: UUID, name: String, file: URL) async throws -> UploadedFile {
+        guard var request = makeRequest(method: "POST",
+                                        path: "/v1/chat/files/\(chat.uuidString)?path=\(Self.escape(name))",
+                                        timeoutOverride: 120) else { throw BridgeError.offline }
+        request.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
+        do {
+            let (data, response) = try await session.upload(for: request, fromFile: file)
+            try Self.check(response, data)
+            return try BridgeJSON.decoder.decode(UploadedFile.self, from: data)
+        } catch {
+            throw mapError(error)
+        }
+    }
+
+    func downloadChatFile(chat: UUID, path: String) async throws -> URL {
+        try await download("/v1/chat/files/\(chat.uuidString)/content?path=\(Self.escape(path))",
+                           name: (path as NSString).lastPathComponent)
+    }
+
+    func downloadAllChatFiles(chat: UUID, name: String) async throws -> URL {
+        try await download("/v1/chat/files/\(chat.uuidString)/zip", name: name)
+    }
+
+    func laptopFolders() async throws -> LaptopFolders {
+        try await send(LaptopFolders.self, method: "GET", path: "/v1/laptop-files")
+    }
+
+    func openLaptopFolder(_ path: String) async throws -> LaptopFolders {
+        try await send(LaptopFolders.self, method: "POST", path: "/v1/laptop-files",
+                       requestBody: try body(FolderRequest(path: path)))
+    }
+
+    func closeLaptopFolder(_ path: String) async throws -> LaptopFolders {
+        try await send(LaptopFolders.self, method: "DELETE", path: "/v1/laptop-files",
+                       requestBody: try body(FolderRequest(path: path)))
+    }
+
+    func listLaptopFolder(_ folder: Int, path: String) async throws -> LaptopListing {
+        try await send(LaptopListing.self, method: "GET",
+                       path: "/v1/laptop-files/list?folder=\(folder)&path=\(Self.escape(path))")
+    }
+
+    func downloadLaptopFile(_ folder: Int, path: String) async throws -> URL {
+        try await download("/v1/laptop-files/content?folder=\(folder)&path=\(Self.escape(path))",
+                           name: (path as NSString).lastPathComponent)
+    }
+
+    /// Saves to a temporary place under its real name, for previews and the
+    /// share sheet.
+    private func download(_ path: String, name: String) async throws -> URL {
+        guard let request = makeRequest(method: "GET", path: path, timeoutOverride: 120)
+        else { throw BridgeError.offline }
+        ActivityLog.shared.log("-> download \(name)", level: "net")
+        do {
+            let (file, response) = try await session.download(for: request)
+            let failed = (response as? HTTPURLResponse).map { $0.statusCode >= 300 } ?? true
+            try Self.check(response, failed ? (try? Data(contentsOf: file)) ?? Data() : Data())
+            let folder = FileManager.default.temporaryDirectory
+                .appendingPathComponent("downloads/\(UUID().uuidString)")
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            let target = folder.appendingPathComponent(name.isEmpty ? "file" : name)
+            try FileManager.default.moveItem(at: file, to: target)
+            return target
+        } catch {
+            ActivityLog.shared.log("<- download failed: \(error.localizedDescription)", level: "err")
+            throw mapError(error)
+        }
+    }
+
+    private static func check(_ response: URLResponse, _ data: Data) throws {
+        guard let http = response as? HTTPURLResponse else { throw BridgeError.offline }
+        if http.statusCode == 401 { throw BridgeError.unauthorized }
+        guard (200..<300).contains(http.statusCode) else {
+            if let error = try? BridgeJSON.decoder.decode(BridgeErrorResponse.self, from: data) {
+                throw BridgeError.server(code: error.error, message: error.message)
+            }
+            throw BridgeError.httpStatus(http.statusCode)
+        }
+    }
+
     /// 4.2: the settings that are the same on every device.
     func syncSettings(_ values: SharedSettings) async throws -> SharedSettings {
         try await send(SharedSettings.self, method: "POST", path: "/v1/app-settings/sync",

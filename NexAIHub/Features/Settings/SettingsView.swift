@@ -213,6 +213,12 @@ private struct ChatSettings: View {
     var body: some View {
         List {
             Section {
+                Toggle("Make files", isOn: $chat.makesFiles)
+            } footer: {
+                Text("The model can write files into a folder of the chat, and you open or save them here. Word, Excel, PDF and other types are made by a script, and you approve each one.")
+            }
+            .listRowBackground(Theme.surface)
+            Section {
                 Toggle("Sync between devices", isOn: $chat.syncsChats)
             } footer: {
                 Text(["Chats, instructions, thinking level, reply length, pinned commands and colours are the same on every device you paired. Your laptop keeps the copy. Deleting a chat deletes it everywhere.",

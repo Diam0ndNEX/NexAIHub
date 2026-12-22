@@ -6,6 +6,8 @@ struct Attachment: Codable, Hashable, Identifiable {
     enum Kind: String, Codable {
         case text
         case image
+        /// Any other type: it lies in the chat's folder on the laptop.
+        case file
     }
 
     var id: UUID
@@ -13,6 +15,8 @@ struct Attachment: Codable, Hashable, Identifiable {
     var name: String
     var text: String?              // for .text attachments
     var imageFile: String?         // file name in Application Support/Images
+    /// 4.3: its name in the chat's folder on the laptop.
+    var path: String?
 }
 
 // MARK: - GenerationStats
@@ -24,6 +28,8 @@ struct GenerationStats: Codable, Hashable {
     var promptTokens: Int?
     var totalMs: Int?
     var tokensEstimated: Bool = false
+    /// 4.3: how full the model's memory is after this reply.
+    var contextTokens: Int?
 }
 
 // MARK: - GenerationParams
@@ -109,10 +115,14 @@ struct ChatMessage: Codable, Identifiable, Hashable {
     /// re-attach at the right offset instead of replaying (M11).
     var deltaOffset: Int?
     var state: State
+    /// 4.3: files made and tools used, in order.
+    var steps: [ChatStep]?
+    /// 4.3: the length limit ended this reply.
+    var cutOff: Bool?
 
     private enum CodingKeys: String, CodingKey {
         case id, role, content, reasoning, attachments, createdAt
-        case model, stats, jobId, state, errorMessage, deltaOffset
+        case model, stats, jobId, state, errorMessage, deltaOffset, steps, cutOff
     }
 
     init(id: UUID = UUID(), role: Role, content: String, reasoning: String? = nil,
@@ -147,6 +157,8 @@ struct ChatMessage: Codable, Identifiable, Hashable {
         let stateName = (try? c.decode(String.self, forKey: .state)) ?? "done"
         let errMsg = try c.decodeIfPresent(String.self, forKey: .errorMessage)
         state = State(wireName: stateName, errorMessage: errMsg)
+        steps = try? c.decodeIfPresent([ChatStep].self, forKey: .steps)
+        cutOff = try? c.decodeIfPresent(Bool.self, forKey: .cutOff)
     }
 
     func encode(to encoder: Encoder) throws {
@@ -163,6 +175,8 @@ struct ChatMessage: Codable, Identifiable, Hashable {
         try c.encodeIfPresent(deltaOffset, forKey: .deltaOffset)
         try c.encode(state.wireName, forKey: .state)
         try c.encodeIfPresent(state.errorMessage, forKey: .errorMessage)
+        try c.encodeIfPresent(steps, forKey: .steps)
+        try c.encodeIfPresent(cutOff, forKey: .cutOff)
     }
 }
 

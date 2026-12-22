@@ -37,10 +37,14 @@ struct CodeBlockView: View {
         let shown = shown
         return VStack(spacing: 0) {
             header
-            ScrollView(.horizontal, showsIndicators: highlighted && !wrapLines) {
+            if wrapLines {
                 codeText(shown.code)
                     .padding(Spacing.sm)
-                    .frame(maxWidth: wrapLines ? .infinity : nil, alignment: .leading)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            } else {
+                ScrollView(.horizontal, showsIndicators: highlighted) {
+                    codeText(shown.code).padding(Spacing.sm)
+                }
             }
             if let lines = shown.allLines {
                 Button("Show all \(lines) lines") { expanded = true }
@@ -51,9 +55,9 @@ struct CodeBlockView: View {
                     .contentShape(Rectangle())
             }
         }
-        .task(id: "\(highlighted)-\(shown.code.utf8.count)") {
+        .task(id: "\(highlighted)-\(shown.code.utf8.count)-\(codeFontSize)") {
             guard highlighted else { return }
-            await CodeColors.prepare(shown.code, language: language)
+            await CodeColors.prepare(shown.code, language: language, size: codeFontSize)
             coloredCount += 1
         }
         .background(
@@ -85,6 +89,15 @@ struct CodeBlockView: View {
             .foregroundStyle(.white.opacity(0.55))
             .accessibilityLabel(wrapLines ? "Disable line wrap" : "Wrap lines")
 
+            ShareLink(item: CodeExport(code: code, ending: FileLook.ending(for: language)),
+                      preview: SharePreview("code.\(FileLook.ending(for: language))")) {
+                Image(systemName: "square.and.arrow.up")
+                    .font(.system(size: 12, weight: .medium))
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(.white.opacity(0.55))
+            .accessibilityLabel("Save or share as a file")
+
             Button(action: copy) {
                 HStack(spacing: 4) {
                     Image(systemName: copied ? "checkmark" : "doc.on.doc")
@@ -102,20 +115,14 @@ struct CodeBlockView: View {
         .background(Color.white.opacity(0.04))
     }
 
-    @ViewBuilder
     private func codeText(_ code: String) -> some View {
-        let font = Font.system(size: codeFontSize, design: .monospaced)
         // Plain until the colours are ready; reading the count redraws then.
-        if highlighted, coloredCount >= 0, let text = CodeColors.ready(code, language: language) {
-            Text(text)
-                .font(font)
-                .textSelection(.enabled)
-        } else {
-            Text(code)
-                .font(font)
-                .foregroundStyle(HighlightColors.codeCard.base)
-                .textSelection(.enabled)
-        }
+        let ready = highlighted && coloredCount >= 0
+            ? CodeColors.ready(code, language: language, size: codeFontSize) : nil
+        return SelectableText(
+            text: ready ?? NativeText.plain(code, size: codeFontSize,
+                                            color: UIColor(HighlightColors.codeCard.base), mono: true),
+            wraps: wrapLines)
     }
 
     private func toggleWrap() {
@@ -141,20 +148,47 @@ enum CodeColors {
     private struct Key: Hashable {
         var code: String
         var language: String?
+        var size: CGFloat
     }
 
-    private static var cache: [Key: AttributedString] = [:]
+    private static var cache: [Key: NSAttributedString] = [:]
 
-    static func ready(_ code: String, language: String?) -> AttributedString? {
-        cache[Key(code: code, language: language)]
+    static func ready(_ code: String, language: String?, size: CGFloat) -> NSAttributedString? {
+        cache[Key(code: code, language: language, size: size)]
     }
 
-    static func prepare(_ code: String, language: String?) async {
-        guard ready(code, language: language) == nil else { return }
-        let text = await Task.detached(priority: .userInitiated) {
-            SyntaxHighlighter.attributed(code, language: language)
+    static func prepare(_ code: String, language: String?, size: CGFloat) async {
+        guard ready(code, language: language, size: size) == nil else { return }
+        let tokens = await Task.detached(priority: .userInitiated) {
+            SyntaxHighlighter.tokens(code, language: language)
         }.value
+        let text = NSMutableAttributedString()
+        let font = NativeText.font(size, mono: true)
+        var colors: [CodeToken.Kind: UIColor] = [:]
+        for token in tokens {
+            let color = colors[token.kind] ?? UIColor(HighlightColors.codeCard.color(for: token.kind))
+            colors[token.kind] = color
+            text.append(NSAttributedString(string: token.text,
+                                           attributes: [.font: font, .foregroundColor: color]))
+        }
         if cache.count >= 100, let any = cache.keys.first { cache[any] = nil }
-        cache[Key(code: code, language: language)] = text
+        cache[Key(code: code, language: language, size: size)] = text
+    }
+}
+
+/// A code block as a real file for the share sheet.
+struct CodeExport: Transferable {
+    let code: String
+    let ending: String
+
+    static var transferRepresentation: some TransferRepresentation {
+        FileRepresentation(exportedContentType: .data) { item in
+            let folder = FileManager.default.temporaryDirectory
+                .appendingPathComponent("downloads/\(UUID().uuidString)")
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            let file = folder.appendingPathComponent("code.\(item.ending)")
+            try Data(item.code.utf8).write(to: file)
+            return SentTransferredFile(file)
+        }
     }
 }

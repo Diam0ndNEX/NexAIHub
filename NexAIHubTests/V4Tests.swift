@@ -52,6 +52,60 @@ final class V4Tests: XCTestCase {
         XCTAssertNil(old.cpuPowerW)
     }
 
+    // MARK: 4.3
+
+    func testStepsKeepTheirPlace() throws {
+        var message = ChatMessage(role: .assistant, content: "Grüß dich.", state: .streaming)
+        let json = #"{"i":1,"c":"","r":"","e":{"id":"a","kind":"tool","state":"running","title":"Writing x.html","detail":""}}"#
+        let delta = try BridgeJSON.decoder.decode(JobDelta.self, from: Data(json.utf8))
+        message.apply(try XCTUnwrap(delta.e))
+        message.content += " Done."
+        message.apply(ChatStep(id: "a", kind: "file", state: "done", title: "x.html",
+                               path: "x.html", size: 5))
+        XCTAssertEqual(message.steps?.count, 1)
+        XCTAssertEqual(message.steps?.first?.at, "Grüß dich.".utf8.count)
+        let rows = ChatRow.rows(for: [message], openThoughts: [])
+        XCTAssertEqual(rows.map { row -> String in
+            switch row.kind {
+            case .block: "text"
+            case .step(let step): step.title
+            case .footer: "footer"
+            default: "?"
+            }
+        }, ["text", "x.html", "text", "footer"])
+
+        // A new version replaces the card; what still ran is closed.
+        message.apply(ChatStep(id: "b", kind: "file", state: "done", title: "x.html", path: "x.html"))
+        message.apply(ChatStep(id: "c", kind: "tool", state: "waiting", title: "Script", code: "1"))
+        message.closeSteps()
+        XCTAssertEqual(message.steps?.map(\.id), ["b", "c"])
+        XCTAssertEqual(message.steps?.last?.state, "stopped")
+        let copy = try BridgeJSON.decoder.decode(ChatMessage.self,
+                                                 from: BridgeJSON.encoder.encode(message))
+        XCTAssertEqual(copy.steps, message.steps)
+    }
+
+    func testReadAloudSkipsCode() {
+        XCTAssertEqual(ReadAloud.plain("# Hi\n\n**You** and `me`\n\n```swift\nlet a = 1\n```\n- one"),
+                       "Hi\nYou and me\none")
+    }
+
+    func testPathsAreEscaped() {
+        XCTAssertEqual(BridgeClient.escape("a b&c=ü+#.txt"), "a%20b%26c%3D%C3%BC%2B%23.txt")
+    }
+
+    /// 4.2 shrank the whole chat on a long press. Words must be selectable.
+    func testTextCanBeSelected() {
+        let view = UITextView(usingTextLayoutManager: false)
+        view.attributedText = NativeText.inline(InlineParser.parse("Some **bold** [link](https://a.b)"),
+                                                size: 16)
+        XCTAssertEqual(view.text, "Some bold link")
+        let list = NativeText.list(ordered: true, items: [
+            MDListItem(indent: 0, inline: [.text("a")]), MDListItem(indent: 1, inline: [.text("b")])],
+                                   size: 16)
+        XCTAssertEqual(list.string, "1.\ta\n2.\tb")
+    }
+
     // MARK: 4.2
 
     func testMergeKeepsEveryMessage() {

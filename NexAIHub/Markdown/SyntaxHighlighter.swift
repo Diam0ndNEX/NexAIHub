@@ -31,6 +31,18 @@ struct HighlightColors: Equatable {
         number: Color(hex: 0xFFB547),
         type: Color(hex: 0x00D9FF),
         function: Color(hex: 0x6EA8FE))
+
+    func color(for kind: CodeToken.Kind) -> Color {
+        switch kind {
+        case .plain: base
+        case .keyword: keyword
+        case .string: string
+        case .comment: comment
+        case .number: number
+        case .type: type
+        case .function: function
+        }
+    }
 }
 
 // MARK: - Language specs
@@ -282,29 +294,5 @@ enum SyntaxHighlighter {
     private static func firstIsUppercase(_ word: String) -> Bool {
         guard word.count > 1, let first = word.first else { return false }
         return first.isUppercase
-    }
-
-    /// SwiftUI rendering helper. Fonts are applied by the caller (a `.font`
-    /// modifier wins over runs without an explicit font), only colors are
-    /// baked in here.
-    static func attributed(_ code: String, language: String?,
-                           colors: HighlightColors = .codeCard) -> AttributedString {
-        var result = AttributedString()
-        for token in tokens(code, language: language) {
-            var run = AttributedString(token.text)
-            let color: Color
-            switch token.kind {
-            case .plain: color = colors.base
-            case .keyword: color = colors.keyword
-            case .string: color = colors.string
-            case .comment: color = colors.comment
-            case .number: color = colors.number
-            case .type: color = colors.type
-            case .function: color = colors.function
-            }
-            run.foregroundColor = color
-            result.append(run)
-        }
-        return result
     }
 }

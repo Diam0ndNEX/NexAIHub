@@ -36,6 +36,9 @@ jobs:
       - name: Bridge tests
         run: python bridge/test_bridge.py
         env:
+          # Also downloads the Python packages and makes a file of every type.
+          NEX_TEST_PACKAGES: "1"
+        env:
           PYTHONUTF8: "1"
       # The part only Windows can test: the scripts the owner double-clicks.
       - name: Start Everything.bat and Stop Everything.bat
