@@ -37,11 +37,89 @@ def disk_usage() -> dict | None:
         return None
 
 
+# Windows' own energy meters, in milliwatts. No driver and no admin rights;
+# laptops without them simply have none of these. The package is the whole
+# processor chip, including its built-in graphics.
+_CPU_POWER_PATHS = (r"\Energy Meter(RAPL_Package0_PKG)\Power",
+                    r"\Energy Meter(Socket Power)\Power",
+                    r"\Energy Meter(Apu Power)\Power")
+_RETRY_S = 300.0
+
+
+class PdhCounter:
+    """Reads the first of ``paths`` this Windows has. The English names work
+    on every display language. ``read`` gives None when there is nothing."""
+
+    def __init__(self, paths) -> None:
+        self._paths = paths
+        self._query = None
+        self._counter = None
+        self._retry_at = 0.0
+
+    def _open(self) -> bool:
+        if self._counter is not None:
+            return True
+        if os.name != "nt" or time.monotonic() < self._retry_at:
+            return False
+        self._retry_at = time.monotonic() + _RETRY_S
+        pdh = ctypes.WinDLL("pdh")
+        handle, word = ctypes.c_void_p, ctypes.c_ulong
+        size = ctypes.c_size_t
+        pdh.PdhOpenQueryW.argtypes = [ctypes.c_wchar_p, size,
+                                      ctypes.POINTER(handle)]
+        pdh.PdhAddEnglishCounterW.argtypes = [handle, ctypes.c_wchar_p, size,
+                                              ctypes.POINTER(handle)]
+        pdh.PdhCollectQueryData.argtypes = [handle]
+        pdh.PdhCloseQuery.argtypes = [handle]
+        pdh.PdhGetFormattedCounterValue.argtypes = [
+            handle, word, ctypes.POINTER(word), ctypes.c_void_p]
+        query = handle()
+        if pdh.PdhOpenQueryW(None, 0, ctypes.byref(query)) != 0:
+            return False
+        for path in self._paths:
+            counter = handle()
+            # Adding a counter that does not exist can still succeed, so it
+            # only counts when a first reading works.
+            if (pdh.PdhAddEnglishCounterW(query, path, 0,
+                                          ctypes.byref(counter)) == 0
+                    and pdh.PdhCollectQueryData(query) == 0):
+                self._pdh, self._query, self._counter = pdh, query, counter
+                return True
+        pdh.PdhCloseQuery(query)
+        return False
+
+    def read(self) -> float | None:
+        class Value(ctypes.Structure):
+            _fields_ = [("status", ctypes.c_ulong),
+                        ("number", ctypes.c_double)]
+
+        try:
+            if not self._open() or self._pdh.PdhCollectQueryData(self._query):
+                return None
+            value = Value()
+            # 0x200 = PDH_FMT_DOUBLE; status 0 and 1 are valid readings.
+            if (self._pdh.PdhGetFormattedCounterValue(
+                    self._counter, 0x200, None, ctypes.byref(value)) != 0
+                    or value.status > 1):
+                return None
+            return value.number
+        except (OSError, AttributeError):
+            return None
+
+
 class _SystemSample:
     """Collects one sample; unknown values stay None."""
 
     def __init__(self) -> None:
         self._prev_cpu: tuple[float, float, float] | None = None
+        self._cpu_meter = PdhCounter(_CPU_POWER_PATHS)
+
+    def _cpu_power_w(self) -> float | None:
+        milliwatts = self._cpu_meter.read()
+        # A chip that is on never uses nothing: 0 means "not measured".
+        if milliwatts is None or not 0 < milliwatts < 1_000_000:
+            return None
+        return round(milliwatts / 1000.0, 1)
 
     def sample(self) -> dict:
         ram = self._ram()
@@ -49,6 +127,7 @@ class _SystemSample:
             "t": time.time(),
             "gpu": self._gpu(),
             "cpu_pct": self._cpu_pct(),
+            "cpu_power_w": self._cpu_power_w(),
             "ram_used_mb": ram[0],
             "ram_total_mb": ram[1],
             "ram_available_mb": ram[2],
@@ -193,6 +272,7 @@ class Sampler:
             sample = self._collector.sample()
         except Exception:
             sample = {"t": time.time(), "gpu": None, "cpu_pct": None,
+                      "cpu_power_w": None,
                       "ram_used_mb": None, "ram_total_mb": None,
                       "ram_available_mb": None, "battery": None}
         with self._lock:

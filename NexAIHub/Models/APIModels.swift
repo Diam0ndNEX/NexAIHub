@@ -121,6 +121,8 @@ struct SystemSample: Codable, Hashable, Identifiable {
     var t: Double?
     var gpu: GpuSample?
     var cpuPct: Double?
+    /// 4.1: the whole processor chip; nil when the laptop has no meter.
+    var cpuPowerW: Double?
     var ramUsedMb: Double?
     var ramTotalMb: Double?
     /// M19: available RAM (the number the Stats screen leads with).
@@ -937,6 +939,8 @@ struct UsageDay: Codable, Hashable, Identifiable {
     var promptTokens: Int
     var outputTokens: Int
     var gpuWh: Double
+    /// 4.1; nil from an older bridge.
+    var cpuWh: Double?
     var avgTps: Double?
 
     var id: String { day }

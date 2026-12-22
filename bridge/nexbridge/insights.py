@@ -137,7 +137,7 @@ class Usage:
         key = time.strftime("%Y-%m-%d", time.localtime(when))
         day = self._days.setdefault(key, {})
         for field in ("requests", "prompt_tokens", "output_tokens",
-                      "gpu_wh", "tps_sum", "tps_count"):
+                      "gpu_wh", "cpu_wh", "tps_sum", "tps_count"):
             day.setdefault(field, 0)
         return day
 
@@ -163,15 +163,20 @@ class Usage:
             self._save()
 
     def add_sample(self, sample: dict) -> None:
-        """Integrate GPU power over time into watt-hours."""
-        power = ((sample or {}).get("gpu") or {}).get("power_w")
+        """Add up GPU and CPU power over time into watt-hours."""
+        used = {"gpu_wh": ((sample or {}).get("gpu") or {}).get("power_w"),
+                "cpu_wh": (sample or {}).get("cpu_power_w")}
         now = float((sample or {}).get("t") or time.time())
         with self._lock:
             last, self._last_sample = self._last_sample, now
             # A gap means sleep or a restart: nothing was measured then.
-            if last is None or power is None or not 0 < now - last < 30:
+            if last is None or not 0 < now - last < 30:
                 return
-            self._day(now)["gpu_wh"] += float(power) * (now - last) / 3600.0
+            day = self._day(now)
+            for key, power in used.items():
+                if power is not None:
+                    day[key] = (float(day.get(key) or 0)
+                                + float(power) * (now - last) / 3600.0)
             if now - self._saved > _SAVE_EVERY_S:
                 self._save()
 
@@ -201,6 +206,7 @@ class Usage:
                     "prompt_tokens": int(day.get("prompt_tokens") or 0),
                     "output_tokens": int(day.get("output_tokens") or 0),
                     "gpu_wh": round(float(day.get("gpu_wh") or 0), 1),
+                    "cpu_wh": round(float(day.get("cpu_wh") or 0), 1),
                     "avg_tps": (round(day["tps_sum"] / count, 1)
                                 if count else None)})
         return {"days": result}

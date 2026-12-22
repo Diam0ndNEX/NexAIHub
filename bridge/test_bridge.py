@@ -1475,13 +1475,31 @@ def v4_unit_tests() -> None:
     usage.add_requests([entry])
     usage = Usage(os.path.join(tmp, "usage.json"))
     usage.add_requests([entry])
-    usage.add_sample({"t": now, "gpu": {"power_w": 90}})
-    usage.add_sample({"t": now + 20, "gpu": {"power_w": 90}})
+    usage.add_sample({"t": now, "gpu": {"power_w": 90}, "cpu_power_w": 18})
+    usage.add_sample({"t": now + 20, "gpu": {"power_w": 90},
+                      "cpu_power_w": 18})
+    usage.add_sample({"t": now + 22, "gpu": None})
     today = usage.public()["days"][-1]
     check("4.0 usage: counted once, energy added up",
           today["requests"] == 1 and today["output_tokens"] == 50
           and today["avg_tps"] == 60.0 and today["gpu_wh"] == 0.5
+          and today["cpu_wh"] == 0.1
           and len(usage.public()["days"]) == 14, str(today))
+
+    # --- CPU power (4.1) --------------------------------------------------
+    from nexbridge.sysinfo import PdhCounter, _SystemSample
+    reader = _SystemSample()
+    for raw, want in ((20080.0, 20.1), (0.0, None), (None, None)):
+        reader._cpu_meter = type("Meter", (), {"read": lambda self: raw})()
+        check("4.1 cpu power: %s mW" % raw, reader._cpu_power_w() == want)
+    check("4.1 cpu power: a missing meter is no error",
+          PdhCounter([r"\Energy Meter(nope)\Power"]).read() is None)
+    if os.name == "nt":
+        # The build machine has no energy meter; memory proves the reading.
+        free = PdhCounter([r"\Energy Meter(nope)\Power",
+                           r"\Memory\Available MBytes"]).read()
+        check("4.1 counters: falls through to one that exists",
+              free is not None and free > 10, str(free))
 
     # --- checkup ----------------------------------------------------------
     result = checkup(

@@ -1,6 +1,35 @@
 import Foundation
 import Combine
 
+/// How long the model may think. These are the levels Qwen4 really has;
+/// "medium" exists as a name but runs as high.
+enum ThinkingLevel: String, CaseIterable, Identifiable {
+    case off, low, high, xhigh
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .off: "Off"
+        case .low: "Low"
+        case .high: "High"
+        case .xhigh: "Extra high"
+        }
+    }
+
+    /// Always says it: many models think unless told not to.
+    var templateArguments: [String: JSONValue] {
+        self == .off ? ["enable_thinking": .bool(false)]
+            : ["enable_thinking": .bool(true), "reasoning_effort": .string(rawValue)]
+    }
+
+    /// The saved level. Up to 4.0 this was a switch, and on meant high.
+    static func saved(in defaults: UserDefaults) -> ThinkingLevel {
+        if let raw = defaults.string(forKey: "chat.thinkingLevel"),
+           let level = ThinkingLevel(rawValue: raw) { return level }
+        return defaults.bool(forKey: "chat.thinking") ? .high : .off
+    }
+}
+
 /// Chats with the laptop's model. The reply is written by a job on the
 /// laptop, so when the phone sleeps or loses the network it reattaches
 /// and catches up instead of losing the answer.
@@ -15,8 +44,8 @@ final class ChatStore: ObservableObject {
     @Published var systemPrompt: String {
         didSet { defaults.set(systemPrompt, forKey: "chat.systemPrompt") }
     }
-    @Published var thinking: Bool {
-        didSet { defaults.set(thinking, forKey: "chat.thinking") }
+    @Published var thinking: ThinkingLevel {
+        didSet { defaults.set(thinking.rawValue, forKey: "chat.thinkingLevel") }
     }
     /// 0 = no limit.
     @Published var maxTokens: Int {
@@ -35,7 +64,7 @@ final class ChatStore: ObservableObject {
         connection = connectionManager
         self.defaults = defaults
         systemPrompt = defaults.string(forKey: "chat.systemPrompt") ?? ""
-        thinking = defaults.object(forKey: "chat.thinking") as? Bool ?? false
+        thinking = ThinkingLevel.saved(in: defaults)
         maxTokens = defaults.integer(forKey: "chat.maxTokens")
         let base = FileManager.default
             .urls(for: .applicationSupportDirectory, in: .userDomainMask).first
@@ -143,9 +172,7 @@ final class ChatStore: ObservableObject {
     private func ask(in id: UUID) {
         guard let chat = conversation(id) else { return }
         var params = GenerationParams()
-        // Always say it: many models think unless told not to, so leaving
-        // the switch out made "off" do nothing.
-        params.chatTemplateKwargs = ["enable_thinking": .bool(thinking)]
+        params.chatTemplateKwargs = thinking.templateArguments
         if maxTokens > 0 { params.maxTokens = maxTokens }
         let request = ChatJobCreateRequest(
             model: nil,

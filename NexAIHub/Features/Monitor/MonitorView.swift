@@ -3,7 +3,7 @@ import Charts
 
 /// The series the history chart can show.
 enum StatsChartSeries: String, CaseIterable, Identifiable {
-    case gpuLoad, gpuTemp, vramUsed, ram, cpu, power, battery
+    case gpuLoad, gpuTemp, vramUsed, ram, cpu, power, cpuPower, battery
     var id: String { rawValue }
 
     var label: String {
@@ -14,6 +14,7 @@ enum StatsChartSeries: String, CaseIterable, Identifiable {
         case .ram: "Available RAM"
         case .cpu: "CPU"
         case .power: "GPU power"
+        case .cpuPower: "CPU power"
         case .battery: "Battery"
         }
     }
@@ -26,6 +27,7 @@ enum StatsChartSeries: String, CaseIterable, Identifiable {
         case .ram: sample.ramAvailableMb.map { $0 / 1024 }
         case .cpu: sample.cpuPct
         case .power: sample.gpu?.powerW
+        case .cpuPower: sample.cpuPowerW
         case .battery: sample.battery?.percent
         }
     }
@@ -35,7 +37,7 @@ enum StatsChartSeries: String, CaseIterable, Identifiable {
         case .gpuLoad, .cpu, .battery: String(format: "%.0f %%", value)
         case .gpuTemp: String(format: "%.0f °C", value)
         case .vramUsed, .ram: String(format: "%.1f GB", value)
-        case .power: String(format: "%.0f W", value)
+        case .power, .cpuPower: String(format: "%.0f W", value)
         }
     }
 
@@ -123,7 +125,8 @@ private struct MetersCard: View {
                             detail: "available of \(Format.gigabytes(sample.ramTotalMb))",
                             share: share(sample.ramUsedMb, sample.ramTotalMb),
                             level: (sample.ramAvailableMb ?? 9999) < 1024 ? "bad" : "ready"))
-        result.append(Meter(id: "CPU", value: percent(sample.cpuPct), detail: "",
+        result.append(Meter(id: "CPU", value: percent(sample.cpuPct),
+                            detail: sample.cpuPowerW.map { String(format: "%.0f W", $0) } ?? "",
                             share: sample.cpuPct.map { $0 / 100 }))
         if let battery = sample.battery {
             result.append(Meter(id: "Battery", value: percent(battery.percent),
@@ -233,7 +236,9 @@ private struct HistoryCard: View {
                 }
             }
             if points.count < 2 {
-                Text("The chart fills up while the bridge is running.")
+                Text(series == .cpuPower && system.latest != nil && system.latest?.cpuPowerW == nil
+                     ? "This laptop doesn't report its CPU power."
+                     : "The chart fills up while the bridge is running.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, minHeight: 180)
@@ -357,7 +362,7 @@ private struct UsageCard: View {
             switch self {
             case .tokens: Double(day.outputTokens)
             case .requests: Double(day.requests)
-            case .energy: day.gpuWh
+            case .energy: day.gpuWh + (day.cpuWh ?? 0)
             }
         }
     }
@@ -405,7 +410,9 @@ private struct UsageCard: View {
                 }
                 .pickerStyle(.segmented)
                 if measure == .energy {
-                    Text("Energy counts the graphics card only.")
+                    Text(laptop.usage.contains { ($0.cpuWh ?? 0) > 0 }
+                         ? "Graphics card and processor, without the screen and the rest. The processor counts since 4.1."
+                         : "Energy counts the graphics card only.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }

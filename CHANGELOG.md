@@ -4,6 +4,13 @@ Plain lines for you as the user — newest version first. This same file
 is bundled into the app: Settings > What's new shows it, and after an
 update the newest entry is shown once on first launch.
 
+## 4.1.0 - 2026-12-22
+
+- CPU power: Monitor shows how many watts the processor uses, with its own
+  graph, and Usage counts it into the energy per day.
+- Thinking now has levels: Off, Low, High and Extra high. Before, "on" always
+  meant High. Low gives you some thinking without the long wait.
+
 ## 4.0.0 - 2026-12-22
 
 A completely new app, plus everything that was broken in 3.0.

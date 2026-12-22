@@ -229,7 +229,11 @@ private struct ChatScreen: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             Menu {
-                Toggle("Thinking", systemImage: "brain", isOn: $chat.thinking)
+                Picker("Thinking: \(chat.thinking.label)", systemImage: "brain",
+                       selection: $chat.thinking) {
+                    ForEach(ThinkingLevel.allCases) { Text($0.label).tag($0) }
+                }
+                .pickerStyle(.menu)
                 if let conversation, !conversation.messages.isEmpty {
                     ShareLink(item: ChatStore.markdown(conversation))
                 }

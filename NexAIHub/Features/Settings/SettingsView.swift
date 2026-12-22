@@ -222,7 +222,9 @@ private struct ChatSettings: View {
             }
             .listRowBackground(Theme.surface)
             Section {
-                Toggle("Thinking", isOn: $chat.thinking)
+                Picker("Thinking", selection: $chat.thinking) {
+                    ForEach(ThinkingLevel.allCases) { Text($0.label).tag($0) }
+                }
                 Picker("Longest reply", selection: $chat.maxTokens) {
                     Text("No limit").tag(0)
                     ForEach([1024, 2048, 4096, 8192, 16_384], id: \.self) {
@@ -230,7 +232,7 @@ private struct ChatSettings: View {
                     }
                 }
             } footer: {
-                Text("Thinking gives better answers to hard questions and takes longer. It counts towards the length.")
+                Text("More thinking helps with hard questions, but one reply can take many times longer. It counts towards the length.")
             }
             .listRowBackground(Theme.surface)
             Section {

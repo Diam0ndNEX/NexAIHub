@@ -28,6 +28,30 @@ final class V4Tests: XCTestCase {
         XCTAssertTrue(String(decoding: body, as: UTF8.self).contains(#""cwd":"""#))
     }
 
+    // MARK: 4.1
+
+    func testThinkingLevels() throws {
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: "thinking-\(UUID().uuidString)"))
+        XCTAssertEqual(ThinkingLevel.saved(in: defaults), .off)
+        defaults.set(true, forKey: "chat.thinking")
+        XCTAssertEqual(ThinkingLevel.saved(in: defaults), .high)
+        defaults.set("low", forKey: "chat.thinkingLevel")
+        XCTAssertEqual(ThinkingLevel.saved(in: defaults), .low)
+        XCTAssertEqual(ThinkingLevel.off.templateArguments, ["enable_thinking": .bool(false)])
+        var params = GenerationParams()
+        params.chatTemplateKwargs = ThinkingLevel.xhigh.templateArguments
+        let body = String(decoding: try BridgeJSON.encoder.encode(params), as: UTF8.self)
+        XCTAssertTrue(body.contains(#""reasoning_effort":"xhigh""#), body)
+    }
+
+    func testCPUPowerDecodes() throws {
+        let sample = try BridgeJSON.decoder.decode(
+            SystemSample.self, from: Data(#"{"t":1.0,"cpu_pct":12.0,"cpu_power_w":20.1}"#.utf8))
+        XCTAssertEqual(StatsChartSeries.cpuPower.value(for: sample), 20.1)
+        let old = try BridgeJSON.decoder.decode(SystemSample.self, from: Data(#"{"t":1.0}"#.utf8))
+        XCTAssertNil(old.cpuPowerW)
+    }
+
     // MARK: Pairing
 
     func testInviteKeepsHttps() throws {

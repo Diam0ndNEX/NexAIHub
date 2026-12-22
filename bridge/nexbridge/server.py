@@ -404,7 +404,8 @@ class Bridge:
 
     def system(self) -> dict:
         return self.sampler.latest() or {"t": time.time(), "gpu": None,
-                                         "cpu_pct": None, "ram_used_mb": None,
+                                         "cpu_pct": None, "cpu_power_w": None,
+                                         "ram_used_mb": None,
                                          "ram_total_mb": None,
                                          "ram_available_mb": None,
                                          "battery": None}

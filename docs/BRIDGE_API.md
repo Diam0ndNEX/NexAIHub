@@ -177,10 +177,12 @@ Wrong PIN -> 403. After 5 wrong PINs the PIN is replaced (new PIN printed) and
 {"t":1765620000.0,
  "gpu":{"name":"NVIDIA GeForce RTX 5060 Laptop GPU","util_pct":87,
         "vram_used_mb":7480,"vram_total_mb":8151,"temp_c":71,"power_w":78.5},
- "cpu_pct":34.2,"ram_used_mb":28100,"ram_total_mb":32480,
+ "cpu_pct":34.2,"cpu_power_w":20.1,"ram_used_mb":28100,"ram_total_mb":32480,
  "ram_available_mb":9216,
  "battery":{"percent":100,"charging":false,"on_ac":true}}
 ```
+`cpu_power_w` (4.1) is the whole processor chip, from Windows' "Energy Meter"
+counters (no driver, no admin); null on laptops without them.
 `ram_available_mb` (M19) drives the big RAM tile: warn under 1.5 GB, red under
 1 GB. Any unknown value is `null`. Sources: `nvidia-smi` (timeout 3 s,
 `CREATE_NO_WINDOW`); CPU via `ctypes` `GetSystemTimes` delta; RAM via
@@ -546,8 +548,8 @@ models every field).
 ## 17. Chat job params (M21 phase 2)
 
 `POST /v1/chat/jobs` `params` additionally accepts
-`chat_template_kwargs` (e.g. `{"enable_thinking":true}` — the emergency
-chat's Thinking switch) and is forwarded to the model server as-is when a
+`chat_template_kwargs` (4.1: `{"enable_thinking":false}`, or `true` with
+`"reasoning_effort"` `low`, `high` or `xhigh` — the chat's Thinking level) and is forwarded to the model server as-is when a
 non-empty dict. `max_tokens` was already forwarded.
 
 ## 18. Speed test + slowdown watch (M21 phase 3)
@@ -669,7 +671,7 @@ running and before the first run.
   "text"}]}`, newest first, kept across restarts (max 1000). `level`: info,
   good, warn, bad. `DELETE /v1/timeline` clears it.
 - `GET /v1/usage` -> `{"days": [{"day": "2026-12-22", "requests",
-  "prompt_tokens", "output_tokens", "gpu_wh", "avg_tps"}]}`, 14 days, today
+  "prompt_tokens", "output_tokens", "gpu_wh", "cpu_wh", "avg_tps"}]}`, 14 days, today
   last.
 - `GET /v1/checkup` -> `{"t", "checks": [{"id", "level", "title", "detail",
   "fix"}]}`, worst first. `level`: bad, warn, ok. `fix` is null,
