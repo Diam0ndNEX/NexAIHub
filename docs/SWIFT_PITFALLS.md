@@ -16,10 +16,17 @@ These are real errors seen in earlier projects by this same agent setup, plus co
 4. Memberwise init argument order must match property declaration order.
 5. Do not invent APIs. If unsure an API exists in iOS 18 SDK, use a simpler known one.
    Examples of APIs that do NOT exist / do not compile here: `URLResponse.download(with:)`,
-   `.glassEffect`, `GlassEffectContainer`, `WebView` (SwiftUI, iOS 26), `@Observable` macros are
+   `.glassEffect`/`WebView` without `if #available(iOS 26.0, *)`; `@Observable` macros are
    allowed by SDK but this project uses ObservableObject only - do not mix.
 6. Content sitting under the status bar / Dynamic Island: do not put `.ignoresSafeArea()` on
    content that has text or controls. Only backgrounds ignore safe areas.
+
+## The bridge contract in Swift (bugs that shipped in 3.0)
+- `.convertFromSnakeCase` turns `job_id` into `jobId`. A property named `jobID` never decodes.
+- Milliseconds and speeds are floats. `Int?` fails on `812.3`, and `try?` then hides it.
+- `nil` in an Encodable body is left out. To clear a field, send `""`.
+- Add a call for every new route to `LiveBridgeTests.testEveryAnswerDecodes`.
+- A `Task` stored in a view dies with it: long work belongs in a store.
 
 ## Common traps
 - `onChange(of:)`: use the iOS 17+ form `.onChange(of: value) { oldValue, newValue in }` or

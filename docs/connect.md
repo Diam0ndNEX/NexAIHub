@@ -3,6 +3,11 @@
 Everything needed to pair an iPhone/iPad with the Nex Bridge — from the
 laptop and from anywhere on the tailnet. (M17, "connect me".)
 
+## Quick start (4.0)
+
+Double-click `Start Everything.bat`, then run `ops\pin.ps1` for the address and
+the PIN. A second device: Settings > Security > Add a device with a QR code.
+
 ## The addresses
 
 | What | Address | Notes |

@@ -467,7 +467,24 @@
     once. Kept: CI green; the owner confirms it appears and syncs
     with his self-signed IPA.
 
+- [x] 4.0 - Redesign from the ground up (done by Claude, 2026-12-22)
+  - Review of 3.0 first; its bugs are listed in CHANGELOG 4.0.0 "Fixed".
+  - Bridge: stack.py, insights.py, update.py, quick.py; the restart from the
+    phone keeps bridge/config.json; one upstream request per chat message.
+  - App: all screens new, `AppStores` creates the stores, chats and terminal
+    live in stores. StatsStore and the 3.0 screens are gone.
+  - Start Everything.bat / Stop Everything.bat -> ops/start-all.ps1.
+  - test.yml starts a real fake-model bridge; LiveBridgeTests runs the app's
+    client, chat and every screen against it.
+  - Not verified here (needs the laptop): the .bat files and the PowerShell
+    parts, quick controls, clipboard, GPU process list, the widget's data with
+    a self-signed app group.
+
 ## Current milestone / Next step
+4.0.0: the owner runs git pull, double-clicks Start Everything.bat, installs the
+new IPA and reports back.
+
+Older notes:
 M21 complete: app + bridge 3.0.0, bridge suite 303 checks ALL GREEN,
 CI green. The owner installs the new build and works through the
 M21 test list (startup task, ntfy setup, widget, Face ID, intents,
