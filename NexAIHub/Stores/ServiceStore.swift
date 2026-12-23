@@ -103,15 +103,18 @@ final class ServiceStore: ObservableObject {
     /// and the next screen then said "cancelled".
     func refresh() async {
         if let loading { return await loading.value }
-        let task = Task { await load() }
+        // Cleared by the task itself: whoever waits for it finds it gone.
+        let task = Task {
+            await load()
+            loading = nil
+        }
         loading = task
         await task.value
-        loading = nil
     }
 
     /// One that started after this call.
     private func refreshAgain() async {
-        while let loading { await loading.value; await Task.yield() }
+        while let loading { await loading.value }
         await refresh()
     }
 

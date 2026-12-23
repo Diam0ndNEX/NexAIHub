@@ -213,13 +213,16 @@ jobs:
           grep -q "BUILD SUCCEEDED" test.log
           xcrun simctl bootstatus "$UDID" -b
       - name: Unit tests
+        timeout-minutes: 35
         run: |
           set -o pipefail
           xcodebuild -project NexAIHub.xcodeproj -scheme NexAIHub -configuration Debug \
             -destination "platform=iOS Simulator,id=$UDID" -derivedDataPath build \
             CODE_SIGNING_ALLOWED=NO CURRENT_PROJECT_VERSION=${{ github.run_number }} \
+            -test-timeouts-enabled YES -default-test-execution-time-allowance 420 \
+            -maximum-test-execution-time-allowance 420 \
             test-without-building 2>&1 | tee test.log \
-            | grep -E "error:|Test Case .* failed|XCTAssert|Executed [0-9]+ test|Test skipped|TEST (EXECUTE )?(SUCCEEDED|FAILED)" || true
+            | grep --line-buffered -E "error:|Test Case .* started|Test Case .* failed|XCTAssert|Executed [0-9]+ test|Test skipped|TEST (EXECUTE )?(SUCCEEDED|FAILED)" || true
           grep -qE "TEST (EXECUTE )?SUCCEEDED" test.log
       - name: Collect the pictures of every screen
         if: always()
