@@ -35,7 +35,7 @@ import urllib.request
 from collections import deque
 
 _POLL_S = 2.0
-_KEEP = 30
+_KEEP = 500             # requests, also across a restart
 _METRICS_TIMEOUT_S = 1.5
 
 _PP_RE = re.compile(r"pp=([0-9]+(?:\.[0-9]+)?)\s*t/s", re.IGNORECASE)
@@ -78,6 +78,10 @@ def parse_metrics_requests(payload: dict, seen: set) -> list[dict]:
         if not isinstance(req, dict):
             continue
         rid = str(req.get("id") or "")
+        # Numbers can start again when Basalt restarts, times don't.
+        if rid and isinstance(req.get("time"), (int, float)) \
+                and req["time"] >= 1_000_000_000:
+            rid = "%s@%d" % (rid, req["time"])
         if rid and rid in seen:
             continue
         decode = req.get("decode_tok_s")
@@ -125,7 +129,9 @@ class SpeedMonitor:
 
     def __init__(self, path_provider, poll_s: float = _POLL_S,
                  keep: int = _KEEP,
-                 metrics_url_provider=None, on_entries=None) -> None:
+                 metrics_url_provider=None, on_entries=None,
+                 path: str | None = None) -> None:
+        self._path = path               # where the history is kept
         self._on_entries = on_entries   # callable(list) for new requests
         self._path_provider = path_provider   # callable -> str | None
         self._metrics_url_provider = metrics_url_provider  # callable -> str | None
@@ -136,9 +142,38 @@ class SpeedMonitor:
         # Finished-request ids already recorded (bounded).
         self._seen_ids: deque = deque(maxlen=1000)
         self._seen_set: set = set()
+        self._load()
         self._stop = threading.Event()
         self._thread = threading.Thread(target=self._loop,
                                         name="nex-modelspeed", daemon=True)
+
+    def _load(self) -> None:
+        if not self._path:
+            return
+        try:
+            with open(self._path, "r", encoding="utf-8") as handle:
+                saved = json.load(handle)
+        except (OSError, ValueError):
+            return
+        for entry in saved if isinstance(saved, list) else []:
+            if isinstance(entry, dict) \
+                    and isinstance(entry.get("t"), (int, float)):
+                self._history.append(entry)
+                if entry.get("request_id"):
+                    self._seen_ids.append(entry["request_id"])
+                    self._seen_set.add(entry["request_id"])
+
+    def _save(self) -> None:
+        if not self._path:
+            return
+        with self._lock:
+            entries = list(self._history)
+        try:
+            with open(self._path + ".tmp", "w", encoding="utf-8") as handle:
+                json.dump(entries, handle)
+            os.replace(self._path + ".tmp", self._path)
+        except OSError:
+            pass
 
     def start(self) -> None:
         self._read_log(initial=True)  # parse whatever is already in the log
@@ -186,6 +221,8 @@ class SpeedMonitor:
                     self._seen_ids.append(rid)
             if entries:
                 self._history.extend(entries)
+        if entries:
+            self._save()
         if entries and self._on_entries is not None:
             self._on_entries(entries)
         return True
@@ -234,6 +271,6 @@ class SpeedMonitor:
         with self._lock:
             return dict(self._history[-1]) if self._history else None
 
-    def history(self) -> list:
+    def history(self, limit: int = 30) -> list:
         with self._lock:
-            return [dict(item) for item in self._history]
+            return [dict(item) for item in list(self._history)[-limit:]]

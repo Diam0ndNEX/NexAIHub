@@ -234,8 +234,10 @@ def checkup(*, cards: list, sample: dict, stack_ids: list, slowdown,
             card = by_id.get(service_id) or {}
             name = card.get("name") or service_id
             state = card.get("state")
-            if state in ("loading", "starting"):
-                add("service-" + service_id, "warn", "%s is loading" % name,
+            if state in ("loading", "starting", "stopping", "restarting",
+                         "checking"):
+                add("service-" + service_id, "warn", "%s is %s" % (
+                    name, "being checked" if state == "checking" else state),
                     "Give it a moment.")
             elif not card.get("running"):
                 add("service-" + service_id, "bad", "%s is %s" % (

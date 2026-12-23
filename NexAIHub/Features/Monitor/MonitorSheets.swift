@@ -83,7 +83,7 @@ struct SpeedTestView: View {
                 Task {
                     defer { restarting = false }
                     let ok = await services.perform(id: "basalt", action: "restart")
-                    toaster.show(ok ? "Basalt is restarting" : (services.error ?? "That did not work"),
+                    toaster.show(ok ? "Basalt is restarting" : services.failure(of: "basalt"),
                                  failed: !ok)
                 }
             } label: {
@@ -263,7 +263,7 @@ struct ProcessesView: View {
             error = nil
         } catch is CancellationError {
         } catch {
-            self.error = error.localizedDescription
+            if !error.isCancelled { self.error = error.localizedDescription }
         }
     }
 

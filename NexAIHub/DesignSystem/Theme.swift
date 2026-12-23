@@ -43,7 +43,7 @@ enum Theme {
         case "good", "ok", "ready", "done": success
         case "warn": warning
         case "bad", "crashed", "failed": danger
-        case "loading", "starting", "working": accent
+        case "loading", "starting", "working", "stopping", "restarting": accent
         default: Color.secondary
         }
     }

@@ -195,6 +195,12 @@ jobs:
               {"id": "hello", "name": "Say hello", "command": "echo hello", "confirm": True},
               {"id": "space", "name": "Free disk space", "command": "df -h /"}]},
               open(d + "/commands.json", "w"))
+          import time
+          json.dump([{"t": time.time() - 900 * (40 - n), "pp_tps": 2500 + 20 * n,
+                      "tg_tps": 60 + n % 7 * 3, "acc_pct": 55 + n % 9,
+                      "prompt_tokens": 3000 + 90 * n, "output_tokens": 300 + 11 * n,
+                      "request_id": "ci%d" % n} for n in range(40)],
+                    open(d + "/speeds.json", "w"))
           PY
           nohup python3 bridge/nex_bridge.py --port 8799 --data-dir "$D" --fake-llm > "$D/out.log" 2>&1 &
           for i in $(seq 20); do curl -sf http://127.0.0.1:8799/ping && break; sleep 1; done

@@ -296,6 +296,7 @@ final class Toaster: ObservableObject {
     }
 
     func show(_ error: Error) {
+        guard !error.isCancelled else { return }
         show(error.localizedDescription, failed: true)
     }
 
@@ -344,6 +345,15 @@ enum Format {
         if days > 0 { return "\(days)d \(hours)h" }
         if hours > 0 { return "\(hours)h \(minutes)m" }
         return "\(minutes)m"
+    }
+
+    /// Bytes per second.
+    static func rate(_ bytes: Double?) -> String {
+        guard let bytes else { return "–" }
+        if bytes >= 1_000_000_000 { return String(format: "%.1f GB/s", bytes / 1_000_000_000) }
+        if bytes >= 10_000_000 { return String(format: "%.0f MB/s", bytes / 1_000_000) }
+        if bytes >= 100_000 { return String(format: "%.1f MB/s", bytes / 1_000_000) }
+        return String(format: "%.0f KB/s", bytes / 1000)
     }
 
     static func gigabytes(_ megabytes: Double?) -> String {

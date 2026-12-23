@@ -425,7 +425,7 @@ private struct CommandEditor: View {
                                 Haptics.success()
                                 dismiss()
                             } catch {
-                                self.error = error.localizedDescription
+                                if !error.isCancelled { self.error = error.localizedDescription }
                             }
                         }
                     }
@@ -505,7 +505,7 @@ private struct ScheduleEditor: View {
                 Haptics.success()
                 dismiss()
             } catch {
-                self.error = error.localizedDescription
+                if !error.isCancelled { self.error = error.localizedDescription }
             }
         }
     }

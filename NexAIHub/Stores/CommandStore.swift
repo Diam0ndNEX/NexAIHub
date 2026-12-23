@@ -50,7 +50,7 @@ final class CommandStore: ObservableObject {
             connectionManager.note(err)
             error = err.errorDescription ?? err.localizedDescription
         } catch {
-            self.error = error.localizedDescription
+            if !error.isCancelled { self.error = error.localizedDescription }
         }
     }
 
@@ -79,7 +79,7 @@ final class CommandStore: ObservableObject {
             error = err.errorDescription ?? err.localizedDescription
             return false
         } catch {
-            self.error = error.localizedDescription
+            if !error.isCancelled { self.error = error.localizedDescription }
             return false
         }
     }
@@ -118,7 +118,7 @@ final class CommandStore: ObservableObject {
             connectionManager.note(err)
             schedulesError = err.errorDescription ?? err.localizedDescription
         } catch {
-            schedulesError = error.localizedDescription
+            if !error.isCancelled { schedulesError = error.localizedDescription }
         }
     }
 
@@ -289,7 +289,7 @@ final class ModelSpeedStore: ObservableObject {
             connectionManager.note(err)
             error = err.errorDescription ?? err.localizedDescription
         } catch {
-            self.error = error.localizedDescription
+            if !error.isCancelled { self.error = error.localizedDescription }
         }
     }
 }

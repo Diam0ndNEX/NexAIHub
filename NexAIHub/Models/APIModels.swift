@@ -109,12 +109,29 @@ struct GpuSample: Codable, Hashable {
     var vramTotalMb: Double?
     var tempC: Double?
     var powerW: Double?
+    /// 4.5
+    var clockMhz: Double?
+    /// "heat", "power" or nil.
+    var slowedBy: String?
 }
 
 struct BatterySample: Codable, Hashable {
     var percent: Double?
     var charging: Bool?
     var onAc: Bool?
+    /// 4.5: only on battery, when Windows knows it.
+    var minutesLeft: Int?
+}
+
+/// Bytes per second.
+struct NetworkSample: Codable, Hashable {
+    var downBps: Double?
+    var upBps: Double?
+}
+
+struct DiskActivity: Codable, Hashable {
+    var readBps: Double?
+    var writeBps: Double?
 }
 
 struct SystemSample: Codable, Hashable, Identifiable {
@@ -129,6 +146,17 @@ struct SystemSample: Codable, Hashable, Identifiable {
     var ramAvailableMb: Double?
     var battery: BatterySample?
     var disk: DiskSample?
+    /// 4.5
+    var net: NetworkSample?
+    var diskIo: DiskActivity?
+    /// How long the laptop is on; only in the newest sample.
+    var uptimeS: Double?
+
+    /// Graphics card and processor together.
+    var powerW: Double? {
+        guard gpu?.powerW != nil || cpuPowerW != nil else { return nil }
+        return (gpu?.powerW ?? 0) + (cpuPowerW ?? 0)
+    }
 
     var id: Double { t ?? 0 }
 }
@@ -216,6 +244,19 @@ struct ServiceActionResult: Codable, Hashable {
     var message: String?
     var note: String?
     var service: ServiceInfo?
+
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        ok = try values.decodeIfPresent(Bool.self, forKey: .ok)
+        already = try values.decodeIfPresent(Bool.self, forKey: .already)
+        restarted = try values.decodeIfPresent(Bool.self, forKey: .restarted)
+        wasRunning = try values.decodeIfPresent(Bool.self, forKey: .wasRunning)
+        message = try values.decodeIfPresent(String.self, forKey: .message)
+        note = try values.decodeIfPresent(String.self, forKey: .note)
+        // Before 4.5 the bridge sent an empty object here after its own
+        // restart, and the app then said the restart had failed.
+        service = try? values.decodeIfPresent(ServiceInfo.self, forKey: .service)
+    }
 }
 
 // MARK: - Saved commands (M19)
@@ -272,6 +313,8 @@ struct ModelSpeedSample: Codable, Hashable, Identifiable {
     var tgTps: Double?
     /// Drafts accepted (acc=..%).
     var accPct: Double?
+    var promptTokens: Int?
+    var outputTokens: Int?
 
     var id: Double { t ?? 0 }
 }

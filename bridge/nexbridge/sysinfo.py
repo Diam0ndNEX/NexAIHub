@@ -23,8 +23,77 @@ _COARSE_MAX = _COARSE_SECONDS // int(_SAMPLE_INTERVAL * _COARSE_EVERY)
 _SAVE_EVERY_S = 300.0           # the 24 h graph survives a restart
 _CREATE_NO_WINDOW = 0x08000000
 
-_SMI_QUERY = ("nvidia-smi --query-gpu=name,utilization.gpu,memory.used,memory.total,"
-              "temperature.gpu,power.draw --format=csv,noheader,nounits")
+_SMI_FIELDS = ("name,utilization.gpu,memory.used,memory.total,"
+               "temperature.gpu,power.draw")
+# Not every driver knows these, and one unknown name fails the whole call.
+_SMI_MORE = ",clocks.sm,clocks_throttle_reasons.active"
+
+
+def slowed_by(reasons: str) -> str | None:
+    """What holds the GPU back, from nvidia-smi's bit field: "heat",
+    "power" (its power limit, normal under full load) or None."""
+    try:
+        bits = int(reasons.strip(), 16)
+    except ValueError:
+        return None
+    if bits & (0x20 | 0x40):
+        return "heat"
+    return "power" if bits & (0x04 | 0x80) else None
+
+
+class _IfRow(ctypes.Structure):
+    """MIB_IF_ROW2, one network adapter."""
+    _fields_ = [("luid", ctypes.c_uint64), ("index", ctypes.c_uint32),
+                ("guid", ctypes.c_byte * 16), ("alias", ctypes.c_uint16 * 257),
+                ("description", ctypes.c_uint16 * 257),
+                ("address_length", ctypes.c_uint32),
+                ("address", ctypes.c_byte * 32),
+                ("permanent", ctypes.c_byte * 32), ("mtu", ctypes.c_uint32),
+                ("type", ctypes.c_uint32), ("tunnel", ctypes.c_uint32),
+                ("media", ctypes.c_uint32), ("medium", ctypes.c_uint32),
+                ("access", ctypes.c_uint32), ("direction", ctypes.c_uint32),
+                ("flags", ctypes.c_uint8), ("oper", ctypes.c_uint32),
+                ("admin", ctypes.c_uint32), ("connected", ctypes.c_uint32),
+                ("network", ctypes.c_byte * 16),
+                ("connection", ctypes.c_uint32),
+                ("send_speed", ctypes.c_uint64),
+                ("receive_speed", ctypes.c_uint64),
+                ("received", ctypes.c_uint64),
+                ("in_more", ctypes.c_uint64 * 8),
+                ("sent", ctypes.c_uint64), ("out_more", ctypes.c_uint64 * 8)]
+
+
+def network_bytes() -> tuple[int, int] | None:
+    """Bytes received and sent since the start, over the real adapters."""
+    if os.name != "nt":
+        try:
+            received = sent = 0
+            with open("/proc/net/dev", encoding="ascii") as handle:
+                for line in handle.readlines()[2:]:
+                    name, _, numbers = line.partition(":")
+                    if name.strip() != "lo":
+                        received += int(numbers.split()[0])
+                        sent += int(numbers.split()[8])
+            return received, sent
+        except (OSError, ValueError, IndexError):
+            return None
+    api = ctypes.WinDLL("iphlpapi")
+    api.FreeMibTable.argtypes = [ctypes.c_void_p]
+    api.FreeMibTable.restype = None
+    table = ctypes.c_void_p()
+    if api.GetIfTable2(ctypes.byref(table)) != 0 or not table.value:
+        return None
+    try:
+        count = ctypes.c_uint32.from_address(table.value).value
+        rows = (_IfRow * count).from_address(table.value + 8)
+        # Up, Ethernet or Wi-Fi, and not a filter that repeats another one.
+        up = [(row.flags & 1, row.received, row.sent) for row in rows
+              if row.oper == 1 and row.type in (6, 71) and not row.flags & 2]
+        # Virtual adapters (VPN, virtual machines) send through a real one.
+        up = [row for row in up if row[0]] or up
+        return sum(row[1] for row in up), sum(row[2] for row in up)
+    finally:
+        api.FreeMibTable(table)
 
 
 def disk_usage() -> dict | None:
@@ -52,8 +121,9 @@ class PdhCounter:
     """Reads the first of ``paths`` this Windows has. The English names work
     on every display language. ``read`` gives None when there is nothing."""
 
-    def __init__(self, paths) -> None:
+    def __init__(self, paths, rate: bool = False) -> None:
         self._paths = paths
+        self._rate = rate   # needs two readings, the first one is no error
         self._query = None
         self._counter = None
         self._retry_at = 0.0
@@ -102,7 +172,7 @@ class PdhCounter:
             # 0x200 = PDH_FMT_DOUBLE; status 0 and 1 are valid readings.
             if (self._pdh.PdhGetFormattedCounterValue(
                     self._counter, 0x200, None, ctypes.byref(value)) != 0
-                    or value.status > 1):
+                    or value.status > 1 or (self._rate and value.number < 0)):
                 return None
             return value.number
         except (OSError, AttributeError):
@@ -115,6 +185,11 @@ class _SystemSample:
     def __init__(self) -> None:
         self._prev_cpu: tuple[float, float, float] | None = None
         self._cpu_meter = PdhCounter(_CPU_POWER_PATHS)
+        disk = r"\PhysicalDisk(_Total)\Disk %s Bytes/sec"
+        self._disk_read = PdhCounter([disk % "Read"], rate=True)
+        self._disk_write = PdhCounter([disk % "Write"], rate=True)
+        self._net: tuple[float, int, int] | None = None
+        self._smi_more = True
 
     def _cpu_power_w(self) -> float | None:
         milliwatts = self._cpu_meter.read()
@@ -122,6 +197,31 @@ class _SystemSample:
         if milliwatts is None or not 0 < milliwatts < 1_000_000:
             return None
         return round(milliwatts / 1000.0, 1)
+
+    def _traffic(self) -> dict | None:
+        """Network speed since the last sample, in bytes per second."""
+        try:
+            now = network_bytes()
+        except (OSError, AttributeError, ValueError):
+            now = None
+        if now is None:
+            self._net = None
+            return None
+        last, self._net = self._net, (time.monotonic(), *now)
+        if last is None:
+            return None
+        seconds = self._net[0] - last[0]
+        down, up = now[0] - last[1], now[1] - last[2]
+        # Less than before: an adapter was unplugged.
+        if seconds <= 0 or down < 0 or up < 0:
+            return None
+        return {"down_bps": round(down / seconds), "up_bps": round(up / seconds)}
+
+    def _disk_io(self) -> dict | None:
+        read, write = self._disk_read.read(), self._disk_write.read()
+        if read is None and write is None:
+            return None
+        return {"read_bps": round(read or 0), "write_bps": round(write or 0)}
 
     def sample(self) -> dict:
         ram = self._ram()
@@ -135,6 +235,8 @@ class _SystemSample:
             "ram_available_mb": ram[2],
             "battery": self._battery(),
             "disk": disk_usage(),
+            "net": self._traffic(),
+            "disk_io": self._disk_io(),
         }
 
     def _gpu(self) -> dict | None:
@@ -142,9 +244,16 @@ class _SystemSample:
             kwargs: dict = {"capture_output": True, "text": True, "timeout": 3}
             if os.name == "nt":
                 kwargs["creationflags"] = _CREATE_NO_WINDOW
-                out = subprocess.run(_SMI_QUERY, shell=True, **kwargs)
-            else:
-                out = subprocess.run(_SMI_QUERY.split(), **kwargs)
+
+            def ask(fields: str):
+                return subprocess.run(
+                    ["nvidia-smi", "--query-gpu=" + fields,
+                     "--format=csv,noheader,nounits"], **kwargs)
+
+            out = ask(_SMI_FIELDS + (_SMI_MORE if self._smi_more else ""))
+            if out.returncode != 0 and self._smi_more:
+                out = ask(_SMI_FIELDS)
+                self._smi_more = out.returncode != 0
             if out.returncode != 0 or not (out.stdout or "").strip():
                 return None
             first = out.stdout.strip().splitlines()[0]
@@ -165,6 +274,8 @@ class _SystemSample:
                 "vram_total_mb": _num(3),
                 "temp_c": _num(4),
                 "power_w": _num(5),
+                "clock_mhz": _num(6) if len(parts) > 7 else None,
+                "slowed_by": slowed_by(parts[7]) if len(parts) > 7 else None,
             }
         except (OSError, subprocess.SubprocessError):
             return None
@@ -238,8 +349,11 @@ class _SystemSample:
             if no_battery:
                 return {"percent": 100 if percent is None else percent,
                         "charging": False, "on_ac": True}
+            left = status.BatteryLifeTime   # seconds; -1 = not known
             return {"percent": percent, "charging": bool(status.BatteryFlag & 0x08),
-                    "on_ac": on_ac}
+                    "on_ac": on_ac,
+                    "minutes_left": (left // 60 if on_ac is False
+                                     and left != 0xFFFFFFFF else None)}
         except OSError:
             return None
 

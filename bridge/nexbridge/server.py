@@ -133,7 +133,8 @@ class Bridge:
         # fallback for servers without /metrics.
         self.speed = SpeedMonitor(self._speed_log_path,
                                   metrics_url_provider=self._speed_metrics_url,
-                                  on_entries=self.usage.add_requests)
+                                  on_entries=self.usage.add_requests,
+                                  path=os.path.join(data_dir, "speeds.json"))
         # M21 bug 3: whether the before-login scheduled task exists is
         # checked with schtasks and cached (it changes rarely).
         self._startup_task_cache: tuple[float, bool] | None = None
@@ -423,12 +424,11 @@ class Bridge:
         }
 
     def system(self) -> dict:
-        return self.sampler.latest() or {"t": time.time(), "gpu": None,
-                                         "cpu_pct": None, "cpu_power_w": None,
-                                         "ram_used_mb": None,
-                                         "ram_total_mb": None,
-                                         "ram_available_mb": None,
-                                         "battery": None}
+        sample = self.sampler.latest() or {
+            "t": time.time(), "gpu": None, "cpu_pct": None,
+            "cpu_power_w": None, "ram_used_mb": None, "ram_total_mb": None,
+            "ram_available_mb": None, "battery": None}
+        return {**sample, "uptime_s": system_uptime_s()}
 
     def system_history(self, seconds: int) -> dict:
         return {"samples": self.sampler.history(seconds)}
@@ -443,7 +443,6 @@ class Bridge:
         # it back on, so the card offers "Restart bridge" instead: a
         # new hidden copy is spawned via ops/start-bridge.ps1 and the
         # app reconnects by itself.
-        bridge_log = os.path.join(self.data_dir, "bridge.log")
         result["services"].insert(0, {
             "id": _BRIDGE_SERVICE_ID,
             "name": "Nex Bridge (this app)",
@@ -463,10 +462,26 @@ class Bridge:
                             "until it is started again.",
             "note": "Restarting the bridge drops the app connection for a "
                     "few seconds; the app reconnects by itself.",
-            "log_tail": (ServiceManager.log_tail(bridge_log)
-                         if os.path.isfile(bridge_log) else []),
+            "has_log": True,
+            "log_tail": self._bridge_log(40)["lines"],
         })
         return result
+
+    def _bridge_log(self, lines: int) -> dict:
+        """The bridge's own log, then what Python itself complained about.
+        Without the pairing PINs: the app can share a log."""
+        found: list[str] = []
+        for name in ("bridge.log", "bridge.err.log"):
+            tail = ServiceManager.log_tail(
+                os.path.join(self.data_dir, name), 4 * 1024 * 1024, 5000)
+            if tail and name.endswith("err.log"):
+                found.append("--- errors ---")
+            found += tail
+        found = [re.sub(r"^(\|\s*)\d{6}(\s*\|)$", r"\1******\2", line)
+                 for line in found]
+        return {"id": _BRIDGE_SERVICE_ID, "name": "Nex Bridge",
+                "log": os.path.join(self.data_dir, "bridge.log"),
+                "lines": found[-lines:], "truncated": len(found) > lines}
 
     def service_action(self, service_id: str, action: str,
                        stop_conflicts: bool = False) -> dict:
@@ -493,14 +508,14 @@ class Bridge:
     def _bridge_self_action(self, action: str) -> dict:
         """Stop/restart the bridge itself: answer first, then exit."""
         if action == "start":
-            return {"ok": True, "already": True, "service": {}}
+            return {"ok": True, "already": True, "service": None}
         argv = [sys.executable] + [
             arg for arg in sys.argv[1:] if arg != "--print-token"]
         log_path = os.path.join(self.data_dir, "bridge.log")
         if action == "stop":
             self._self_exit(delay=0.8, relaunch=False, argv=argv,
                             log_path=log_path)
-            return {"ok": True, "was_running": True, "service": {},
+            return {"ok": True, "was_running": True, "service": None,
                     "message": "the bridge is stopping"}
         if action == "restart":
             # M21 bug 7: relaunch through ops/start-bridge.ps1 — the
@@ -557,7 +572,7 @@ class Bridge:
                                "could not relaunch the bridge: %s" % exc)
             self._self_exit(delay=0.8, relaunch=False, argv=spawn_argv,
                             log_path=log_path)
-            return {"ok": True, "restarted": True, "service": {},
+            return {"ok": True, "restarted": True, "service": None,
                     "message": "the bridge is restarting — the app "
                                "reconnects in a few seconds"}
         raise ApiError(400, "bad_request", "unknown action")
@@ -796,6 +811,8 @@ class Bridge:
 
     def services_log(self, service_id: str, lines: int) -> dict:
         """GET /v1/services/<id>/log: the log viewer's tail source."""
+        if service_id == _BRIDGE_SERVICE_ID:
+            return self._bridge_log(lines)
         try:
             return self.services.log_lines(service_id, lines)
         except KeyError:
@@ -1610,9 +1627,13 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json(200, bridge.clipboard_write(self.read_body()))
         # --------------------------------------- model speed (M19)
         elif method == "GET" and path == "/v1/model/speed":
+            try:
+                limit = max(1, min(500, int(query.get("limit", "30"))))
+            except ValueError:
+                limit = 30
             self.send_json(200, {
                 "latest": bridge.speed.latest(),
-                "history": bridge.speed.history(),
+                "history": bridge.speed.history(limit),
                 "log": bridge._speed_log_path() or "",
             })
         # ------------------------------------- removed in M19 (proves it)

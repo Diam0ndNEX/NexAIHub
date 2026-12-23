@@ -367,7 +367,7 @@ Basalt writes one line per finished generation; lines containing `done` carry
 accepted). The bridge tails that log (config `basalt_log`, else the `basalt`
 service's `log` from `services.json`) and keeps the latest values + history.
 
-`GET /v1/model/speed` ->
+`GET /v1/model/speed?limit=30` (up to 500, kept across restarts since 4.5) ->
 ```json
 {"latest":{"t":1765620000.0,"pp_tps":412.3,"tg_tps":78.9,"acc_pct":84.0},
  "history":[{"t":1765619900.0,"pp_tps":402.1,"tg_tps":77.2,"acc_pct":81.0}],
@@ -763,3 +763,18 @@ These need the signed-in desktop; `/v1/status` says so in `desktop`.
   times that lie in the past to the next regular time.
 - `gpu[].vram_mb` in `/v1/processes` can be null.
 - `/v1/terminal/run` runs PowerShell on Windows, like `/v1/terminal`.
+
+## 4.5: services and monitor
+
+- Service states also include `"stopping"`, `"restarting"` (an action is
+  running, `state_elapsed_s` counts it) and `"checking"` (no answer from a
+  `status_command` yet; `running` is false and means nothing then).
+- `GET /v1/services` never waits for a `status_command`: it returns the last
+  answer and renews it in the background.
+- Actions on different services run at the same time. Services on one port
+  count as one.
+- `GET /v1/services/bridge/log` works too; pairing PINs are blanked.
+- `GET /v1/system` adds `net {down_bps, up_bps}`, `disk_io {read_bps,
+  write_bps}` (bytes per second), `uptime_s`, `gpu.clock_mhz`,
+  `gpu.slowed_by` (`"heat"`, `"power"`, null) and `battery.minutes_left`.
+  Each can be null.

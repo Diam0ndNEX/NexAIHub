@@ -15,8 +15,14 @@ final class ServiceStore: ObservableObject {
     @Published private(set) var error: String?
     /// Set when a start hit a port conflict; the view shows the alert.
     @Published var conflict: ServiceConflict?
-    /// The service an action is running on (drives per-card spinners).
-    @Published private(set) var busyID: String?
+    /// What this phone is doing right now: service -> start, stop, restart.
+    /// Every service on its own, so one restart never blocks another.
+    @Published private(set) var busy: [String: String] = [:]
+    /// Why the last action on a service did not work.
+    @Published private(set) var failures: [String: String] = [:]
+    /// When the list last came from the laptop.
+    @Published private(set) var updatedAt: Date?
+    private var loading: Task<Void, Never>?
 
     /// What a 409 told us: which services hold the port, and which one
     /// we were trying to start.
@@ -37,7 +43,28 @@ final class ServiceStore: ObservableObject {
         self.connectionManager = connectionManager
     }
 
-    func restore(_ seen: LastSeen) { services = seen.services }
+    func restore(_ seen: LastSeen) {
+        services = seen.services
+        updatedAt = seen.saved
+    }
+
+    /// The state to show. While this phone waits for an action that comes
+    /// first, the list can be a few seconds old.
+    func state(of service: ServiceInfo) -> String {
+        switch busy[service.id] {
+        case "start": "starting"
+        case "stop": "stopping"
+        case "restart": "restarting"
+        default: service.state ?? (service.running ? "ready" : "stopped")
+        }
+    }
+
+    /// Also when another device or the laptop itself is working on it.
+    func isBusy(_ service: ServiceInfo) -> Bool {
+        busy[service.id] != nil || ["stopping", "restarting"].contains(service.state)
+    }
+
+    func failure(of id: String) -> String { failures[id] ?? error ?? "That did not work" }
 
     // MARK: - Consumer lifecycle (same pattern as SystemMonitor)
 
@@ -71,7 +98,24 @@ final class ServiceStore: ObservableObject {
 
     // MARK: - Actions
 
+    /// The request runs on its own: closing a screen stops the waiting, not
+    /// the request. It used to be cancelled each time a service was opened,
+    /// and the next screen then said "cancelled".
     func refresh() async {
+        if let loading { return await loading.value }
+        let task = Task { await load() }
+        loading = task
+        await task.value
+        loading = nil
+    }
+
+    /// One that started after this call.
+    private func refreshAgain() async {
+        while let loading { await loading.value; await Task.yield() }
+        await refresh()
+    }
+
+    private func load() async {
         guard let client = connectionManager.client else {
             error = BridgeError.offline.localizedDescription
             return
@@ -82,11 +126,11 @@ final class ServiceStore: ObservableObject {
             let response = try await client.services()
             services = response.services
             configError = response.configError
+            updatedAt = Date()
             error = nil
-        } catch let err as BridgeError {
-            connectionManager.note(err)
-            error = err.errorDescription ?? err.localizedDescription
         } catch {
+            guard !error.isCancelled else { return }
+            connectionManager.note(error)
             self.error = error.localizedDescription
         }
     }
@@ -97,44 +141,42 @@ final class ServiceStore: ObservableObject {
     @discardableResult
     func perform(id: String, action: String,
                  stopConflicts: Bool = false) async -> Bool {
+        guard busy[id] == nil else { return false }
+        failures[id] = nil
         guard let client = connectionManager.client else {
-            error = BridgeError.offline.localizedDescription
+            failures[id] = BridgeError.offline.localizedDescription
             return false
         }
-        busyID = id
-        error = nil
-        defer { busyID = nil }
+        busy[id] = action
+        defer { busy[id] = nil }
         do {
             let result = try await client.serviceAction(id: id, action: action,
                                                         stopConflicts: stopConflicts)
             if stopConflicts || action != "start" { conflict = nil }
-            if let message = result.message, result.ok == false {
-                error = message
+            if result.ok == false {
+                failures[id] = result.message ?? result.service?.note ?? result.note
+                    ?? (action == "stop" ? "It is still running." : "It did not come up. Look at its log.")
+            }
+            // The answer already says how the service is now.
+            if let fresh = result.service, let index = services.firstIndex(where: { $0.id == id }) {
+                services[index] = fresh
             }
             if id == "bridge" && action == "restart" {
-                // M21 bug 7: the bridge relaunches itself through
-                // ops/start-bridge.ps1 (a few seconds); refreshing
-                // right away would only show a false "can't reach the
-                // bridge". Give the new copy time to come up, then
-                // refresh (the 5 s polling loop covers the rest).
+                // The bridge starts itself again, which takes a few seconds.
+                // Asking right away would only show "can't reach it".
                 try? await Task.sleep(nanoseconds: 6_000_000_000)
             }
-            await refresh()
+            await refreshAgain()
             return result.ok ?? true
-        } catch let err as BridgeError {
-            connectionManager.note(err)
-            if case .serviceConflict(let payload) = err {
-                let name = services.first(where: { $0.id == id })?.name ?? id
-                conflict = ServiceConflict(targetID: id, targetName: name,
-                                           port: payload.port,
-                                           others: payload.conflicts ?? [],
-                                           message: payload.message)
-                return false
-            }
-            error = err.errorDescription ?? err.localizedDescription
+        } catch BridgeError.serviceConflict(let payload) {
+            let name = services.first(where: { $0.id == id })?.name ?? id
+            conflict = ServiceConflict(targetID: id, targetName: name, port: payload.port,
+                                       others: payload.conflicts ?? [], message: payload.message)
             return false
         } catch {
-            self.error = error.localizedDescription
+            connectionManager.note(error)
+            failures[id] = error.localizedDescription
+            await refreshAgain()
             return false
         }
     }

@@ -81,7 +81,7 @@ final class SystemMonitor: ObservableObject {
             connectionManager.note(err)
             error = err.errorDescription ?? err.localizedDescription
         } catch {
-            self.error = error.localizedDescription
+            if !error.isCancelled { self.error = error.localizedDescription }
         }
         
         isLoading = false

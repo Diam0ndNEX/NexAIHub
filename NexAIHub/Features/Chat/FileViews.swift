@@ -336,7 +336,7 @@ struct ChatFilesView: View {
             files = try await connection.call { try await $0.chatFiles(chat: chatID) }
             error = nil
         } catch {
-            self.error = error.localizedDescription
+            if !error.isCancelled { self.error = error.localizedDescription }
         }
         loaded = true
     }
@@ -477,7 +477,7 @@ struct LaptopFilesView: View {
                 do {
                     state = try await connection.call { try await $0.laptopFolders() }
                 } catch {
-                    self.error = error.localizedDescription
+                    if !error.isCancelled { self.error = error.localizedDescription }
                 }
             }
         }
@@ -573,7 +573,7 @@ private struct LaptopFolderScreen: View {
             listing = try await connection.call { try await $0.listLaptopFolder(folder, path: path) }
             error = nil
         } catch {
-            self.error = error.localizedDescription
+            if !error.isCancelled { self.error = error.localizedDescription }
         }
     }
 }

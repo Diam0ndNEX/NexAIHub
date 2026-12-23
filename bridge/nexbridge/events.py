@@ -149,7 +149,7 @@ class Watcher:
         states: dict[str, str | None] = {}
         for svc in services:
             sid = str(svc.get("id") or "")
-            if not sid:
+            if not sid or svc.get("state") == "checking":
                 continue
             current[sid] = bool(svc.get("running"))
             names[sid] = str(svc.get("name") or sid)
@@ -163,7 +163,7 @@ class Watcher:
                         "id": sid, "name": names.get(sid, sid),
                         "running": running, "pid": pids.get(sid),
                         "state": states.get(sid)})
-        self._last_running = current
+        self._last_running.update(current)
         self._primed = True
 
     # ------------------------------------------------------------- battery

@@ -68,7 +68,7 @@ final class SpeedTestStore: ObservableObject {
             connectionManager.note(err)
             error = err.errorDescription ?? err.localizedDescription
         } catch {
-            self.error = error.localizedDescription
+            if !error.isCancelled { self.error = error.localizedDescription }
         }
     }
 
@@ -90,7 +90,7 @@ final class SpeedTestStore: ObservableObject {
             error = err.errorDescription ?? err.localizedDescription
             return false
         } catch {
-            self.error = error.localizedDescription
+            if !error.isCancelled { self.error = error.localizedDescription }
             return false
         }
     }
@@ -112,7 +112,7 @@ final class SpeedTestStore: ObservableObject {
             error = err.errorDescription ?? err.localizedDescription
             return false
         } catch {
-            self.error = error.localizedDescription
+            if !error.isCancelled { self.error = error.localizedDescription }
             return false
         }
     }

@@ -4,6 +4,24 @@ Plain lines for you as the user — newest version first. This same file
 is bundled into the app: Settings > What's new shows it, and after an
 update the newest entry is shown once on first launch.
 
+## 4.5.0 - 2026-12-23
+
+- Fixed: Control could show an old list ("running", the same uptime for hours).
+  The laptop asked Hermes for its status while the app was waiting; when that
+  took long, the app gave up. The list now never waits for it.
+- Fixed: opening a service said "cancelled".
+- Services can be started, stopped and restarted at the same time, and the
+  card says what is going on ("stopping", "restarting").
+- Fixed: the log of Nex Bridge could not be opened (without pairing PINs).
+- Fixed: a restart of Nex Bridge from the app looked like it had failed.
+- "Running for" now counts from the real start of a program.
+- Fixed: the model speed chart was empty. It is new: writing, reading or
+  drafts for the last 40 requests, tap a bar for details, kept after a restart.
+- New in Monitor: internet and disk speed, GPU clock and whether heat slows it
+  down, power of GPU and CPU together, battery time left, how long the laptop
+  is on, lowest/average/highest below the chart, and in Usage tokens read,
+  average speed and what the electricity costs.
+
 ## 4.4.0 - 2026-12-22
 
 - Context: a ring next to the text field shows how full the model's memory is.

@@ -69,6 +69,9 @@ struct ControlView: View {
                     .font(.subheadline)
             }
             if let error = services.configError { Notice(text: error) }
+            if let error = services.error {
+                Notice(text: "Not up to date\(services.updatedAt.map { ", from \(Format.ago($0.timeIntervalSince1970))" } ?? ""). \(error)")
+            }
             if services.services.isEmpty {
                 ProgressView().frame(maxWidth: .infinity, minHeight: 80)
             }
@@ -86,7 +89,7 @@ private struct ServiceRow: View {
     let service: ServiceInfo
     @EnvironmentObject private var services: ServiceStore
 
-    private var state: String { service.state ?? (service.running ? "ready" : "stopped") }
+    private var state: String { services.state(of: service) }
 
     private var detail: String {
         if let model = service.details?.model, service.running { return model }
@@ -111,13 +114,10 @@ private struct ServiceRow: View {
                 }
             }
             Spacer(minLength: Spacing.xs)
-            if services.busyID == service.id {
-                ProgressView()
-            } else {
-                Text(ServiceIcon.word(for: state))
-                    .font(.subheadline)
-                    .foregroundStyle(state == "stopped" ? Color.secondary : Theme.color(for: state))
-            }
+            if services.isBusy(service) { ProgressView() }
+            Text(ServiceIcon.word(for: state))
+                .font(.subheadline)
+                .foregroundStyle(state == "stopped" ? Color.secondary : Theme.color(for: state))
             Image(systemName: "chevron.right")
                 .font(.footnote.weight(.semibold))
                 .foregroundStyle(.tertiary)
@@ -188,7 +188,7 @@ struct ServiceScreen: View {
     }
 
     private func facts(_ service: ServiceInfo) -> some View {
-        let state = service.state ?? (service.running ? "ready" : "stopped")
+        let state = services.state(of: service)
         return VStack(alignment: .leading, spacing: Spacing.sm) {
             HStack(spacing: Spacing.xs) {
                 StateDot(state: state, size: 11)
@@ -218,7 +218,10 @@ struct ServiceScreen: View {
             if state == "crashed" {
                 Notice(level: "bad", text: "It stopped before it was ready. The end of the log usually says why.")
             }
-            if let error = services.error { Notice(level: "bad", text: error) }
+            if let failure = services.failures[service.id] { Notice(level: "bad", text: failure) }
+            if let error = services.error {
+                Notice(text: "Not up to date\(services.updatedAt.map { ", from \(Format.ago($0.timeIntervalSince1970))" } ?? ""). \(error)")
+            }
         }
         .font(.subheadline)
         .nexCard()
@@ -227,7 +230,7 @@ struct ServiceScreen: View {
     @ViewBuilder
     private func buttons(_ service: ServiceInfo) -> some View {
         let actions = service.actions ?? []
-        let busy = services.busyID != nil
+        let busy = services.isBusy(service)
         if !actions.isEmpty {
             HStack(spacing: Spacing.sm) {
                 if actions.contains("start"), !service.running, service.state != "loading" {
@@ -286,7 +289,7 @@ struct ServiceScreen: View {
             if await services.perform(id: serviceID, action: action, stopConflicts: stopConflicts) {
                 Haptics.success()
             } else if services.conflict == nil {
-                toaster.show(services.error ?? "That did not work", failed: true)
+                toaster.show(services.failure(of: serviceID), failed: true)
             }
         }
     }
@@ -372,9 +375,8 @@ struct LogScreen: View {
             lines = log.lines.map(TerminalText.clean)
             error = log.log == nil ? "This service does not write a log file." : nil
             loaded = true
-        } catch is CancellationError {
         } catch {
-            self.error = error.localizedDescription
+            if !error.isCancelled { self.error = error.localizedDescription }
         }
     }
 }

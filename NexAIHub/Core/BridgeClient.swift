@@ -191,7 +191,8 @@ struct BridgeClient {
     // MARK: - Services (M19)
 
     func services() async throws -> ServiceListResponse {
-        try await send(ServiceListResponse.self, method: "GET", path: "/v1/services")
+        try await send(ServiceListResponse.self, method: "GET", path: "/v1/services",
+                       timeoutOverride: 25)
     }
 
     /// Start/stop/restart one service. Starting a service whose port is
@@ -318,7 +319,7 @@ struct BridgeClient {
     // MARK: - Model speed (M19)
 
     func modelSpeed() async throws -> ModelSpeedResponse {
-        try await send(ModelSpeedResponse.self, method: "GET", path: "/v1/model/speed")
+        try await send(ModelSpeedResponse.self, method: "GET", path: "/v1/model/speed?limit=200")
     }
 
     // MARK: - Chat jobs
@@ -867,6 +868,14 @@ struct BridgeClient {
 }
 
 // MARK: - BridgeError
+
+extension Error {
+    /// The app itself gave up the request, for example because the screen
+    /// was closed. Nothing went wrong, so nobody needs to read about it.
+    var isCancelled: Bool {
+        self is CancellationError || (self as? URLError)?.code == .cancelled
+    }
+}
 
 enum BridgeError: LocalizedError {
     case offline

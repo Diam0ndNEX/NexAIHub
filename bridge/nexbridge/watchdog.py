@@ -191,7 +191,8 @@ class Watchdog:
         except Exception:  # noqa: BLE001
             cards = []
         running_by_id = {str(c.get("id")): bool(c.get("running"))
-                         for c in cards if isinstance(c, dict)}
+                         for c in cards if isinstance(c, dict)
+                         and c.get("state") != "checking"}
         per_service = self.cfg.get("watchdog_services") or {}
         with self._lock:
             for service_id, was_running in list(self._seen_running.items()):

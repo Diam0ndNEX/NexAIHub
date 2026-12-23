@@ -48,6 +48,7 @@ import os
 import re
 import socket
 import subprocess
+import tempfile
 import threading
 import time
 import urllib.error
@@ -69,6 +70,8 @@ _PROC_TABLE_TTL = 2.0           # seconds the full-tasklist cache lives
 _START_PORT_WAIT_S = 10.0
 _HEALTH_WAIT_S = 120.0
 _STATUS_CMD_TTL = 8.0           # status_command answers are cached
+_STATUS_FIRST_WAIT_S = 2.5      # how long a list waits for the very first one
+_ACTING = {"start": "starting", "stop": "stopping", "restart": "restarting"}
 _HEALTH_TTL = 5.0               # health_url answers are cached
 _GATEWAY_RUNNING_RE = re.compile(r"gateway process running|running manually",
                                  re.IGNORECASE)
@@ -130,6 +133,38 @@ def hermes_gateway_log() -> str | None:
             except OSError:
                 pass
     return max(found)[1] if found else None
+
+
+def process_started(pid: int) -> float | None:
+    """When a process started (epoch seconds), so "running for" is right for
+    services the bridge did not start itself. None when it can't be read."""
+    if os.name != "nt":
+        try:
+            with open("/proc/%d/stat" % pid, "rb") as handle:
+                ticks = int(handle.read().rsplit(b")", 1)[1].split()[19])
+            with open("/proc/stat", "rb") as handle:
+                boot = next(int(line.split()[1]) for line in handle
+                            if line.startswith(b"btime"))
+            return boot + ticks / os.sysconf("SC_CLK_TCK")
+        except (OSError, ValueError, IndexError, StopIteration):
+            return None
+    import ctypes
+    kernel = ctypes.WinDLL("kernel32")
+    handle_t, moment = ctypes.c_void_p, ctypes.c_ulonglong
+    kernel.OpenProcess.restype = handle_t
+    kernel.OpenProcess.argtypes = [ctypes.c_ulong, ctypes.c_int, ctypes.c_ulong]
+    kernel.GetProcessTimes.argtypes = [handle_t] + [ctypes.POINTER(moment)] * 4
+    kernel.CloseHandle.argtypes = [handle_t]
+    process = kernel.OpenProcess(0x1000, 0, pid)    # QUERY_LIMITED_INFORMATION
+    if not process:
+        return None
+    try:
+        times = [moment() for _ in range(4)]
+        if not kernel.GetProcessTimes(process, *map(ctypes.byref, times)):
+            return None
+        return times[0].value / 1e7 - 11644473600.0
+    finally:
+        kernel.CloseHandle(process)
 
 
 class ServiceDef:
@@ -232,9 +267,9 @@ class ServiceManager:
         self._lock = threading.Lock()
         # id -> (pid, started_at) for services this bridge started.
         self._spawned: dict[str, tuple[int, float]] = {}
-        # id -> first time it was seen running (uptime estimate for
-        # services started outside the bridge).
-        self._first_seen: dict[str, float] = {}
+        # id -> (pid, first time it was seen running): the uptime when
+        # Windows does not say when the process started.
+        self._first_seen: dict[str, tuple[int | None, float]] = {}
         # M21: ids that became ready at least once - a started service
         # that later dies is then "stopped", not "crashed".
         self._reached_ready: set[str] = set()
@@ -243,7 +278,19 @@ class ServiceManager:
         # Hermes CLI more than a few times per minute.
         self._health_cache: dict[str, tuple[float, dict | None]] = {}
         self._status_cache: dict[str, tuple[float, tuple[bool, int | None]]] = {}
-        self._action_lock = threading.Lock()  # one action at a time
+        # A status command can take many seconds (the Hermes CLI is a Python
+        # program). Lists never wait for it: they show the last answer and a
+        # thread asks again. The number tells an answer apart that was asked
+        # for before an action and came after it.
+        self._status_lock = threading.Lock()
+        self._status_asking: set[str] = set()
+        self._status_round: dict[str, int] = {}
+        self._status_took: dict[str, float] = {}
+        # One action at a time per service (services on the same port count
+        # as one); different services don't wait for each other.
+        self._action_locks: dict[str, threading.Lock] = {}
+        self._acting: dict[str, tuple[str, float]] = {}
+        self._last_list: tuple[float, list] | None = None
         # Brief cache of the full tasklist table (see _process_table):
         # one tasklist call per detection cycle instead of one per
         # service — /v1/services went from seconds to ~1 s.
@@ -280,15 +327,30 @@ class ServiceManager:
 
     @staticmethod
     def _run(cmd, timeout=8) -> str:
-        kwargs: dict = {"capture_output": True, "text": True,
-                        "timeout": timeout}
+        """Output of a command, at most ``timeout`` seconds.
+
+        Into a file, not a pipe: a program that the command leaves running
+        (the gateway) keeps a pipe open, and reading it then waited until
+        that program ended, long past the timeout."""
+        from .commands import _decode, _kill_tree
+        kwargs: dict = {"stdin": subprocess.DEVNULL,
+                        "stderr": subprocess.STDOUT}
         if os.name == "nt":
             kwargs["creationflags"] = _CREATE_NO_WINDOW
-        try:
-            out = subprocess.run(cmd, shell=True, **kwargs)
-        except (OSError, subprocess.SubprocessError):
-            return ""
-        return (out.stdout or "") + (out.stderr or "")
+        else:
+            kwargs["start_new_session"] = True
+        with tempfile.TemporaryFile() as out:
+            try:
+                proc = subprocess.Popen(cmd, shell=True, stdout=out, **kwargs)
+            except OSError:
+                return ""
+            try:
+                proc.wait(timeout=timeout)
+            except subprocess.TimeoutExpired:
+                _kill_tree(proc)
+                return ""
+            out.seek(0)
+            return _decode(out.read())
 
     def _process_table(self) -> tuple[dict, set]:
         """The full process table as ({lowercased image: [pids]},
@@ -402,7 +464,39 @@ class ServiceManager:
         self._health_cache[defn.id] = (now, result)
         return result
 
-    def status_probe(self, defn: ServiceDef) -> tuple[bool, int | None] | None:
+    def _forget_status(self, service_id: str) -> None:
+        self._status_round[service_id] = \
+            self._status_round.get(service_id, 0) + 1
+        self._status_cache.pop(service_id, None)
+
+    def _status_soon(self, defn: ServiceDef) -> tuple[bool, int | None] | None:
+        """The last answer of the status command, at once. An old one is
+        renewed in the background; None = there is no answer yet."""
+        cached = self._status_cache.get(defn.id)
+        # A slow command is asked less often, or it would run all the time.
+        ttl = max(_STATUS_CMD_TTL, 3 * self._status_took.get(defn.id, 0.0))
+        if cached is not None and time.time() - cached[0] < ttl:
+            return cached[1]
+        with self._status_lock:
+            ask = defn.id not in self._status_asking
+            self._status_asking.add(defn.id)
+        if ask:
+            def work() -> None:
+                try:
+                    self.status_probe(defn, renew=True)
+                finally:
+                    with self._status_lock:
+                        self._status_asking.discard(defn.id)
+            thread = threading.Thread(target=work, name="nex-status",
+                                      daemon=True)
+            thread.start()
+            if cached is None:
+                thread.join(_STATUS_FIRST_WAIT_S)
+        cached = self._status_cache.get(defn.id) or cached
+        return cached[1] if cached is not None else None
+
+    def status_probe(self, defn: ServiceDef,
+                     renew: bool = False) -> tuple[bool, int | None] | None:
         """(running, pid) from the service's status_command (M21 bug 6).
 
         The Hermes CLI is the authority for the gateway: ``hermes
@@ -415,9 +509,16 @@ class ServiceManager:
             return None
         now = time.time()
         cached = self._status_cache.get(defn.id)
-        if cached is not None and now - cached[0] < _STATUS_CMD_TTL:
+        if not renew and cached is not None \
+                and now - cached[0] < _STATUS_CMD_TTL:
             return cached[1]
-        out = self._run(defn.status_command, timeout=15)
+        asked_in = self._status_round.get(defn.id, 0)
+        out = self._run(defn.status_command, timeout=30)
+        self._status_took[defn.id] = time.time() - now
+        if not out.strip() and cached is not None:
+            # It said nothing at all (too slow): that is not "stopped".
+            self._status_cache[defn.id] = (time.time(), cached[1])
+            return cached[1]
         running = bool(_GATEWAY_RUNNING_RE.search(out))
         pid = None
         match = _PID_RE.search(out)
@@ -427,12 +528,14 @@ class ServiceManager:
             except ValueError:
                 pid = None
         result: tuple[bool, int | None] = (running, pid)
-        self._status_cache[defn.id] = (now, result)
+        if asked_in == self._status_round.get(defn.id, 0):
+            self._status_cache[defn.id] = (time.time(), result)
         return result
 
-    def _running(self, defn: ServiceDef) -> bool:
+    def _running(self, defn: ServiceDef, quick: bool = False) -> bool:
         if defn.status_command:
-            probe = self.status_probe(defn)
+            probe = self._status_soon(defn) if quick \
+                else self.status_probe(defn)
             return bool(probe and probe[0])
         if defn.port:
             if not self.port_open(defn.port):
@@ -443,7 +546,7 @@ class ServiceManager:
             # this service is up.
             pid = self.pid_for_port(defn.port)
             if pid is not None:
-                for other_id, (other_pid, _) in self._spawned.items():
+                for other_id, (other_pid, _) in list(self._spawned.items()):
                     if other_id != defn.id and other_pid == pid:
                         return False
             if defn.process:
@@ -517,15 +620,17 @@ class ServiceManager:
             return []
         return ["start", "stop", "restart"]
 
-    def public_state(self, defn: ServiceDef, with_log: bool = True) -> dict:
+    def public_state(self, defn: ServiceDef, with_log: bool = True,
+                     quick: bool = False) -> dict:
         spawned = self._spawned.get(defn.id)
-        running = self._running(defn)
+        running = self._running(defn, quick)
         pid = None
         uptime = None
         source = None
         if running:
             if defn.status_command:
-                probe = self.status_probe(defn)
+                probe = self._status_soon(defn) if quick \
+                    else self.status_probe(defn)
                 pid = probe[1] if probe else None
                 source = "external"
             elif spawned and self.pid_alive(spawned[0]):
@@ -537,15 +642,19 @@ class ServiceManager:
                     pids = self.process_pids(defn.process)
                     pid = pids[0] if pids else None
                 source = "external"
-            first = self._first_seen.get(defn.id)
-            if first is None:
-                first = time.time()
-                self._first_seen[defn.id] = first
+            seen = self._first_seen.get(defn.id)
+            if seen is None or seen[0] != pid:
+                seen = (pid, time.time())
+                self._first_seen[defn.id] = seen
             if uptime is None:
-                uptime = max(0.0, time.time() - first)
+                since = (process_started(pid) if pid else None) or seen[1]
+                uptime = max(0.0, time.time() - since)
         else:
             self._first_seen.pop(defn.id, None)
         state, elapsed = self._compute_state(defn, running, spawned)
+        if quick and defn.status_command \
+                and defn.id not in self._status_cache:
+            state = "checking"
         shown_log = defn.shown_log
         if not running and state == "stopped":
             # A clean stop clears the spawn record (a "crashed" record
@@ -580,8 +689,23 @@ class ServiceManager:
     def list_public(self) -> dict:
         """Everything the Services screen needs (GET /v1/services)."""
         defs, error = self.definitions()
+        asked = time.monotonic()
         with self._lock:
-            states = [self.public_state(defn) for defn in defs]
+            # While this call waited for its turn another one may have looked
+            # already. Several screens and watchers ask at the same time.
+            if self._last_list is not None and self._last_list[0] >= asked:
+                states = self._last_list[1]
+            else:
+                began = time.monotonic()
+                states = [self.public_state(defn, quick=True)
+                          for defn in defs]
+                self._last_list = (began, states)
+        states = [dict(state) for state in states]
+        for state in states:
+            doing = self._acting.get(state["id"])
+            if doing is not None:
+                state["state"] = _ACTING.get(doing[0], state["state"])
+                state["state_elapsed_s"] = round(time.time() - doing[1], 1)
         return {"services": states, "config_error": error}
 
     @staticmethod
@@ -678,7 +802,7 @@ class ServiceManager:
             self._printer("[services] start %s via its start command"
                           % defn.id)
             self._run(defn.start_command, timeout=60)
-            self._status_cache.pop(defn.id, None)
+            self._forget_status(defn.id)
             came_up = self._wait_until(lambda: self._running(defn), 30.0)
             state = self.public_state(defn)
             if not came_up:
@@ -764,7 +888,7 @@ class ServiceManager:
                 self._printer("[services] stop %s via its stop command"
                               % defn.id)
                 self._run(defn.stop_command, timeout=30)
-                self._status_cache.pop(defn.id, None)
+                self._forget_status(defn.id)
                 gone = self._wait_until(lambda: not self._running(defn),
                                         20.0)
             else:
@@ -837,7 +961,7 @@ class ServiceManager:
             self._printer("[services] restart %s via its restart command"
                           % defn.id)
             self._run(defn.restart_command, timeout=60)
-            self._status_cache.pop(defn.id, None)
+            self._forget_status(defn.id)
             came_up = self._wait_until(lambda: self._running(defn), 30.0)
             result = {"ok": came_up, "restarted": True,
                       "service": self.public_state(defn)}
@@ -853,12 +977,24 @@ class ServiceManager:
 
     def action(self, service_id: str, action: str,
                stop_conflicts: bool = False) -> dict:
-        """One locked action entry point for the server routes."""
-        with self._action_lock:
-            if action == "start":
-                return self.start(service_id, stop_conflicts)
-            if action == "stop":
-                return self.stop(service_id)
-            if action == "restart":
-                return self.restart(service_id, stop_conflicts)
-            raise KeyError("unknown action: %s" % action)
+        """The entry point for the server routes."""
+        defn = self._find(service_id)
+        key = "port-%d" % defn.port if defn.port else defn.id
+        with self._status_lock:
+            lock = self._action_locks.setdefault(key, threading.Lock())
+        with lock:
+            self._acting[service_id] = (action, time.time())
+            try:
+                return self._act(service_id, action, stop_conflicts)
+            finally:
+                self._acting.pop(service_id, None)
+
+    def _act(self, service_id: str, action: str,
+             stop_conflicts: bool) -> dict:
+        if action == "start":
+            return self.start(service_id, stop_conflicts)
+        if action == "stop":
+            return self.stop(service_id)
+        if action == "restart":
+            return self.restart(service_id, stop_conflicts)
+        raise KeyError("unknown action: %s" % action)

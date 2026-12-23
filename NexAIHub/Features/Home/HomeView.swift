@@ -191,7 +191,7 @@ struct CoreDial: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var turning = false
 
-    private var busy: Bool { state == "loading" || state == "starting" }
+    private var busy: Bool { ["loading", "starting", "stopping", "restarting"].contains(state) }
     private var alive: Bool { state == "ready" || busy }
 
     var body: some View {
@@ -418,6 +418,7 @@ enum ServiceIcon {
         case "loading": "loading"
         case "starting": "starting"
         case "crashed": "crashed"
+        case "stopping", "restarting", "checking": state
         default: "off"
         }
     }
@@ -672,7 +673,7 @@ struct CheckupView: View {
             if await services.perform(id: id, action: action) {
                 await laptop.refreshChecks()
             } else {
-                toaster.show(services.error ?? "That did not work", failed: true)
+                toaster.show(services.failure(of: id), failed: true)
             }
         }
     }

@@ -242,6 +242,58 @@ final class LiveBridgeTests: XCTestCase {
         _ = try await client.laptopFolders()
     }
 
+    /// 4.5: the speed chart was empty: its bars had no width.
+    func testSpeedChartHasBars() async throws {
+        let requests = (0..<20).map {
+            ModelSpeedSample(t: 1_798_000_000 + Double($0) * 60, ppTps: 2900, tgTps: 60 + Double($0),
+                             accPct: 60, promptTokens: 3000, outputTokens: 400)
+        }
+        XCTAssertEqual(SpeedChart.bars(requests, .writing).last?.value, 79)
+        let drawn = try await draw(AnyView(SpeedChart(requests: requests).padding()), named: "speed-chart",
+                                   size: CGSize(width: 402, height: 400), dark: true, router: AppRouter())
+        let image = try XCTUnwrap(drawn.cgImage)
+        let width = image.width, height = image.height
+        var pixels = [UInt8](repeating: 0, count: width * height * 4)
+        let context = try XCTUnwrap(CGContext(
+            data: &pixels, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+        let coloured = stride(from: 0, to: pixels.count, by: 4).filter {
+            Int(pixels[$0]) - Int(pixels[$0 + 2]) > 40
+        }.count
+        XCTAssertGreaterThan(Double(coloured) / Double(width * height), 0.03, "the bars can't be seen")
+    }
+
+    /// 4.5: opening a service cancelled the request that was running, and two
+    /// services could not be restarted at the same time.
+    func testServicesStayUpToDate() async throws {
+        let services = ServiceStore(connectionManager: stores.connection)
+        services.addConsumer()          // Control
+        try await Task.sleep(nanoseconds: 1_000_000)
+        services.addConsumer()          // a service is opened
+        services.removeConsumer()
+        services.removeConsumer()
+        try await Task.sleep(nanoseconds: 1_000_000)
+        services.addConsumer()
+        defer { services.removeConsumer() }
+        try await wait("list") { services.services.count == 3 }
+        XCTAssertNil(services.error)
+        async let first = services.perform(id: "fake1", action: "start")
+        async let second = services.perform(id: "fake2", action: "start")
+        try await wait("both") { services.busy.count == 2 }
+        let started = await (first, second)
+        XCTAssertTrue(started.0 && started.1, "\(services.failures)")
+        let one = try XCTUnwrap(services.services.first { $0.id == "fake1" })
+        XCTAssertEqual(services.state(of: one), "ready")
+        let stopped = await services.perform(id: "fake1", action: "stop")
+        XCTAssertTrue(stopped, "\(services.failures)")
+        XCTAssertEqual(services.services.first { $0.id == "fake1" }.map(services.state), "stopped")
+        _ = await services.perform(id: "fake2", action: "stop")
+        let log = try await client.serviceLog(id: "bridge", lines: 50)
+        XCTAssertNotNil(log.log)
+        XCTAssertEqual(services.services.first { $0.id == "bridge" }?.hasLog, true)
+    }
+
     /// 4.4: counting, shortening, titles, duplicates.
     func testContextAndShortening() async throws {
         let file = FileManager.default.temporaryDirectory
@@ -427,8 +479,9 @@ final class LiveBridgeTests: XCTestCase {
         XCTAssertLessThan(new, old / 2)
     }
 
+    @discardableResult
     private func draw(_ view: AnyView, named name: String, size: CGSize, dark: Bool,
-                      router: AppRouter) async throws {
+                      router: AppRouter) async throws -> UIImage {
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.first as? UIWindowScene)
         let window = UIWindow(windowScene: scene)
         window.frame = CGRect(origin: .zero, size: size)
@@ -450,5 +503,6 @@ final class LiveBridgeTests: XCTestCase {
         try? image.pngData()?.write(to: folder.appendingPathComponent("\(name).png"))
         window.isHidden = true
         window.rootViewController = nil
+        return image
     }
 }

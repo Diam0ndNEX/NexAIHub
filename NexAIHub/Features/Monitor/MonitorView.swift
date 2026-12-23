@@ -3,13 +3,20 @@ import Charts
 
 /// The series the history chart can show.
 enum StatsChartSeries: String, CaseIterable, Identifiable {
-    case gpuLoad, gpuTemp, vramUsed, ram, cpu, power, cpuPower, battery
+    case gpuLoad, gpuTemp, gpuClock, vramUsed, ram, cpu, totalPower, power, cpuPower
+    case download, upload, diskRead, diskWrite, battery
     var id: String { rawValue }
 
     var label: String {
         switch self {
         case .gpuLoad: "GPU load"
         case .gpuTemp: "GPU temperature"
+        case .gpuClock: "GPU clock"
+        case .totalPower: "Power together"
+        case .download: "Download"
+        case .upload: "Upload"
+        case .diskRead: "Disk reading"
+        case .diskWrite: "Disk writing"
         case .vramUsed: "Video memory"
         case .ram: "Available RAM"
         case .cpu: "CPU"
@@ -23,6 +30,12 @@ enum StatsChartSeries: String, CaseIterable, Identifiable {
         switch self {
         case .gpuLoad: sample.gpu?.utilPct
         case .gpuTemp: sample.gpu?.tempC
+        case .gpuClock: sample.gpu?.clockMhz
+        case .totalPower: sample.powerW
+        case .download: sample.net?.downBps.map { $0 / 1_000_000 }
+        case .upload: sample.net?.upBps.map { $0 / 1_000_000 }
+        case .diskRead: sample.diskIo?.readBps.map { $0 / 1_000_000 }
+        case .diskWrite: sample.diskIo?.writeBps.map { $0 / 1_000_000 }
         case .vramUsed: sample.gpu?.vramUsedMb.map { $0 / 1024 }
         case .ram: sample.ramAvailableMb.map { $0 / 1024 }
         case .cpu: sample.cpuPct
@@ -37,7 +50,9 @@ enum StatsChartSeries: String, CaseIterable, Identifiable {
         case .gpuLoad, .cpu, .battery: String(format: "%.0f %%", value)
         case .gpuTemp: String(format: "%.0f °C", value)
         case .vramUsed, .ram: String(format: "%.1f GB", value)
-        case .power, .cpuPower: String(format: "%.0f W", value)
+        case .power, .cpuPower, .totalPower: String(format: "%.0f W", value)
+        case .gpuClock: String(format: "%.0f MHz", value)
+        case .download, .upload, .diskRead, .diskWrite: Format.rate(value * 1_000_000)
         }
     }
 
@@ -69,6 +84,7 @@ struct MonitorView: View {
             } trailing: {
                 if connection.linkState.isConnected {
                     ModelSpeedCard()
+                    TrafficCard()
                     UsageCard()
                     HStack(spacing: Spacing.sm) {
                         Button("Processes") { router.showProcesses = true }
@@ -117,6 +133,12 @@ private struct MetersCard: View {
                                     .compactMap { $0 }.joined(separator: ", "),
                                 share: gpu.utilPct.map { $0 / 100 },
                                 level: (gpu.tempC ?? 0) >= 87 ? "bad" : "ready"))
+            if let clock = gpu.clockMhz {
+                result.append(Meter(id: "GPU clock", value: String(format: "%.0f MHz", clock),
+                                    detail: gpu.slowedBy == "heat" ? "slowed down by heat"
+                                        : gpu.slowedBy == "power" ? "at its power limit" : "not held back",
+                                    share: nil, level: gpu.slowedBy == "heat" ? "warn" : "ready"))
+            }
             result.append(Meter(id: "Video memory", value: Format.gigabytes(gpu.vramUsedMb),
                                 detail: "of \(Format.gigabytes(gpu.vramTotalMb))",
                                 share: share(gpu.vramUsedMb, gpu.vramTotalMb)))
@@ -128,9 +150,14 @@ private struct MetersCard: View {
         result.append(Meter(id: "CPU", value: percent(sample.cpuPct),
                             detail: sample.cpuPowerW.map { String(format: "%.0f W", $0) } ?? "",
                             share: sample.cpuPct.map { $0 / 100 }))
+        if let watts = sample.powerW, sample.cpuPowerW != nil, sample.gpu?.powerW != nil {
+            result.append(Meter(id: "Power", value: String(format: "%.0f W", watts),
+                                detail: "GPU and CPU together", share: nil))
+        }
         if let battery = sample.battery {
             result.append(Meter(id: "Battery", value: percent(battery.percent),
-                                detail: battery.onAc == false ? "on battery"
+                                detail: battery.onAc == false
+                                    ? battery.minutesLeft.map { "\(Format.duration(Double($0 * 60))) left" } ?? "on battery"
                                     : battery.charging == true ? "charging" : "plugged in",
                                 share: battery.percent.map { $0 / 100 },
                                 level: battery.onAc == false && (battery.percent ?? 100) <= 20
@@ -140,6 +167,10 @@ private struct MetersCard: View {
             result.append(Meter(id: "Disk", value: String(format: "%.0f GB", free),
                                 detail: String(format: "free of %.0f GB", total),
                                 share: 1 - free / total, level: free < 15 ? "warn" : "ready"))
+        }
+        if let uptime = sample.uptimeS {
+            result.append(Meter(id: "Laptop on for", value: Format.duration(uptime),
+                                detail: "since the last restart", share: nil))
         }
         return result
     }
@@ -168,12 +199,14 @@ private struct MetersCard: View {
                         Text(meter.value)
                             .font(NexFont.number)
                             .contentTransition(.numericText())
-                        MeterBar(value: meter.share ?? 0,
-                                 tint: meter.level == "ready" ? Theme.accent
-                                                              : Theme.color(for: meter.level))
+                        if let share = meter.share {
+                            MeterBar(value: share,
+                                     tint: meter.level == "ready" ? Theme.accent
+                                                                  : Theme.color(for: meter.level))
+                        }
                         Text(meter.detail.isEmpty ? " " : meter.detail)
                             .font(.caption2)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(meter.level == "warn" ? Theme.warning : Color.secondary)
                     }
                     .accessibilityElement(children: .combine)
                 }
@@ -214,7 +247,10 @@ private struct HistoryCard: View {
             HStack {
                 Menu {
                     Picker("Show", selection: $series) {
-                        ForEach(StatsChartSeries.allCases) { Text($0.label).tag($0) }
+                        // Only what this laptop measures.
+                        ForEach(StatsChartSeries.allCases.filter { item in
+                            item == series || system.latest.map { item.value(for: $0) != nil } ?? true
+                        }) { Text($0.label).tag($0) }
                     }
                 } label: {
                     HStack(spacing: 5) {
@@ -244,6 +280,12 @@ private struct HistoryCard: View {
                     .frame(maxWidth: .infinity, minHeight: 180)
             } else {
                 chart(points, marked: marked)
+                let values = points.map(\.value)
+                HStack(alignment: .top) {
+                    fact("Lowest", values.min() ?? 0)
+                    fact("Average", values.reduce(0, +) / Double(values.count))
+                    fact("Highest", values.max() ?? 0)
+                }
             }
             Picker("Time", selection: $window) {
                 Text("30 min").tag(1800)
@@ -254,6 +296,15 @@ private struct HistoryCard: View {
         }
         .nexCard()
         .task(id: window) { await system.loadHistory(seconds: window) }
+    }
+
+    private func fact(_ title: String, _ value: Double) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title).font(.caption2).foregroundStyle(.secondary)
+            Text(series.text(value)).font(.subheadline.weight(.semibold)).monospacedDigit()
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
     }
 
     private func chart(_ points: [Point], marked: Point?) -> some View {
@@ -295,79 +346,42 @@ private struct HistoryCard: View {
     }
 }
 
-private struct ModelSpeedCard: View {
-    @EnvironmentObject private var speed: ModelSpeedStore
-    @EnvironmentObject private var speedTest: SpeedTestStore
-    @EnvironmentObject private var router: AppRouter
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: Spacing.md) {
-            CardHeader(title: "Model speed") {
-                Button("Speed test") { router.showSpeedTest = true }
-                    .font(.subheadline)
-            }
-            if let latest = speed.latest {
-                HStack(alignment: .top) {
-                    figure("Writing", latest.tgTps, "tok/s")
-                    figure("Reading", latest.ppTps, "tok/s")
-                    figure("Drafts used", latest.accPct, "%")
-                }
-                let recent = speed.history.compactMap(\.tgTps)
-                if recent.count > 1 {
-                    Chart(Array(recent.enumerated()), id: \.offset) { index, value in
-                        BarMark(x: .value("Request", index), y: .value("tok/s", value),
-                                width: .ratio(0.6))
-                            .foregroundStyle(Theme.accent.opacity(index == recent.count - 1 ? 1 : 0.45))
-                            .cornerRadius(2)
-                    }
-                    .chartXAxis(.hidden)
-                    .chartYAxis { AxisMarks(position: .trailing, values: .automatic(desiredCount: 3)) }
-                    .frame(height: 90)
-                    .accessibilityLabel("Writing speed of the last \(recent.count) requests")
-                }
-            } else {
-                Text("No requests yet. The numbers show up after the model has answered something.")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-            }
-            if let slowdown = speedTest.state?.slowdown?.message {
-                Notice(text: slowdown)
-            }
-        }
-        .nexCard()
-    }
-
-    private func figure(_ title: String, _ value: Double?, _ unit: String) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
-            Text(title).font(.caption).foregroundStyle(.secondary)
-            HStack(alignment: .firstTextBaseline, spacing: 3) {
-                Text(value.map { $0.formatted(.number.precision(.fractionLength(0))) } ?? "–")
-                    .font(NexFont.number)
-                Text(unit).font(.caption2).foregroundStyle(.secondary)
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .accessibilityElement(children: .combine)
-    }
-}
-
 private struct UsageCard: View {
     @EnvironmentObject private var laptop: LaptopStore
 
     private enum Measure: String, CaseIterable, Identifiable {
-        case tokens = "Tokens", requests = "Requests", energy = "Energy"
+        case tokens = "Written", read = "Read", requests = "Requests"
+        case speed = "Speed", energy = "Energy", cost = "Cost"
         var id: String { rawValue }
 
-        func value(_ day: UsageDay) -> Double {
-            switch self {
+        func value(_ day: UsageDay, cents: Double) -> Double {
+            let energy = day.gpuWh + (day.cpuWh ?? 0)
+            return switch self {
             case .tokens: Double(day.outputTokens)
+            case .read: Double(day.promptTokens)
             case .requests: Double(day.requests)
-            case .energy: day.gpuWh + (day.cpuWh ?? 0)
+            case .speed: day.avgTps ?? 0
+            case .energy: energy
+            case .cost: energy / 1000 * cents / 100
             }
         }
     }
 
     @State private var measure: Measure = .tokens
+    /// Cents per kWh, from the owner's electricity bill. 0 = not set.
+    @AppStorage("usage.centsPerKwh") private var cents = 0.0
+    @State private var askPrice = false
+    @State private var price = ""
+
+    private func value(_ day: UsageDay) -> Double { measure.value(day, cents: cents) }
+
+    /// Tokens and energy add up, a speed does not.
+    private var summary: Double {
+        let days = laptop.usage.map(value)
+        guard measure == .speed else { return days.reduce(0, +) }
+        let used = days.filter { $0 > 0 }
+        return used.isEmpty ? 0 : used.reduce(0, +) / Double(used.count)
+    }
 
     private static let parser: DateFormatter = {
         let formatter = DateFormatter()
@@ -378,7 +392,9 @@ private struct UsageCard: View {
 
     private func text(_ value: Double) -> String {
         switch measure {
-        case .tokens, .requests: Format.count(Int(value))
+        case .tokens, .read, .requests: Format.count(Int(value))
+        case .speed: String(format: "%.0f tok/s", value)
+        case .cost: value.formatted(.currency(code: "EUR"))
         case .energy: value >= 1000 ? String(format: "%.1f kWh", value / 1000)
                                     : String(format: "%.0f Wh", value)
         }
@@ -387,14 +403,27 @@ private struct UsageCard: View {
     var body: some View {
         if let today = laptop.usage.last {
             VStack(alignment: .leading, spacing: Spacing.sm) {
-                CardHeader(title: "Usage")
+                CardHeader(title: "Usage") {
+                    Menu {
+                        Picker("Show", selection: $measure) {
+                            ForEach(Measure.allCases) { Text($0.rawValue).tag($0) }
+                        }
+                    } label: {
+                        HStack(spacing: 5) {
+                            Text(measure.rawValue)
+                            Image(systemName: "chevron.up.chevron.down").font(.caption)
+                        }
+                        .font(.subheadline)
+                        .frame(minHeight: 44)
+                    }
+                }
                 HStack(alignment: .top) {
-                    total("Today", measure.value(today))
-                    total("14 days", laptop.usage.map { measure.value($0) }.reduce(0, +))
+                    total("Today", value(today))
+                    total(measure == .speed ? "Average, 14 days" : "14 days", summary)
                 }
                 Chart(laptop.usage) { day in
                     BarMark(x: .value("Day", Self.parser.date(from: day.day) ?? .now, unit: .day),
-                            y: .value(measure.rawValue, measure.value(day)), width: .ratio(0.6))
+                            y: .value(measure.rawValue, value(day)), width: .ratio(0.6))
                         .foregroundStyle(Theme.accent.opacity(day.id == today.id ? 1 : 0.45))
                         .cornerRadius(3)
                 }
@@ -405,11 +434,16 @@ private struct UsageCard: View {
                     }
                 }
                 .frame(height: 120)
-                Picker("Show", selection: $measure) {
-                    ForEach(Measure.allCases) { Text($0.rawValue).tag($0) }
+                if measure == .cost {
+                    Button(cents > 0 ? "Price: \(cents.formatted()) cents per kWh. Change"
+                                     : "Set your electricity price") {
+                        price = cents > 0 ? cents.formatted(.number.grouping(.never)) : ""
+                        askPrice = true
+                    }
+                    .font(.subheadline)
+                    .frame(minHeight: 44)
                 }
-                .pickerStyle(.segmented)
-                if measure == .energy {
+                if measure == .energy || measure == .cost {
                     Text(laptop.usage.contains { ($0.cpuWh ?? 0) > 0 }
                          ? "Graphics card and processor, without the screen and the rest. The processor counts since 4.1."
                          : "Energy counts the graphics card only.")
@@ -418,6 +452,16 @@ private struct UsageCard: View {
                 }
             }
             .nexCard()
+            .alert("Electricity price", isPresented: $askPrice) {
+                TextField("Cents per kWh", text: $price).keyboardType(.decimalPad)
+                Button("Save") {
+                    let typed = price.replacingOccurrences(of: ",", with: ".")
+                    cents = min(max(Double(typed) ?? 0, 0), 1000)
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("How many cents you pay for one kWh. It is on your electricity bill.")
+            }
         }
     }
 

@@ -230,7 +230,7 @@ struct ContextView: View {
             count = result.count
             error = nil
         } catch {
-            self.error = error.localizedDescription
+            if !error.isCancelled { self.error = error.localizedDescription }
         }
     }
 }

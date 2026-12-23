@@ -723,7 +723,7 @@ def m21_unit_tests() -> None:
           e2.get("pp_tps") is None, str(e2))
     check("metrics: seen set guards against double recording",
           parse_metrics_requests(payload, seen) == []
-          and seen == {"r1", "r2"}, str(seen))
+          and {s.split("@")[0] for s in seen} == {"r1", "r2"}, str(seen))
     check("metrics: request without speed is skipped, not marked",
           "r3" not in seen)
     payload["requests"][2]["decode_tok_s"] = 25.0
@@ -1618,6 +1618,112 @@ plt.plot([1, 3, 2]); plt.savefig('chart.png')
     check("4.4 context: no model, no count",
           off.count_tokens("abc") is None and off.count_tokens("") == 0)
 
+    # --- 4.5: a slow Hermes command must not hold up the list --------------
+    from nexbridge.services import ServiceManager as Manager
+    from nexbridge.services import process_started
+    slow_dir = tempfile.mkdtemp(prefix="nexai-slow-")
+    answer = os.path.join(slow_dir, "answer.txt")
+    script = os.path.join(slow_dir, "status.py")
+    with open(script, "w") as fh:
+        fh.write("import time\ntime.sleep(4)\nprint(open(%r).read())" % answer)
+    with open(answer, "w") as fh:
+        fh.write("Gateway process running (PID: %d)" % os.getpid())
+    flag = os.path.join(slow_dir, "flag.py")
+    with open(flag, "w") as fh:
+        fh.write("import time\ntime.sleep(3)")
+    status = '"%s" "%s"' % (sys.executable, script)
+    wait3 = '"%s" "%s"' % (sys.executable, flag)
+    with open(os.path.join(slow_dir, "services.json"), "w") as fh:
+        json.dump({"services": [
+            {"id": "gw", "name": "Gateway", "status_command": status,
+             "start": {"command": wait3}, "stop": {"command": wait3},
+             "restart": {"command": wait3}},
+            {"id": "other", "name": "Other", "status_command": status,
+             "start": {"command": wait3}, "restart": {"command": wait3}}]}, fh)
+    slow_mgr = Manager(slow_dir, printer=lambda line: None)
+    slow_mgr.list_public()
+    for _ in range(100):
+        gateway = slow_mgr.list_public()["services"][0]
+        if gateway["state"] != "checking":
+            break
+        time.sleep(0.1)
+    check("4.5 services: the answer of a slow command arrives",
+          gateway["state"] == "ready", str(gateway)[:300])
+    real = process_started(os.getpid())
+    check("4.5 services: running for = since the process started",
+          real is not None and 0 < time.time() - real < 3600
+          and abs(gateway["uptime_s"] - (time.time() - real)) < 5,
+          "%s %s" % (real, gateway["uptime_s"]))
+    slow_mgr._status_cache = {k: (0.0, v[1]) for k, v
+                              in slow_mgr._status_cache.items()}
+    began = time.monotonic()
+    old = slow_mgr.list_public()["services"][0]
+    check("4.5 services: the list never waits for a slow command",
+          time.monotonic() - began < 2.0 and old["state"] == "ready",
+          "%.1f s" % (time.monotonic() - began))
+    began = time.monotonic()
+    results: list = []
+    both = [threading.Thread(target=lambda i=i: results.append(
+        slow_mgr.action(i, "restart"))) for i in ("gw", "other")]
+    for thread in both:
+        thread.start()
+    time.sleep(1.0)
+    shown = [s["state"] for s in slow_mgr.list_public()["services"]]
+    for thread in both:
+        thread.join()
+    took = time.monotonic() - began
+    check("4.5 services: two restarts at once, both shown",
+          shown == ["restarting", "restarting"] and len(results) == 2
+          and all(r["ok"] for r in results) and took < 13.0,
+          "%s %.1f s" % (shown, took))
+    with open(answer, "w") as fh:
+        fh.write("Gateway is not running")
+    slow_mgr.action("gw", "stop")
+    check("4.5 services: after a stop the card says so at once",
+          slow_mgr.list_public()["services"][0]["state"] == "stopped")
+    # A program left running must not hold the call (it did, with a pipe).
+    child = os.path.join(slow_dir, "child.py")
+    with open(child, "w") as fh:
+        fh.write("import subprocess, sys\nsubprocess.Popen([sys.executable, "
+                 "'-c', 'import time; time.sleep(12)'])\nprint('left')")
+    began = time.monotonic()
+    said = Manager._run('"%s" "%s"' % (sys.executable, child), timeout=10)
+    check("4.5 services: a program left running does not block",
+          "left" in said and time.monotonic() - began < 8.0,
+          "%r %.1f s" % (said, time.monotonic() - began))
+
+    # --- 4.5: more numbers for Monitor ------------------------------------
+    from nexbridge.modelspeed import SpeedMonitor
+    from nexbridge.sysinfo import _IfRow, _SystemSample as Reader, slowed_by
+    import ctypes
+    check("4.5 monitor: what slows the GPU down",
+          [slowed_by(v) for v in ("0x0000000000000004", "0x20", "0x1",
+                                  "[N/A]")] == ["power", "heat", None, None])
+    check("4.5 monitor: adapter row has Windows' size",
+          ctypes.sizeof(_IfRow) == 1352 and _IfRow.received.offset == 1208
+          and _IfRow.sent.offset == 1280, str(ctypes.sizeof(_IfRow)))
+    reader = Reader()
+    reader.sample()
+    time.sleep(1.2)
+    second_sample = reader.sample()
+    check("4.5 monitor: network speed is measured",
+          second_sample["net"] is not None
+          and second_sample["net"]["down_bps"] >= 0,
+          str(second_sample["net"]))
+    if os.name == "nt":
+        check("4.5 monitor: disk speed is measured",
+              second_sample["disk_io"] is not None,
+              str(second_sample["disk_io"]))
+    speeds = os.path.join(slow_dir, "speeds.json")
+    monitor = SpeedMonitor(lambda: None, path=speeds)
+    monitor._history.extend({"t": 1.0 + n, "tg_tps": 50.0 + n,
+                             "request_id": "r%d" % n} for n in range(40))
+    monitor._save()
+    again = SpeedMonitor(lambda: None, path=speeds)
+    check("4.5 speed: kept across a restart, 30 unless asked for more",
+          len(again.history()) == 30 and len(again.history(200)) == 40
+          and "r5" in again._seen_set)
+
     # --- the 24 h graph survives a restart (4.2) --------------------------
     from nexbridge.sysinfo import Sampler
     graph = os.path.join(tmp, "graphs.json")
@@ -2457,6 +2563,11 @@ def main() -> int:
               bridge_card.get("running") is True
               and isinstance(bridge_card.get("pid"), int)
               and bridge_card.get("uptime_s") is not None, str(bridge_card))
+        status_code, own_log = call("GET", "/v1/services/bridge/log?lines=50",
+                                    token)
+        check("4.5: the bridge's own log can be opened",
+              status_code == 200 and isinstance(own_log.get("lines"), list)
+              and bridge_card.get("has_log") is True, str(own_log)[:200])
         # M21 bug 7: the bridge card is restart-only, and every card
         # carries its state + the buttons the app may show.
         check("bridge card: restart-only, state ready (M21 bug 7)",
