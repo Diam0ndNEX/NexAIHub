@@ -1692,6 +1692,49 @@ plt.plot([1, 3, 2]); plt.savefig('chart.png')
           "left" in said and time.monotonic() - began < 8.0,
           "%r %.1f s" % (said, time.monotonic() - began))
 
+    # --- 4.6: pictures ----------------------------------------------------
+    from nexbridge.chatfiles import Workspace
+    from nexbridge.jobs import JobManager as PictureJobs
+    from nexbridge.pictures import put_in
+    from nexbridge.upstream import LmUnreachable as Refused
+    album = Workspace(slow_dir, "0A0A0A0A-1111-2222-3333-444444444444")
+    album.make()
+    for number in range(10):
+        with open(os.path.join(album.root, "p%d.jpg" % number), "wb") as fh:
+            fh.write(b"jpeg%d" % number)
+
+    def shot(name):
+        return {"type": "image_url", "image_url": {"url": "chat-file:" + name}}
+    asked = [{"role": "user", "content": [
+        {"type": "text", "text": "Look %d" % n}, shot("p%d.jpg" % n)]}
+        for n in range(10)] + [{"role": "user", "content": "plain"}]
+    ready, used = put_in(asked, lambda: album)
+    check("4.6 pictures: the newest eight go to the model, in order",
+          used == 8 and isinstance(ready[1]["content"], str)
+          and "p1.jpg" in ready[1]["content"]
+          and ready[2]["content"][1]["image_url"]["url"]
+          == "data:image/jpeg;base64,anBlZzI="
+          and ready[-1]["content"] == "plain", str(ready)[:400])
+    ready, used = put_in([{"role": "user", "content": [
+        shot("../../x.jpg"), shot("gone.png"), shot("p1.txt")]}],
+        lambda: album)
+    check("4.6 pictures: nothing from outside the chat, missing ones named",
+          used == 0 and "gone.png" in ready[0]["content"], str(ready))
+
+    class Blind:
+        def chat_stream(self, *args, **kwargs):
+            raise Refused("model server answered HTTP 400: no vision")
+            yield
+    blind = PictureJobs(Blind())
+    refused = blind.submit("m", [{"role": "user", "content": "x"}], {},
+                           pictures=1)
+    for _ in range(50):
+        if refused.state == "error":
+            break
+        time.sleep(0.1)
+    check("4.6 pictures: a model without vision is explained",
+          "--vision dynamic" in str(refused.error), str(refused.error))
+
     # --- 4.5: more numbers for Monitor ------------------------------------
     from nexbridge.modelspeed import SpeedMonitor
     from nexbridge.sysinfo import _IfRow, _SystemSample as Reader, slowed_by
@@ -2091,6 +2134,18 @@ def v43_chat_file_tests(token: str) -> None:
                         return list(steps.values()), content, \
                             json.loads(line[5:]), job["job_id"]
         raise AssertionError("the reply never ended")
+
+    upload = urllib.request.Request(
+        BASE + "/v1/chat/files/%s?path=cat.jpg" % chat, data=b"cat",
+        method="POST", headers={"Authorization": "Bearer " + token})
+    with urllib.request.urlopen(upload, timeout=20) as resp:
+        picture = json.loads(resp.read())["path"]
+    _, content, _, _ = ask([
+        {"type": "text", "text": "What is this?"},
+        {"type": "image_url", "image_url": {"url": "chat-file:" + picture}}])
+    check("4.6 pictures: the model gets the picture itself",
+          content == "I see 1: data:image/jpeg, 27 characters", content)
+    call("DELETE", "/v1/chat/files/%s?path=cat.jpg" % chat, token)
 
     steps, content, done, _ = ask("Make a page please")
     check("chat files: the model writes a file and the phone hears of it",

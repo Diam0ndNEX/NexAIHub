@@ -778,3 +778,11 @@ These need the signed-in desktop; `/v1/status` says so in `desktop`.
   write_bps}` (bytes per second), `uptime_s`, `gpu.clock_mhz`,
   `gpu.slowed_by` (`"heat"`, `"power"`, null) and `battery.minutes_left`.
   Each can be null.
+
+## 4.6: pictures
+
+A question can name pictures from the folder of its chat (send `chat_id`):
+`{"type": "image_url", "image_url": {"url": "chat-file:photo.jpg"}}`. The
+bridge replaces it with a data URI (JPEG, PNG, WebP, 20 MB each, the newest
+eight of the request); others become a line of text. This works with and
+without `tools`.

@@ -40,6 +40,7 @@ from .health import diagnose
 from .jobs import JobManager
 from .keepawake import KeepAwake
 from .modelspeed import SpeedMonitor
+from .pictures import put_in
 from .netinfo import NetInfo
 from .pin import PinManager
 from .power import cancel_power, run_power, sleep_note, system_uptime_s
@@ -1154,7 +1155,9 @@ class Bridge:
         params = body.get("params") or {}
         if not isinstance(params, dict):
             raise ApiError(400, "bad_request", "params must be an object")
-        job = self.jobs.submit(model, messages, params,
+        messages, pictures = put_in(
+            messages, lambda: self.workspace(body.get("chat_id")))
+        job = self.jobs.submit(model, messages, params, pictures=pictures,
                                tools=self._chat_tools(body),
                                conversation_id=body.get("conversation_id"),
                                message_id=body.get("message_id"))

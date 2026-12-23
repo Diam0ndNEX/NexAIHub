@@ -197,6 +197,7 @@ struct ChatScreen: View {
     @State private var picking = false
     @State private var pickingPhotos = false
     @State private var photos: [PhotosPickerItem] = []
+    @State private var takingPhoto = false
     /// The question that is being edited.
     @State private var editing: UUID?
     @State private var selecting: SelectedText?
@@ -243,7 +244,7 @@ struct ChatScreen: View {
                     if let messages = conversation?.messages, !messages.isEmpty, prepared >= 0 {
                         let found = matches
                         ForEach(rows(messages)) { row in
-                            ChatRowView(row: row, speed: writing ? chat.liveSpeed : nil,
+                            ChatRowView(row: row, chatID: id, speed: writing ? chat.liveSpeed : nil,
                                         idle: chat.activeID == nil,
                                         speaking: speaker.speaking == row.message.id,
                                         loading: opener.loading,
@@ -354,8 +355,11 @@ struct ChatScreen: View {
                       allowsMultipleSelection: true) { result in
             if case .success(let urls) = result { attach(urls) }
         }
-        .photosPicker(isPresented: $pickingPhotos, selection: $photos, maxSelectionCount: 10)
+        .photosPicker(isPresented: $pickingPhotos, selection: $photos, maxSelectionCount: 8, matching: .images)
         .onChange(of: photos) { _, items in attach(items) }
+        .fullScreenCover(isPresented: $takingPhoto) {
+            CameraView { attach($0) }.ignoresSafeArea()
+        }
         .dropDestination(for: URL.self) { urls, _ in
             attach(urls.filter(\.isFileURL))
             return true
@@ -517,11 +521,21 @@ struct ChatScreen: View {
                     HStack {
                         ForEach(files) { file in
                             Button { detach(file) } label: {
-                                Label(file.name, systemImage: "xmark")
-                                    .font(.caption.weight(.medium))
-                                    .padding(.horizontal, 10)
-                                    .frame(minHeight: 32)
-                                    .background(Theme.raised, in: Capsule())
+                                if file.isPicture, let path = file.path {
+                                    ChatPicture(chatID: id, path: path, side: 64)
+                                        .overlay(alignment: .topTrailing) {
+                                            Image(systemName: "xmark.circle.fill")
+                                                .symbolRenderingMode(.palette)
+                                                .foregroundStyle(.white, .black.opacity(0.7))
+                                                .padding(3)
+                                        }
+                                } else {
+                                    Label(file.name, systemImage: "xmark")
+                                        .font(.caption.weight(.medium))
+                                        .padding(.horizontal, 10)
+                                        .frame(minHeight: 32)
+                                        .background(Theme.raised, in: Capsule())
+                                }
                             }
                             .buttonStyle(.plain)
                             .accessibilityLabel("Remove \(file.name)")
@@ -534,6 +548,14 @@ struct ChatScreen: View {
                 Menu {
                     Button("Files", systemImage: "folder") { picking = true }
                     Button("Photos", systemImage: "photo") { pickingPhotos = true }
+                    if CameraView.isAvailable {
+                        Button("Take a photo", systemImage: "camera") { takingPhoto = true }
+                    }
+                    if UIPasteboard.general.hasImages {
+                        Button("Paste picture", systemImage: "doc.on.clipboard") {
+                            if let image = UIPasteboard.general.image { attach(image) }
+                        }
+                    }
                     Button("Saved prompts", systemImage: "text.book.closed") { sheet = .prompts }
                 } label: {
                     Image(systemName: "plus")
@@ -596,6 +618,11 @@ struct ChatScreen: View {
                 await upload(url.lastPathComponent) {
                     let scoped = url.startAccessingSecurityScopedResource()
                     defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+                    let type = UTType(filenameExtension: url.pathExtension)
+                    if let type, type.conforms(to: .image), !type.conforms(to: .svg) {
+                        return try await chat.uploadPicture(try Data(contentsOf: url),
+                                                            named: url.lastPathComponent, to: id)
+                    }
                     guard chat.makesFiles else { return try TextFile.read(url) }
                     var saved = try await chat.upload(url, named: url.lastPathComponent, to: id)
                     // The phone reads PDFs best.
@@ -613,24 +640,25 @@ struct ChatScreen: View {
     private func attach(_ items: [PhotosPickerItem]) {
         guard !items.isEmpty else { return }
         photos = []
-        guard chat.makesFiles else {
-            toaster.show("Switch on Make files in the menu to attach photos", failed: true)
-            return
-        }
-        for (index, item) in items.enumerated() {
+        for item in items {
             Task {
-                let ending = item.supportedContentTypes.first?.preferredFilenameExtension ?? "jpg"
-                let name = "photo\(items.count > 1 ? " \(index + 1)" : "").\(ending)"
-                await upload(name) {
+                await upload("photo.jpg") {
                     guard let data = try await item.loadTransferable(type: Data.self) else {
                         throw BridgeError.server(code: "file", message: "The photo could not be read.")
                     }
-                    let file = FileManager.default.temporaryDirectory
-                        .appendingPathComponent(UUID().uuidString)
-                    defer { try? FileManager.default.removeItem(at: file) }
-                    try data.write(to: file)
-                    return try await chat.upload(file, named: name, to: id)
+                    return try await chat.uploadPicture(data, named: "photo.jpg", to: id)
                 }
+            }
+        }
+    }
+
+    private func attach(_ image: UIImage) {
+        Task {
+            await upload("photo.jpg") {
+                guard let data = PictureStore.prepare(image) else {
+                    throw BridgeError.server(code: "file", message: "The photo could not be read.")
+                }
+                return try await chat.uploadPicture(data, named: "photo.jpg", to: id)
             }
         }
     }
@@ -819,6 +847,7 @@ enum TextFile {
 
 private struct ChatRowView: View {
     let row: ChatRow
+    let chatID: UUID
     let speed: Double?
     /// Nothing is being written, so questions can be asked again.
     let idle: Bool
@@ -888,7 +917,14 @@ private struct ChatRowView: View {
 
     private var question: some View {
         VStack(alignment: .trailing, spacing: 6) {
-            ForEach(message.attachments) { file in
+            ForEach(message.attachments.filter(\.isPicture)) { file in
+                Button { act(.open(file.path ?? file.name, .look)) } label: {
+                    ChatPicture(chatID: chatID, path: file.path ?? file.name,
+                                side: message.attachments.count > 1 ? 130 : 220)
+                }
+                .buttonStyle(.plain)
+            }
+            ForEach(message.attachments.filter { !$0.isPicture }) { file in
                 Label(file.name, systemImage: "doc.text")
                     .font(.caption)
                     .foregroundStyle(.secondary)

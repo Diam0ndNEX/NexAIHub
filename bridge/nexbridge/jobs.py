@@ -58,6 +58,7 @@ class Job:
         self.created = time.time()
         self.model = model
         self.messages = messages
+        self.pictures = 0             # how many the question carries
         self.params = params or {}
         self.conversation_id = conversation_id
         self.message_id = message_id
@@ -113,10 +114,12 @@ class JobManager:
     # ------------------------------------------------------------------ API
 
     def submit(self, model, messages: list, params: dict,
-               conversation_id=None, message_id=None, tools=None) -> Job:
+               conversation_id=None, message_id=None, tools=None,
+               pictures: int = 0) -> Job:
         params = {k: v for k, v in (params or {}).items() if k != "tools"}
         job = Job(str(uuid.uuid4()), model, messages, params,
                   conversation_id, message_id, tools)
+        job.pictures = pictures
         with self._lock:
             self._jobs[job.id] = job
             self._order.append(job.id)
@@ -216,11 +219,18 @@ class JobManager:
             else:
                 self._with_tools(job)
         except LmUnreachable as exc:
-            self._fail(job, str(exc))
+            text = str(exc)
+            if job.pictures and "HTTP " in text:
+                text = ("The model server did not take the picture. If "
+                        "vision is off there, start Basalt with --vision "
+                        "dynamic. It said: " + text)
+            self._fail(job, text)
             return
         except Exception as exc:  # noqa: BLE001 - job must not kill the worker
             self._fail(job, "internal error: %s" % exc)
             return
+        finally:
+            job.messages = []   # finished jobs are kept, pictures are big
         self._finish(job, "cancelled" if job.cancelled() else "done")
 
     def _round(self, job: Job, messages: list, params: dict) -> list:

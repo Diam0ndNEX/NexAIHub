@@ -6,7 +6,7 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "4.5.0"
+    MARKETING_VERSION: "4.6.0"
     CURRENT_PROJECT_VERSION: "1"
     CODE_SIGNING_ALLOWED: "NO"
     CODE_SIGNING_REQUIRED: "NO"
@@ -53,7 +53,7 @@ targets:
         NSFaceIDUsageDescription: Face ID confirms risky actions on your laptop and can lock the app.
         NSMicrophoneUsageDescription: Used for voice input when you hold the mic button.
         NSSpeechRecognitionUsageDescription: Turns your voice into text on this device.
-        NSCameraUsageDescription: Lets you take a photo to send to a vision model.
+        NSCameraUsageDescription: Lets you take a photo for a question to your model.
         UIFileSharingEnabled: true
         LSSupportsOpeningDocumentsInPlace: true
         CFBundleURLTypes:

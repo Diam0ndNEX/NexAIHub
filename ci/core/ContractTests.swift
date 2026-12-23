@@ -81,6 +81,19 @@ final class ContractTests: XCTestCase {
         XCTAssertEqual(chat.remembered.count, 5)
     }
 
+    func testPicturesGoWithTheQuestion() throws {
+        let part = ChatContentPart(type: .imageURL, text: nil, imageURL: .init(url: "chat-file:a.jpg"))
+        let message = ChatRequestMessage(role: "user", content: .parts([
+            ChatContentPart(type: .text, text: "Look", imageURL: nil), part]))
+        let json = String(decoding: try BridgeJSON.encoder.encode(message), as: UTF8.self)
+        XCTAssertTrue(json.contains("\"image_url\":{\"url\":\"chat-file:a.jpg\"}")
+                      || json.contains("\"image_url\":{\"url\":\"chat-file:a.jpg"), json)
+        XCTAssertTrue(json.contains("\"type\":\"image_url\""), json)
+        XCTAssertEqual(message.content.plainText, "Look")
+        XCTAssertTrue(Attachment(id: UUID(), kind: .image, name: "a", path: "a.jpg").isPicture)
+        XCTAssertFalse(Attachment(id: UUID(), kind: .file, name: "a", path: "a.zip").isPicture)
+    }
+
     func testTitles() {
         XCTAssertEqual(ChatTitle.clean("**„Urlaub in Wien“**\nmore"), "Urlaub in Wien")
         XCTAssertNil(ChatTitle.clean("<think>hm</think>"))

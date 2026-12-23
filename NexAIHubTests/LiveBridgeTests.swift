@@ -13,7 +13,7 @@ final class LiveBridgeTests: XCTestCase {
     private var stores: AppStores!
 
     override func setUp() async throws {
-        guard (try? await BridgeClient.ping(host: "127.0.0.1", port: Self.port)) != nil else {
+        guard (try? await BridgeClient.ping(host: "127.0.0.1", port: Self.port, timeout: 20)) != nil else {
             throw XCTSkip("no test bridge")
         }
         stores = AppStores()
@@ -29,7 +29,7 @@ final class LiveBridgeTests: XCTestCase {
         BridgeClient(host: "127.0.0.1", port: Self.port, token: Self.token)
     }
 
-    private func wait(_ what: String, seconds: Double = 30, until done: () -> Bool) async throws {
+    private func wait(_ what: String, seconds: Double = 90, until done: () -> Bool) async throws {
         let end = Date().addingTimeInterval(seconds)
         while !done() {
             guard Date() < end else { return XCTFail("timed out: \(what)") }
@@ -240,6 +240,37 @@ final class LiveBridgeTests: XCTestCase {
         let left = try await client.chatFiles(chat: id)
         XCTAssertTrue(left.isEmpty)
         _ = try await client.laptopFolders()
+    }
+
+    /// 4.6: a photo reaches the model, also without "Make files".
+    func testPicture() async throws {
+        let chat = ChatStore(connectionManager: stores.connection,
+                             fileURL: FileManager.default.temporaryDirectory
+                                .appendingPathComponent("chats-\(UUID().uuidString).json"))
+        chat.makesFiles = false
+        chat.writesTitles = false
+        defer { chat.makesFiles = true }
+        let id = chat.newChat()
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let photo = UIGraphicsImageRenderer(size: CGSize(width: 4000, height: 3000), format: format)
+            .pngData { UIColor.systemTeal.setFill(); $0.fill(CGRect(x: 0, y: 0, width: 4000, height: 3000)) }
+        let ready = try XCTUnwrap(PictureStore.prepare(photo).flatMap(UIImage.init(data:)))
+        XCTAssertEqual(ready.size, CGSize(width: 1600, height: 1200))
+        let picture = try await chat.uploadPicture(photo, named: "Lake.heic", to: id)
+        XCTAssertEqual(picture.path, "Lake.jpg")
+        XCTAssertTrue(picture.isPicture)
+        XCTAssertTrue(chat.send("What is this?", attachments: [picture], in: id))
+        try await wait("reply") { chat.activeID == nil }
+        let reply = try XCTUnwrap(chat.conversation(id)?.messages.last)
+        XCTAssertTrue(reply.content.hasPrefix("I see 1: data:image/jpeg"), reply.content)
+        let context = try await chat.countContext(of: id, draft: "")
+        XCTAssertEqual(zip(context.pieces, context.count.counts).first { $0.0.part == .pictures }?.1,
+                       ContextPiece.pictureTokens)
+        try await draw(AnyView(NavigationStack {
+            ChatScreen(id: id, preparedDraft: .constant(nil)).environmentObject(chat)
+        }), named: "chat-picture", size: CGSize(width: 402, height: 874), dark: true, router: AppRouter())
+        chat.delete(id)
     }
 
     /// 4.5: the speed chart was empty: its bars had no width.

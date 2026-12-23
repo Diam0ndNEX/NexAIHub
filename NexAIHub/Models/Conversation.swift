@@ -17,6 +17,12 @@ struct Attachment: Codable, Hashable, Identifiable {
     var imageFile: String?         // file name in Application Support/Images
     /// 4.3: its name in the chat's folder on the laptop.
     var path: String?
+
+    /// The model gets to see it, not only its name.
+    var isPicture: Bool {
+        guard let path, kind != .text else { return false }
+        return ["jpg", "jpeg", "png", "webp"].contains((path as NSString).pathExtension.lowercased())
+    }
 }
 
 // MARK: - GenerationStats

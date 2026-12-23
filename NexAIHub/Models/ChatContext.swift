@@ -12,7 +12,7 @@ struct ChatSummary: Codable, Hashable {
 /// What the model gets with the next question, in named pieces.
 struct ContextPiece: Hashable {
     enum Part: String, CaseIterable, Identifiable {
-        case instructions, summary, questions, files, replies, draft
+        case instructions, summary, questions, files, pictures, replies, draft
         var id: String { rawValue }
 
         var title: String {
@@ -21,6 +21,7 @@ struct ContextPiece: Hashable {
             case .summary: "Summary of the older part"
             case .questions: "Your questions"
             case .files: "Attached files"
+            case .pictures: "Pictures (about)"
             case .replies: "Replies"
             case .draft: "What you are typing"
             }
@@ -30,6 +31,9 @@ struct ContextPiece: Hashable {
     var part: Part
     var text: String
     var message: UUID?
+    /// Pictures can't be counted as text. A server uses roughly one token for
+    /// 32 x 32 pixels, so about this much for one from the phone.
+    static let pictureTokens = 1500
 }
 
 /// POST /v1/chat/count
@@ -65,7 +69,9 @@ extension Conversation {
         add(.summary, summary?.text ?? "")
         for message in remembered where message.state != .streaming {
             add(message.role == .user ? .questions : .replies, message.content, message.id)
-            for file in message.attachments { add(.files, file.text ?? file.name, message.id) }
+            for file in message.attachments {
+                add(file.isPicture ? .pictures : .files, file.text ?? file.name, message.id)
+            }
         }
         add(.draft, draft)
         return pieces
@@ -73,8 +79,10 @@ extension Conversation {
 
     /// Quick and rough, for the ring next to the text field.
     func roughTokens(instructions: String, tools: Bool) -> Int {
-        let bytes = pieces(instructions: instructions).reduce(0) { $0 + $1.text.utf8.count + 12 }
-        return bytes * 2 / 7 + (tools ? 700 : 0)
+        let all = pieces(instructions: instructions)
+        let bytes = all.reduce(0) { $0 + $1.text.utf8.count + 12 }
+        let pictures = min(8, all.filter { $0.part == .pictures }.count)
+        return bytes * 2 / 7 + pictures * ContextPiece.pictureTokens + (tools ? 700 : 0)
     }
 
     /// The message the summary ends at was removed: the model gets the rest

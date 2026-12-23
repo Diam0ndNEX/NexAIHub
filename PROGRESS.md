@@ -481,6 +481,7 @@
     a self-signed app group.
 
 ## Current milestone / Next step
+- **4.6.0 (23 Dec 2026):** pictures in questions (pictures.py, Pictures.swift).
 - **4.5.0 (23 Dec 2026):** services never wait for slow status commands,
   actions per service in parallel, more in Monitor (SpeedCard.swift).
 - **4.4.0 (22 Dec 2026):** context view and shortening (ChatContext.swift,

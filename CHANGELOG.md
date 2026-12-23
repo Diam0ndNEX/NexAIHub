@@ -4,6 +4,15 @@ Plain lines for you as the user — newest version first. This same file
 is bundled into the app: Settings > What's new shows it, and after an
 update the newest entry is shown once on first launch.
 
+## 4.6.0 - 2026-12-23
+
+- The model sees pictures: from Photos, the camera, the clipboard or Files.
+  Also with "Make files" off, and in the same chat on the iPad. The chat shows
+  them; tap one to open it.
+- Pictures are made upright and at most 1600 pixels before they are sent. The
+  newest eight of a chat go to the model.
+- When the model server does not take pictures, the chat says what to do.
+
 ## 4.5.0 - 2026-12-23
 
 - Fixed: Control could show an old list ("running", the same uptime for hours).

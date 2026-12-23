@@ -114,6 +114,18 @@ def fake_chat_stream(messages: list, params: dict, should_stop=None):
         if remaining <= 0:
             break
         time.sleep(min(0.05, remaining))
+    pictures = [p["image_url"]["url"] for m in messages
+                if isinstance(m.get("content"), list) for p in m["content"]
+                if p.get("type") == "image_url"]
+    if pictures:
+        yield {"c": "I see %d: %s" % (len(pictures), ", ".join(
+            "%s, %d characters" % (u[:u.find(";")], len(u))
+            for u in pictures)), "r": "", "usage": None,
+            "finish_reason": None}
+        yield {"c": "", "r": "", "usage": {
+            "prompt_tokens": 1000, "completion_tokens": 5,
+            "total_tokens": 1005}, "finish_reason": "stop"}
+        return
     plan = _fake_calls(messages) if (params or {}).get("tools") else None
     if plan is not None:
         yield from plan

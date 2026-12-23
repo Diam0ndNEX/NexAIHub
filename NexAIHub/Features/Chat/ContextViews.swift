@@ -62,6 +62,7 @@ struct ContextView: View {
             .summary: Color(dark: 0x8FD46A, light: 0x3F7A1E),
             .questions: Color(dark: 0xF5B84B, light: 0x8F5A06),
             .files: Color(dark: 0xA99BFF, light: 0x5B45D6),
+            .pictures: Color(dark: 0x7FE0E8, light: 0x0B6E78),
             .replies: Color(dark: 0xFF7A3D, light: 0xC2410C),
             .draft: Color(dark: 0xFF9DB5, light: 0xB0305A)]
         var result: [Slice] = []

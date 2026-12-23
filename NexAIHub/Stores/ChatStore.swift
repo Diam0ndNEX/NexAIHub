@@ -223,7 +223,13 @@ final class ChatStore: ObservableObject {
         let pieces = conversation(id)?.pieces(instructions: instructions(for: id), draft: draft) ?? []
         let request = ChatCountRequest(texts: pieces.map(\.text), chatId: id.uuidString,
                                        tools: makesFiles ? ChatToolsRequest() : nil)
-        return (pieces, try await connection.call { try await $0.countTokens(request) })
+        var count = try await connection.call { try await $0.countTokens(request) }
+        // The laptop shows the model the newest eight.
+        let pictures = pieces.indices.filter { pieces[$0].part == .pictures }.suffix(8)
+        for index in pictures where index < count.counts.count {
+            count.counts[index] = ContextPiece.pictureTokens
+        }
+        return (pieces, count)
     }
 
     /// Lets the model sum up the older part. The messages stay visible.
@@ -234,8 +240,7 @@ final class ChatStore: ObservableObject {
         defer { shortening = nil }
         let old = Array(chat.remembered.prefix(while: { $0.id != chat.messages[last].id })) + [chat.messages[last]]
         let transcript = Self.requestMessages(old, systemPrompt: "").map { message in
-            guard case .text(let text) = message.content else { return "" }
-            return "\(message.role == "user" ? "USER" : "ASSISTANT"): \(text)"
+            "\(message.role == "user" ? "USER" : "ASSISTANT"): \(message.content.plainText)"
         }.joined(separator: "\n\n")
         let text = try await quickAnswer(
             system: """
@@ -335,6 +340,21 @@ final class ChatStore: ObservableObject {
     /// False when nothing was sent, so the composer keeps its text.
     /// ``replacing`` is a question that was edited: it and everything after
     /// it go away.
+    /// A picture for the model, made ready and copied to the laptop.
+    func uploadPicture(_ data: Data, named name: String, to id: UUID) async throws -> Attachment {
+        guard let ready = await Task.detached(operation: { PictureStore.prepare(data) }).value else {
+            throw BridgeError.server(code: "file", message: "\(name) could not be read as a picture.")
+        }
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: file) }
+        try ready.write(to: file)
+        var saved = try await upload(file, named: (name as NSString).deletingPathExtension + ".jpg", to: id)
+        saved.kind = .image
+        saved.text = nil
+        PictureStore.keep(ready, chat: id, path: saved.path ?? saved.name)
+        return saved
+    }
+
     func send(_ text: String, attachments: [Attachment] = [], replacing: UUID? = nil,
               in id: UUID) -> Bool {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -384,7 +404,7 @@ final class ChatStore: ObservableObject {
             var text = message.content
             for file in message.attachments {
                 guard let body = file.text else {
-                    text += "\n\n(Attached file: \(file.path ?? file.name))"
+                    text += "\n\n(Attached \(file.isPicture ? "picture" : "file"): \(file.path ?? file.name))"
                     continue
                 }
                 text += "\n\nFile \(file.name):\n````\n\(body)\n````"
@@ -394,7 +414,13 @@ final class ChatStore: ObservableObject {
                 text = "(Made \(made.compactMap(\.path).joined(separator: ", ")))"
             }
             guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { continue }
-            result.append(ChatRequestMessage(role: message.role.rawValue, content: .text(text)))
+            let pictures = message.attachments.filter(\.isPicture).compactMap(\.path).map {
+                ChatContentPart(type: .imageURL, text: nil, imageURL: .init(url: "chat-file:\($0)"))
+            }
+            result.append(ChatRequestMessage(
+                role: message.role.rawValue,
+                content: pictures.isEmpty ? .text(text)
+                    : .parts([ChatContentPart(type: .text, text: text, imageURL: nil)] + pictures)))
         }
         return result
     }

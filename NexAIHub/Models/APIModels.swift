@@ -363,6 +363,14 @@ enum ChatMessageContent: Codable, Hashable {
         case .parts(let p): try container.encode(p)
         }
     }
+
+    /// Only the words.
+    var plainText: String {
+        switch self {
+        case .text(let text): text
+        case .parts(let parts): parts.compactMap(\.text).joined(separator: "\n\n")
+        }
+    }
 }
 
 struct ChatRequestMessage: Codable, Hashable {
