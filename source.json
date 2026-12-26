@@ -1,0 +1,42 @@
+{
+  "name": "NexCore",
+  "identifier": "com.diam0ndnex.nexcore.source",
+  "subtitle": "Builds of NexCore",
+  "sourceURL": "https://raw.githubusercontent.com/Diam0ndNEX/NexAIHub/source/source.json",
+  "iconURL": "https://raw.githubusercontent.com/Diam0ndNEX/NexAIHub/source/icon.png",
+  "website": "https://github.com/Diam0ndNEX/NexAIHub",
+  "tintColor": "#3B82F6",
+  "apps": [
+    {
+      "name": "NexCore",
+      "bundleIdentifier": "com.diam0ndnex.nexaihub",
+      "developerName": "Diam0ndNEX",
+      "subtitle": "Remote control for the laptop's AI setup",
+      "localizedDescription": "Services, stats, commands and chat for the AI setup on your laptop, from iPhone and iPad.",
+      "iconURL": "https://raw.githubusercontent.com/Diam0ndNEX/NexAIHub/source/icon.png",
+      "tintColor": "#3B82F6",
+      "category": "utilities",
+      "version": "4.6.0",
+      "versionDate": "2026-12-26T14:40:43Z",
+      "versionDescription": "- The model sees pictures: from Photos, the camera, the clipboard or Files.\n  Also with \"Make files\" off, and in the same chat on the iPad. The chat shows\n  them; tap one to open it.\n- Pictures are made upright and at most 1600 pixels before they are sent. The\n  newest eight of a chat go to the model.\n- When the model server does not take pictures, the chat says what to do.",
+      "downloadURL": "https://github.com/Diam0ndNEX/NexAIHub/releases/download/build-173/NexAIHub.ipa",
+      "size": 3801901,
+      "versions": [
+        {
+          "version": "4.6.0",
+          "buildVersion": "173",
+          "date": "2026-12-26T14:40:43Z",
+          "localizedDescription": "- The model sees pictures: from Photos, the camera, the clipboard or Files.\n  Also with \"Make files\" off, and in the same chat on the iPad. The chat shows\n  them; tap one to open it.\n- Pictures are made upright and at most 1600 pixels before they are sent. The\n  newest eight of a chat go to the model.\n- When the model server does not take pictures, the chat says what to do.",
+          "downloadURL": "https://github.com/Diam0ndNEX/NexAIHub/releases/download/build-173/NexAIHub.ipa",
+          "size": 3801901,
+          "minOSVersion": "18.0"
+        }
+      ],
+      "appPermissions": {
+        "entitlements": [],
+        "privacy": {}
+      }
+    }
+  ],
+  "news": []
+}
