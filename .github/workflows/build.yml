@@ -116,12 +116,13 @@ jobs:
       - name: The app's logic against a real bridge, without a simulator
         run: ci/core/run.sh
 
-  # Apple silicon first (much faster). When none is free, retry.yml starts the
-  # job again and the second attempt takes an Intel Mac. The IPA is arm64 either way.
+  # Intel Macs on purpose. Apple silicon is much faster when there is one, but
+  # often none is free and the job is dropped after 15 minutes (seen again on
+  # 2026-12-26). The IPA is arm64 either way.
   ipa:
     name: IPA
     needs: swift-syntax
-    runs-on: ${{ github.run_attempt == 1 && 'macos-26' || 'macos-26-intel' }}
+    runs-on: macos-26-intel
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v5
@@ -175,7 +176,7 @@ jobs:
     name: App tests
     if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[test]')
     needs: swift-syntax
-    runs-on: ${{ github.run_attempt == 1 && 'macos-26' || 'macos-26-intel' }}
+    runs-on: macos-26-intel
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v5

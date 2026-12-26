@@ -1,6 +1,7 @@
 name: Retry when GitHub had no machine
-# Sometimes a job "fails" without a single step, because no Mac was free for
-# 15 minutes. That is not a code problem, so start those jobs again, up to
+# Sometimes a job "fails" or is "cancelled" without a single step, because no
+# Mac was free for 15 minutes. (A run replaced by a newer push ends as
+# "cancelled", not "failure", so it is not started again.) That is not a code problem, so start those jobs again, up to
 # three times. Real failures (a step ran and failed) are left alone.
 on:
   workflow_run:
@@ -18,7 +19,7 @@ jobs:
       RUN: repos/${{ github.repository }}/actions/runs/${{ github.event.workflow_run.id }}
     steps:
       - run: |
-          jobs=$(gh api "$RUN/jobs?per_page=50" --jq '[.jobs[] | select(.conclusion == "failure")]')
+          jobs=$(gh api "$RUN/jobs?per_page=50" --jq '[.jobs[] | select(.conclusion == "failure" or .conclusion == "cancelled")]')
           real=$(jq '[.[] | select((.steps | length) > 0)] | length' <<< "$jobs")
           idle=$(jq '[.[] | select((.steps | length) == 0)] | length' <<< "$jobs")
           echo "failed for real: $real, never got a machine: $idle"

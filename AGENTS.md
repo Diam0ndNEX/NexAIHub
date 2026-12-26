@@ -91,9 +91,9 @@ the bridge runs locally.
   minutes): also the app on a simulator with every screen, and every file type.
   Use Full for bigger updates and for anything that changes screens, stores or
   how the app starts: put `[test]` in the commit message.
-- Mac jobs start on Apple silicon (`macos-26`); a job that "failed" with zero
-  steps never got a machine, and `retry.yml` starts it again on Intel. A newer
-  push cancels the older run. Windows tests run only when `bridge/`, `ops/`,
+- The Mac jobs use `macos-26-intel` because the Apple silicon runners are often
+  all taken. A job with zero steps never got a machine; `retry.yml` starts it
+  again by itself. A newer push cancels the older run. Windows tests run only when `bridge/`, `ops/`,
   a `.bat` or a workflow changed (and on every Full run).
 - **Releases:** every green push to `main` becomes a release `build-N` and a new
   entry in the FlareStore source (branch `source`, never merge it):
