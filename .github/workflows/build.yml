@@ -1,18 +1,25 @@
 name: Build
 run-name: "${{ contains(github.event.head_commit.message, '[test]') && 'Full' || github.event_name == 'workflow_dispatch' && 'Full' || 'Quick' }}: ${{ github.event.head_commit.message || 'started by hand' }}"
-# The IPA: open the newest green run, "Artifacts", NexAIHub-ipa.
+# Every push to main ends in a release "build-N" with the IPA and an update of the
+# FlareStore source (branch `source`), the same system as NexPlay.
 #
-# Quick (every push, 7 to 8 minutes): the IPA, and beside it the crucial tests
-# that need no iPhone simulator: bridge on Linux and Windows, the .bat files,
-# and the app's models, parsers and sync against a real bridge.
+# Quick (every push): the IPA and the crucial tests that need no iPhone
+# simulator. Windows tests only when the bridge or the scripts changed.
 #
-# Full (about 25 minutes): also the app on a simulator, every screen and every
-# file type. For bigger updates: put [test] in the commit message, or start it
-# by hand with "Run workflow".
+# Full: also the app on a simulator, every screen and every file type; it is
+# released only when those pass. Put [test] in the commit message, or start it
+# by hand with "Run workflow" ("Publish" off = test build, no release).
 on:
   push:
     branches: [main]
+    # Not CHANGELOG.md: it is part of the app.
+    paths-ignore: [README.md, AGENTS.md, PROGRESS.md, TASK.md, "docs/**"]
   workflow_dispatch:
+    inputs:
+      publish:
+        description: "Publish: make a release and update FlareStore"
+        type: boolean
+        default: true
 
 # A newer push makes the older run pointless. Before, the old one kept its
 # place in the queue and the new one waited behind it.
@@ -24,12 +31,48 @@ permissions:
   contents: read
 
 jobs:
+  # Windows is the slowest part of a quick run, so it only runs when something
+  # it tests has changed since the last green build (not just the last push:
+  # that one may have been cancelled).
+  changes:
+    name: What changed
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      os: ${{ steps.pick.outputs.os }}
+    steps:
+      - id: pick
+        env:
+          GH_TOKEN: ${{ github.token }}
+          R: ${{ github.repository }}
+          FULL: ${{ github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[test]') }}
+        run: |
+          windows=true
+          if [ "$FULL" != true ]; then
+            last=$(gh api "repos/$R/actions/workflows/build.yml/runs?branch=main&status=success&per_page=1" -q '.workflow_runs[0].head_sha' || true)
+            if [ -n "$last" ] && files=$(gh api "repos/$R/compare/$last...$GITHUB_SHA" -q '.files[].filename'); then
+              # The API lists 300 files at most: beyond that, test everything.
+              if [ "$(wc -l <<< "$files")" -lt 300 ] && ! grep -qE '^(bridge/|ops/|[^/]*\.bat$|\.github/)' <<< "$files"; then
+                windows=false
+              fi
+            fi
+          fi
+          if [ "$windows" = true ]; then
+            echo 'os=["ubuntu-latest","windows-latest"]' >> "$GITHUB_OUTPUT"
+          else
+            echo 'os=["ubuntu-latest"]' >> "$GITHUB_OUTPUT"
+          fi
+
   bridge:
     name: Bridge (${{ matrix.os }})
+    needs: changes
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        os: ${{ fromJSON(needs.changes.outputs.os) }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:
@@ -73,12 +116,12 @@ jobs:
       - name: The app's logic against a real bridge, without a simulator
         run: ci/core/run.sh
 
-  # Intel Macs on purpose: the usual Apple silicon ones are often all taken
-  # ("job was not acquired by Runner"). The IPA is arm64 either way.
+  # Apple silicon first (much faster). When none is free, retry.yml starts the
+  # job again and the second attempt takes an Intel Mac. The IPA is arm64 either way.
   ipa:
     name: IPA
     needs: swift-syntax
-    runs-on: macos-26-intel
+    runs-on: ${{ github.run_attempt == 1 && 'macos-26' || 'macos-26-intel' }}
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v5
@@ -119,6 +162,8 @@ jobs:
         with:
           name: NexAIHub-ipa
           path: NexAIHub.ipa
+          compression-level: 0
+          retention-days: 7
       - uses: actions/upload-artifact@v5
         if: failure()
         with:
@@ -130,7 +175,7 @@ jobs:
     name: App tests
     if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[test]')
     needs: swift-syntax
-    runs-on: macos-26-intel
+    runs-on: ${{ github.run_attempt == 1 && 'macos-26' || 'macos-26-intel' }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v5
@@ -256,3 +301,39 @@ jobs:
             test.log
             shots
           if-no-files-found: ignore
+
+  publish:
+    name: Release and FlareStore
+    needs: [bridge, core, ipa, test]
+    # "test" is skipped on quick runs; when it runs, it has to pass.
+    if: >-
+      !cancelled() && github.ref == 'refs/heads/main' &&
+      (github.event_name == 'push' || inputs.publish) &&
+      needs.bridge.result == 'success' && needs.core.result == 'success' &&
+      needs.ipa.result == 'success' &&
+      (needs.test.result == 'success' || needs.test.result == 'skipped')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v5
+        with:
+          name: NexAIHub-ipa
+      - name: Release notes
+        run: python3 ci/release/release_notes.py "$RUNNER_TEMP/notes.md"
+      - name: Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: build-${{ github.run_number }}
+        run: |
+          VERSION=$(grep -m1 'MARKETING_VERSION:' project.yml | cut -d'"' -f2)
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" NexAIHub.ipa --clobber
+          else
+            gh release create "$TAG" NexAIHub.ipa --target "$GITHUB_SHA" \
+              --title "NexCore $VERSION (build ${{ github.run_number }})" --notes-file "$RUNNER_TEMP/notes.md"
+          fi
+      - name: Add this build to the FlareStore source
+        run: bash ci/release/publish_source.sh "build-${{ github.run_number }}" NexAIHub.ipa "${{ github.run_number }}"

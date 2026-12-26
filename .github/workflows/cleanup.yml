@@ -1,0 +1,42 @@
+name: Clean up releases
+# Manual only. Deletes old "build-N" releases; the newest ones stay (FlareStore
+# lists 15). Leave "Really delete" off to see the list first.
+on:
+  workflow_dispatch:
+    inputs:
+      keep:
+        description: "How many of the newest builds to keep (at least 15)"
+        type: number
+        default: 30
+      really:
+        description: "Really delete (off = only list them)"
+        type: boolean
+        default: false
+permissions:
+  contents: write
+jobs:
+  cleanup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Old builds
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          KEEP: ${{ inputs.keep }}
+          REALLY: ${{ inputs.really }}
+        run: |
+          [ "$KEEP" -ge 15 ] 2>/dev/null || KEEP=15
+          gh api "repos/$REPO/releases?per_page=100" --paginate \
+            --jq '.[] | select(.tag_name | test("^build-[0-9]+$")) | "\(.tag_name | ltrimstr("build-")) \(.id) \(.tag_name)"' \
+            | sort -rn | tail -n +$((KEEP + 1)) > old.txt
+          {
+            echo "## $(wc -l < old.txt) old builds"
+            if [ "$REALLY" = true ]; then echo "Deleted."; else echo "Only listed."; fi
+            awk '{print $3}' old.txt | paste -sd' ' -
+          } >> "$GITHUB_STEP_SUMMARY"
+          [ "$REALLY" = true ] || exit 0
+          while read -r _ id tag; do
+            gh api -X DELETE "repos/$REPO/releases/$id"
+            gh api -X DELETE "repos/$REPO/git/refs/tags/$tag" || true
+          done < old.txt

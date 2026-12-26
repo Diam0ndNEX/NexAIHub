@@ -1,5 +1,8 @@
 <img src="docs/icon.png" width="96" alt="">
 
+**Install and update:** add this source in FlareStore:
+`https://raw.githubusercontent.com/Diam0ndNEX/NexAIHub/source/source.json`
+
 # NexCore
 
 Start, watch and talk to the AI on your own laptop, from your iPhone or iPad.

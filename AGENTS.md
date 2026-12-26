@@ -49,7 +49,7 @@ NexAIHub/                    repo root
   Start Everything.bat       the owner's double-click start (ops/start-all.ps1)
   Stop Everything.bat
   AGENTS.md, PROGRESS.md, CHANGELOG.md, project.yml
-  .github/workflows/         build.yml (everything), retry.yml (no free runner)
+  .github/workflows/         build.yml (test + release), retry.yml, cleanup.yml
   docs/                      BRIDGE_API.md (the contract), DESIGN.md,
                              SWIFT_PITFALLS.md, connect.md, ARCHITECTURE.md (old)
   ops/                       start-all, start-bridge, stop-bridge, pin, doctor,
@@ -91,9 +91,15 @@ the bridge runs locally.
   minutes): also the app on a simulator with every screen, and every file type.
   Use Full for bigger updates and for anything that changes screens, stores or
   how the app starts: put `[test]` in the commit message.
-- The Mac jobs use `macos-26-intel` because the Apple silicon runners are often
-  all taken. A job that "failed" with zero steps never got a machine;
-  `retry.yml` starts it again by itself. A newer push cancels the older run.
+- Mac jobs start on Apple silicon (`macos-26`); a job that "failed" with zero
+  steps never got a machine, and `retry.yml` starts it again on Intel. A newer
+  push cancels the older run. Windows tests run only when `bridge/`, `ops/`,
+  a `.bat` or a workflow changed (and on every Full run).
+- **Releases:** every green push to `main` becomes a release `build-N` and a new
+  entry in the FlareStore source (branch `source`, never merge it):
+  `https://raw.githubusercontent.com/Diam0ndNEX/NexAIHub/source/source.json`.
+  Release notes are the newest `CHANGELOG.md` entry, so add it (and bump
+  `MARKETING_VERSION`) in the same push as the change.
 - Check runs non-blocking: `gh run list --workflow build.yml --limit 1 --json
   databaseId,status,conclusion`, then `gh run view <id>` while continuing work.
   Failures are in the run's summary and in `gh run view <id> --log-failed`; fix
