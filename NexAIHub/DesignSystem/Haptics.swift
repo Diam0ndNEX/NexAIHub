@@ -25,4 +25,4 @@ enum Haptics {
         let g = UINotificationFeedbackGenerator()
         g.notificationOccurred(type)
     }
-}// CI timing check: a one-line change.
+}// CI timing check.

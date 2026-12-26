@@ -193,11 +193,12 @@ jobs:
           compression-level: 0
           retention-days: 7
       - uses: actions/upload-artifact@v5
-        if: failure()
+        if: always()
         with:
           name: build-log
           path: build.log
           if-no-files-found: ignore
+          retention-days: 7
       # The app itself is left out: it is put together again in seconds.
       - name: Tidy the build folder
         run: rm -rf build/Build/Products/Release-iphoneos/NexAIHub.app Payload
