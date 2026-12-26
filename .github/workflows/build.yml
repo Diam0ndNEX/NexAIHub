@@ -135,17 +135,44 @@ jobs:
           gh release download -R yonaskolb/XcodeGen -p xcodegen.zip -D "$RUNNER_TEMP"
           unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP"
           "$RUNNER_TEMP/xcodegen/bin/xcodegen" generate
+      # As NexPlay does it: last run's build folder comes back and every file
+      # gets a date made from its content, so only changed files are compiled.
+      - name: Xcode version
+        run: echo "XCODE_ID=$(xcodebuild -version | tr -d ' \n')" >> "$GITHUB_ENV"
+      - name: Restore last build folder
+        uses: actions/cache/restore@v4
+        with:
+          key: nexcore-dd-${{ env.XCODE_ID }}-${{ github.run_id }}
+          restore-keys: nexcore-dd-${{ env.XCODE_ID }}-
+          path: |
+            build/Build/Intermediates.noindex
+            build/Build/Products
+            build/ModuleCache.noindex
+            build/SourcePackages
+            build/info.plist
       - name: Build (unsigned, device)
         run: |
-          set -o pipefail
+          python3 ci/stable_mtimes.py . NexAIHub.xcodeproj
           # The build number rides the CI run number so two IPAs can always
           # be told apart ("version (build)" in Settings).
-          xcodebuild -project NexAIHub.xcodeproj -scheme NexAIHub -configuration Release \
-            -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build \
-            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
-            CURRENT_PROJECT_VERSION=${{ github.run_number }} \
-            build 2>&1 | tee build.log | grep -E "error:|BUILD (SUCCEEDED|FAILED)" || true
-          grep -q "BUILD SUCCEEDED" build.log
+          build() {
+            xcodebuild -project NexAIHub.xcodeproj -scheme NexAIHub -configuration Release \
+              -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build \
+              CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+              CURRENT_PROJECT_VERSION=${{ github.run_number }} \
+              SWIFT_COMPILATION_MODE=singlefile DEBUG_INFORMATION_FORMAT=dwarf \
+              COMPILER_INDEX_STORE_ENABLE=NO ONLY_ACTIVE_ARCH=YES \
+              -showBuildTimingSummary build 2>&1 | tee build.log | grep -E "error:|BUILD (SUCCEEDED|FAILED)" || true
+            grep -q "BUILD SUCCEEDED" build.log
+          }
+          # A reused build folder can go stale: once more from nothing when it
+          # fails without an error in a source file.
+          if ! build; then
+            [ -d build/Build ] && ! grep -qE '\.swift:[0-9]+:[0-9]+: error:' build.log || exit 1
+            echo "::warning::Building again from scratch"
+            rm -rf build
+            build
+          fi
       - name: Error summary
         if: failure()
         run: |
@@ -171,6 +198,19 @@ jobs:
           name: build-log
           path: build.log
           if-no-files-found: ignore
+      # The app itself is left out: it is put together again in seconds.
+      - name: Tidy the build folder
+        run: rm -rf build/Build/Products/Release-iphoneos/NexAIHub.app Payload
+      - name: Save the build folder for the next run
+        uses: actions/cache/save@v4
+        with:
+          key: nexcore-dd-${{ env.XCODE_ID }}-${{ github.run_id }}
+          path: |
+            build/Build/Intermediates.noindex
+            build/Build/Products
+            build/ModuleCache.noindex
+            build/SourcePackages
+            build/info.plist
 
   test:
     name: App tests
