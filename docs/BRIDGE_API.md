@@ -786,3 +786,9 @@ A question can name pictures from the folder of its chat (send `chat_id`):
 bridge replaces it with a data URI (JPEG, PNG, WebP, 20 MB each, the newest
 eight of the request); others become a line of text. This works with and
 without `tools`.
+
+## Basalt's web page
+
+`POST /v1/model/page` -> `{"url": "http://100.x.y.z:8444/"}`. Sets up
+`tailscale serve --tcp=8444` to 127.0.0.1:8080 the first time. 502 with
+`model_page` and a plain message when Tailscale can't do it.

@@ -299,6 +299,12 @@ struct BridgeClient {
 
     /// The log viewer's tail source (M21 phase 2). `lines` is
     /// clamped to 1..5000 on the laptop.
+    /// Where Basalt's own web page is. The laptop sets up the way to it.
+    func modelPage() async throws -> ModelPage {
+        try await send(ModelPage.self, method: "POST", path: "/v1/model/page",
+                       timeoutOverride: 70)
+    }
+
     func serviceLog(id: String, lines: Int = 300) async throws -> ServiceLogResponse {
         try await send(ServiceLogResponse.self, method: "GET",
                        path: "/v1/services/\(id)/log?lines=\(lines)")

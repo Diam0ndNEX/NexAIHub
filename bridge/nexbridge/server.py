@@ -26,6 +26,7 @@ from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from . import VERSION
+from .modelpage import PageError, page_url
 from .commands import (_validated_entry, create_command, delete_command,
                        load_commands, run_shell, update_command)
 from .chatfiles import (FileProblem, LaptopFolders, Workspace, content_type,
@@ -1457,6 +1458,11 @@ class Handler(BaseHTTPRequestHandler):
         elif (method == "POST" and path.startswith("/v1/services/")
               and path.rsplit("/", 1)[-1] in ("start", "stop", "restart")):
             self._route_service_action(bridge, path)
+        elif method == "POST" and path == "/v1/model/page":
+            try:
+                self.send_json(200, {"url": page_url()})
+            except PageError as exc:
+                self.reply_error(502, "model_page", str(exc))
         # ------------------------------------------- commands (M19)
         elif method == "GET" and path == "/v1/commands":
             self.send_json(200, bridge.commands_list())

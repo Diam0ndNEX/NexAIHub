@@ -4,6 +4,12 @@ Plain lines for you as the user — newest version first. This same file
 is bundled into the app: Settings > What's new shows it, and after an
 update the newest entry is shown once on first launch.
 
+## 4.7.0 - 2026-12-26
+
+- Basalt's own web page opens inside the app: Control > Basalt > Open Basalt's
+  page. It goes over Tailscale, so Tailscale must be on on this device. Basalt's
+  settings can be looked at there, but not changed.
+
 ## 4.6.0 - 2026-12-23
 
 - The model sees pictures: from Photos, the camera, the clipboard or Files.

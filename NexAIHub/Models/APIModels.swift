@@ -211,6 +211,10 @@ struct ServiceInfo: Codable, Hashable, Identifiable {
     var note: String?
 }
 
+struct ModelPage: Codable, Hashable {
+    var url: String
+}
+
 struct ServiceListResponse: Codable, Hashable {
     var services: [ServiceInfo]
     var configError: String?

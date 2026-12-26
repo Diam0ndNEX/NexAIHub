@@ -145,6 +145,9 @@ struct ServiceScreen: View {
             if let service {
                 facts(service)
                 buttons(service)
+                if service.id == "basalt", service.running {
+                    ModelPageButton()
+                }
             } else {
                 ProgressView().frame(maxWidth: .infinity, minHeight: 200)
             }
