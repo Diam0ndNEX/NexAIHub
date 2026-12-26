@@ -17,11 +17,20 @@
       "tintColor": "#3B82F6",
       "category": "utilities",
       "version": "4.6.0",
-      "versionDate": "2026-12-26T14:40:43Z",
+      "versionDate": "2026-12-26T14:50:59Z",
       "versionDescription": "- The model sees pictures: from Photos, the camera, the clipboard or Files.\n  Also with \"Make files\" off, and in the same chat on the iPad. The chat shows\n  them; tap one to open it.\n- Pictures are made upright and at most 1600 pixels before they are sent. The\n  newest eight of a chat go to the model.\n- When the model server does not take pictures, the chat says what to do.",
-      "downloadURL": "https://github.com/Diam0ndNEX/NexAIHub/releases/download/build-173/NexAIHub.ipa",
-      "size": 3801901,
+      "downloadURL": "https://github.com/Diam0ndNEX/NexAIHub/releases/download/build-174/NexAIHub.ipa",
+      "size": 3753261,
       "versions": [
+        {
+          "version": "4.6.0",
+          "buildVersion": "174",
+          "date": "2026-12-26T14:50:59Z",
+          "localizedDescription": "- The model sees pictures: from Photos, the camera, the clipboard or Files.\n  Also with \"Make files\" off, and in the same chat on the iPad. The chat shows\n  them; tap one to open it.\n- Pictures are made upright and at most 1600 pixels before they are sent. The\n  newest eight of a chat go to the model.\n- When the model server does not take pictures, the chat says what to do.",
+          "downloadURL": "https://github.com/Diam0ndNEX/NexAIHub/releases/download/build-174/NexAIHub.ipa",
+          "size": 3753261,
+          "minOSVersion": "18.0"
+        },
         {
           "version": "4.6.0",
           "buildVersion": "173",
