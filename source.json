@@ -16,12 +16,21 @@
       "iconURL": "https://raw.githubusercontent.com/Diam0ndNEX/NexAIHub/source/icon.png",
       "tintColor": "#3B82F6",
       "category": "utilities",
-      "version": "4.6.0",
-      "versionDate": "2026-12-26T15:08:35Z",
-      "versionDescription": "- The model sees pictures: from Photos, the camera, the clipboard or Files.\n  Also with \"Make files\" off, and in the same chat on the iPad. The chat shows\n  them; tap one to open it.\n- Pictures are made upright and at most 1600 pixels before they are sent. The\n  newest eight of a chat go to the model.\n- When the model server does not take pictures, the chat says what to do.",
-      "downloadURL": "https://github.com/Diam0ndNEX/NexAIHub/releases/download/build-177/NexAIHub.ipa",
-      "size": 3753266,
+      "version": "4.7.0",
+      "versionDate": "2026-12-26T15:35:29Z",
+      "versionDescription": "- Basalt's own web page opens inside the app: Control > Basalt > Open Basalt's\n  page. It goes over Tailscale, so Tailscale must be on on this device. Basalt's\n  settings can be looked at there, but not changed.",
+      "downloadURL": "https://github.com/Diam0ndNEX/NexAIHub/releases/download/build-178/NexAIHub.ipa",
+      "size": 3774207,
       "versions": [
+        {
+          "version": "4.7.0",
+          "buildVersion": "178",
+          "date": "2026-12-26T15:35:29Z",
+          "localizedDescription": "- Basalt's own web page opens inside the app: Control > Basalt > Open Basalt's\n  page. It goes over Tailscale, so Tailscale must be on on this device. Basalt's\n  settings can be looked at there, but not changed.",
+          "downloadURL": "https://github.com/Diam0ndNEX/NexAIHub/releases/download/build-178/NexAIHub.ipa",
+          "size": 3774207,
+          "minOSVersion": "18.0"
+        },
         {
           "version": "4.6.0",
           "buildVersion": "177",
