@@ -85,7 +85,7 @@ struct UpdatesView: View {
         case "hermes":
             return "The Hermes services stop during the update, so running agent work is interrupted. Hermes can't go back to an older version by itself."
         default:
-            return "The bridge restarts, and the app reconnects after a few seconds."
+            return "The bridge restarts, and the app reconnects after a few seconds. If the new version doesn't run properly, the old one comes back by itself."
         }
     }
 

@@ -90,7 +90,8 @@ class Updates:
                  act, updater, bridge_version: str, restart_bridge=None,
                  note=None, printer=None, opener=None, run=None,
                  ready_wait_s: float = 300.0, asset_tag: str = "windows-x64",
-                 poll_s: float = 1.0) -> None:
+                 poll_s: float = 1.0, trial_path: str | None = None,
+                 guarded: bool = False, trial_wait_s: float = 420.0) -> None:
         self.cfg = cfg
         self.cfg_dir = cfg_dir
         self.state_path = state_path
@@ -106,6 +107,12 @@ class Updates:
         self._ready_wait_s = ready_wait_s
         self._asset_tag = asset_tag
         self._poll_s = poll_s
+        # 4.8: the note that asks nex_guard.py to try a new bridge version
+        # out, and to go back when it does not work.
+        self._trial_path = trial_path
+        self._guarded = guarded
+        self._trial_wait_s = trial_wait_s
+        self._bad_commit: str | None = None
         self._lock = threading.RLock()
         self._checking = False
         self._cancel = threading.Event()
@@ -185,30 +192,79 @@ class Updates:
         self._components = [c for c in data.get("components") or []
                             if isinstance(c, dict) and c.get("id")]
         self._checked_at = data.get("checked_at")
+        self._bad_commit = data.get("bad_commit")
+        trying = bool(self._trial_path) and os.path.exists(self._trial_path)
+        if trying and not self._guarded:
+            # Nobody will look at it, and an old note must not make a later
+            # guard go back by mistake.
+            try:
+                os.remove(self._trial_path)
+            except OSError:
+                pass
+            trying = False
         job = data.get("job")
         if isinstance(job, dict) and job.get("running"):
             # This process is the restarted bridge, or the old one died.
             wanted = job.get("restarting")
+            if wanted and trying:
+                self._job = job
+                self._step("bridge-start", "working",
+                           "checking that the new version works")
+                threading.Thread(target=self._await_trial, daemon=True,
+                                 name="nex-trial").start()
+                return
             job["running"] = False
             job["finished"] = time.time()
             if wanted:
-                for step in job.get("steps") or []:
-                    if step.get("state") in ("working", "pending"):
-                        step.update(state="done", progress=None)
-                job["ok"] = not any(s.get("state") == "failed"
-                                    for s in job.get("steps") or [])
-                job["message"] = (job.get("message")
-                                  or "Bridge %s is running"
-                                  % self.bridge_version)
-                for component in self._components:
-                    if component["id"] == "bridge":
-                        component.update(state="current",
-                                         current=self.bridge_version,
-                                         detail="", latest=None)
+                self._bridge_done(job)
             else:
                 job["ok"] = False
                 job["message"] = "The bridge was stopped in the middle of it."
         self._job = job if isinstance(job, dict) else None
+
+    def _bridge_done(self, job: dict) -> None:
+        for step in job.get("steps") or []:
+            if step.get("state") in ("working", "pending"):
+                step.update(state="done", progress=None, message="")
+        job.update(running=False, restarting=False, finished=time.time())
+        job["ok"] = not any(s.get("state") == "failed"
+                            for s in job.get("steps") or [])
+        job["message"] = (job.get("message")
+                          or "Bridge %s is running" % self.bridge_version)
+        for component in self._components:
+            if component["id"] == "bridge":
+                component.update(state="current", current=self.bridge_version,
+                                 detail="", latest=None)
+
+    def _await_trial(self) -> None:
+        """The guard deletes its note when the new version is fine. When it
+        is not, this process is gone before that."""
+        deadline = time.time() + self._trial_wait_s
+        while os.path.exists(self._trial_path) and time.time() < deadline:
+            time.sleep(self._poll_s)
+        with self._lock:
+            if self._job is not None and self._job.get("running"):
+                self._bridge_done(self._job)
+                self._save()
+
+    def went_back(self, text: str, commit: str | None) -> None:
+        """The guard took the last update back: say so where it was asked
+        for."""
+        with self._lock:
+            self._bad_commit = commit
+            job = self._job
+            if job is not None and "bridge" in (job.get("ids") or []):
+                for step in job.get("steps") or []:
+                    if step.get("id") == "bridge-start":
+                        step.update(state="failed", progress=None, message="")
+                job.update(running=False, restarting=False, ok=False,
+                           finished=job.get("finished") or time.time(),
+                           message=text)
+            for component in self._components:
+                if component["id"] == "bridge":
+                    component.update(state="available", detail=text,
+                                     current=self.bridge_version)
+            self._save()
 
     def _save(self) -> None:
         tmp = self.state_path + ".tmp"
@@ -216,6 +272,7 @@ class Updates:
             with open(tmp, "w", encoding="utf-8") as handle:
                 json.dump({"components": self._components,
                            "checked_at": self._checked_at,
+                           "bad_commit": self._bad_commit,
                            "job": self._job}, handle, ensure_ascii=False)
             os.replace(tmp, self.state_path)
         except OSError:
@@ -284,6 +341,10 @@ class Updates:
         if behind and info.get("local_changes"):
             detail = ("There are uncommitted changes in the project folder. "
                       "Commit them first, or the update will refuse.")
+        elif behind and self._bad_commit and str(self._bad_commit).startswith(
+                info["commits"][0]["id"]):
+            detail = ("This version did not run properly last time, so the "
+                      "old one came back. Better wait for the next one.")
         return self._component(
             "bridge", self.bridge_version,
             "%d change%s" % (behind, "" if behind == 1 else "s")
@@ -519,6 +580,15 @@ class Updates:
             self._step("bridge-start", "skipped", "not needed")
             return "Nex Bridge was already up to date"
         self._step("bridge-start", "working")
+        if self._trial_path and result.get("before") and result.get("after"):
+            tmp = self._trial_path + ".tmp"
+            try:
+                with open(tmp, "w", encoding="utf-8") as handle:
+                    json.dump({"before": result["before"],
+                               "after": result["after"]}, handle)
+                os.replace(tmp, self._trial_path)
+            except OSError as exc:
+                self._print("[update] no way back noted: %s" % exc)
         with self._lock:
             self._job["restarting"] = True
         return "Nex Bridge is updated"

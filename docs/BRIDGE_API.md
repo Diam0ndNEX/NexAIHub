@@ -589,8 +589,13 @@ local time when enabled.
 `POST /v1/watchdog` merges `{"enabled":bool,"services":{<id>:
 {"enabled":bool,"max_restarts_per_hour":1..20}},"ram_alert_mb":128..8192}`
 and persists to config.json. Behaviour: a watched service that stops
-without a phone action in the last 10 s is restarted (events hub +
-ntfy alert); the hourly cap stops a crash loop; a RAM alert fires
+and was not stopped by the owner is restarted (events hub + ntfy
+alert). A start that fails is tried again after 1, 3 and then every 10
+minutes; the hourly cap stops a crash loop until the hour is over. Both
+are reported once (4.8). A service whose `health_url` has answered
+before and then says nothing for 4 minutes counts as hanging and is
+restarted too; the card's `answers` is true, false or null (no
+`health_url`, or off). A RAM alert fires
 once per crossing of `ram_alert_mb` (re-arms above 1.5×). Config
 keys: `watchdog_enabled` (default false), `watchdog_services`,
 `watchdog_ram_alert_mb` (default 1024). The bridge's own card is
@@ -786,6 +791,20 @@ A question can name pictures from the folder of its chat (send `chat_id`):
 bridge replaces it with a data URI (JPEG, PNG, WebP, 20 MB each, the newest
 eight of the request); others become a line of text. This works with and
 without `tools`.
+
+## 4.8: the guard
+
+`bridge/nex_guard.py` starts the bridge and starts it again after a crash or
+when `/ping` stays silent for about 4 minutes; its header describes how the two
+talk. `/v1/status` has `guarded`: false = nobody would restart this copy.
+A restart from the app ends the bridge with code 75 and the guard starts it.
+
+A bridge update stays "running" (step `bridge-start`) until the guard has seen
+`/ping`, `/v1/status` and `/v1/services` work for 15 s. If the new version
+crashes twice or does not answer in 150 s, the guard goes back with `git reset
+--keep` and the job ends with `ok: false`.
+
+A pairing token is valid for 365 days after its last use.
 
 ## Basalt's web page
 

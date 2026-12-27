@@ -11,11 +11,13 @@ from __future__ import annotations
 
 import atexit
 import faulthandler
+import http.client
 import io
 import json
 import os
 import queue
 import re
+import signal
 import shutil
 import socket
 import subprocess
@@ -1253,6 +1255,491 @@ def start_bridge(proc_args: list) -> subprocess.Popen:
         encoding="utf-8", errors="replace")
 
 
+def v48_watchdog_tests() -> None:
+    """4.8: the watchdog tries again, says what it does, and sees a service
+    that hangs. Pairings renew themselves."""
+    from nexbridge.services import ServiceDef, ServiceManager
+    from nexbridge.store import Store
+    from nexbridge.watchdog import Watchdog
+
+    class _World:
+        def __init__(self, limit=3, **card):
+            self.now = 1000.0
+            self.card = dict({"id": "basalt", "name": "Basalt",
+                              "running": True, "state": "ready",
+                              "answers": True}, **card)
+            self.said, self.calls = [], []
+            self.result = True
+            self.dog = Watchdog(
+                {"watchdog_enabled": True, "watchdog_services": {
+                    "basalt": {"enabled": True,
+                               "max_restarts_per_hour": limit}}},
+                lambda: [dict(self.card)], self.start, hub=self,
+                revive=lambda i: self.start(i, "restart"),
+                clock=lambda: self.now)
+
+        def publish(self, kind, payload):
+            self.said.append(payload["message"])
+
+        def start(self, service_id, how="start"):
+            self.calls.append((self.now, how))
+            return self.result
+
+        def run(self, seconds):
+            for _ in range(int(seconds / 30)):
+                self.now += 30
+                self.dog.tick()
+
+    w = _World(limit=10)
+    w.dog.tick()
+    w.card.update(running=False, state="crashed", answers=None)
+    w.result = False
+    w.run(1200)
+    gaps = [int(b[0] - a[0]) for a, b in zip(w.calls, w.calls[1:])]
+    check("4.8 watchdog: a failed start is tried again, later each time",
+          gaps[:3] == [60, 180, 600], str(gaps))
+    check("4.8 watchdog: says once that it could not start it",
+          len(w.said) == 1 and "could not be started" in w.said[0],
+          str(w.said))
+    w.card.update(running=True, state="ready", answers=True)
+    w.run(30)
+    check("4.8 watchdog: ... and that it is back",
+          w.said[-1] == "Basalt is running again.", str(w.said))
+
+    w = _World(limit=3)
+    w.dog.tick()
+    w.card.update(running=False, state="crashed")
+    w.run(3000)
+    check("4.8 watchdog: the limit is kept and said once",
+          len(w.calls) == 3
+          and sum("already restarted 3 times" in s for s in w.said) == 1,
+          "%s %s" % (w.calls, w.said))
+    w.run(1800)
+    check("4.8 watchdog: an hour later it tries again", len(w.calls) > 3,
+          str(w.calls))
+
+    w = _World()
+    w.dog.tick()
+    w.card.update(running=False, state="loading")
+    w.run(600)
+    check("4.8 watchdog: loading is not a crash", w.calls == [])
+    w.card.update(state="crashed")
+    w.run(30)
+    check("4.8 watchdog: a crash while loading is one", len(w.calls) == 1)
+    w.dog.begin_action("basalt")
+    w.card.update(state="stopped")
+    w.dog.end_action("basalt", "stop")
+    w.run(3600)
+    check("4.8 watchdog: stopped by the owner in between -> stays off",
+          len(w.calls) == 1, str(w.calls))
+
+    w = _World()
+    w.run(60)
+    w.card.update(answers=False)
+    w.run(180)
+    check("4.8 watchdog: three silent minutes are not a hang", w.calls == [])
+    w.card.update(answers=True)
+    w.run(30)
+    w.card.update(answers=False)
+    w.run(180)
+    check("4.8 watchdog: one answer starts the count again", w.calls == [])
+    w.run(120)
+    check("4.8 watchdog: a service that hangs is restarted",
+          [c[1] for c in w.calls] == ["restart"]
+          and "does not answer" in w.said[-1], str((w.calls, w.said)))
+    w = _World(answers=False)
+    w.run(1800)
+    check("4.8 watchdog: never answered = wrong address, hands off",
+          w.calls == [])
+    w = _World()
+    w.run(60)
+    w.card.update(answers=False)
+    w.run(210)
+    w.now += 8 * 3600       # the laptop slept
+    w.run(120)
+    check("4.8 watchdog: sleeping is not hanging", w.calls == [])
+
+    # Stopping from the phone does not wait for a slow automatic restart.
+    begun, go_on = threading.Event(), threading.Event()
+    slow_card = {"id": "basalt", "running": True}
+
+    def slow(_):
+        begun.set()
+        go_on.wait(10)
+    dog = Watchdog({"watchdog_enabled": True, "watchdog_services": {
+        "basalt": {"enabled": True}}}, lambda: [slow_card], slow)
+    dog.tick()
+    slow_card["running"] = False
+    ticking = threading.Thread(target=dog.tick)
+    ticking.start()
+    begun.wait(5)
+    asked = time.time()
+    dog.begin_action("basalt")
+    waited = time.time() - asked
+    go_on.set()
+    ticking.join()
+    check("4.8 watchdog: the phone does not wait for it", waited < 1.0)
+
+    # --- "answers" on the card, against real sockets ----------------------
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    mode = {"now": "ok"}
+
+    class _Health(BaseHTTPRequestHandler):
+        def do_GET(self):
+            if mode["now"] == "hang":
+                time.sleep(4)
+            self.send_response(503 if mode["now"] == "503" else 200)
+            self.send_header("Content-Length", "15")
+            self.end_headers()
+            self.wfile.write(b'{"loaded":true}')
+
+        def log_message(self, *args):
+            pass
+
+        def handle(self):
+            try:
+                super().handle()
+            except OSError:
+                pass
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _Health)
+    server.daemon_threads = True
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    port = server.server_address[1]
+    defn = ServiceDef({"id": "m", "name": "M", "port": port,
+                       "health_url": "http://127.0.0.1:%d/health" % port})
+    manager = ServiceManager(tempfile.mkdtemp(prefix="nexai-h-"),
+                             printer=lambda line: None)
+    seen = {}
+    for name in ("ok", "503", "hang"):
+        mode["now"] = name
+        manager._health_cache.clear()
+        seen[name] = manager.public_state(defn)["answers"]
+    server.shutdown()
+    check("4.8 services: an error is an answer, silence is not",
+          seen == {"ok": True, "503": True, "hang": False}, str(seen))
+
+    # --- pairings ----------------------------------------------------------
+    folder = tempfile.mkdtemp(prefix="nexai-p-")
+    atexit.register(shutil.rmtree, folder, True)
+    store = Store(folder)
+    token = store.issue_token("phone", "", 365)
+    day = 86400
+    entry = next(iter(store.pairings.values()))
+    entry["expires"] = time.time() + 3 * day
+    store.check_token(token)
+    left = next(iter(Store(folder).pairings.values()))["expires"] \
+        - time.time()
+    check("4.8 pairing: using it renews it, on the disk too",
+          left > 364 * day, str(left / day))
+    entry["expires"] = time.time() - 1
+    check("4.8 pairing: one that ran out stays out",
+          store.check_token(token) is False)
+
+
+_STUB_BRIDGE = '''import http.server, json, os, sys, time
+MODE, VERSION = %r, %r
+if MODE == "crash":
+    raise RuntimeError("this version is broken")
+quiet = []
+class H(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        if self.path == "/crash":
+            sys.stderr.write("RuntimeError: out of luck\\n")
+            sys.stderr.flush()
+            os._exit(1)
+        if self.path in ("/75", "/0"):
+            os._exit(int(self.path[1:]))
+        if self.path == "/hang":
+            quiet.append(1)
+        elif quiet:
+            time.sleep(60)
+        body = json.dumps({"pid": os.getpid(), "version": VERSION,
+                           "note": os.environ.get("NEX_GUARD_NOTE")}).encode()
+        bad = MODE == "mute" and self.path == "/v1/status"
+        self.send_response(500 if bad else 200)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+    def log_message(self, *a):
+        pass
+print("stub", VERSION, flush=True)
+http.server.ThreadingHTTPServer(("127.0.0.1", int(sys.argv[2])),
+                                H).serve_forever()
+'''
+
+
+def v48_guard_tests() -> None:
+    """4.8: nex_guard.py with real processes and a real git repository."""
+    tmp = tempfile.mkdtemp(prefix="nexai guard ")
+    atexit.register(shutil.rmtree, tmp, True)
+    repo, data = os.path.join(tmp, "repo"), os.path.join(tmp, "data")
+    os.makedirs(os.path.join(repo, "bridge"))
+    os.makedirs(data)
+    script = os.path.join(repo, "bridge", "nex_bridge.py")
+    pending = os.path.join(data, "update-pending.json")
+    driver = os.path.join(tmp, "driver.py")
+    with open(driver, "w") as fh:
+        fh.write('''import sys
+sys.path.insert(0, %r)
+import nex_guard
+class Quick(nex_guard.Guard):
+    waits = (0.3, 0.3)
+    ping_every_s, ping_timeout_s, silent_pings = 0.4, 1.0, 3
+    trial_s, trial_settle_s, poll_s = 6.0, 0.6, 0.1
+script, root = sys.argv[1:3]
+sys.exit(Quick(sys.argv[3:], script if script != "-" else None,
+               root if root != "-" else None).run())
+''' % os.path.abspath("bridge"))
+
+    def git(*args):
+        return subprocess.run(
+            ["git", "-C", repo, "-c", "user.name=t", "-c", "user.email=t@t",
+             "-c", "core.autocrlf=false", *args], check=True,
+            capture_output=True, text=True).stdout.strip()
+
+    def version(name, mode):
+        with open(script, "w") as fh:
+            fh.write(_STUB_BRIDGE % (mode, name))
+        git("add", "-A")
+        git("commit", "-m", name)
+        return git("rev-parse", "HEAD")
+
+    port = free_port()
+
+    def ask(path="/", base=port, token=None):
+        request = urllib.request.Request(
+            "http://127.0.0.1:%d%s" % (base, path),
+            headers={"Authorization": "Bearer %s" % token} if token else {})
+        try:
+            with urllib.request.urlopen(request, timeout=5) as answer:
+                return json.loads(answer.read())
+        except (OSError, ValueError, http.client.HTTPException):
+            return None
+
+    def until(test, seconds=40.0):
+        deadline = time.time() + seconds
+        while time.time() < deadline:
+            value = ask()
+            if value is not None and test(value):
+                return value
+            time.sleep(0.1)
+        return {}
+
+    def guard(*args, script_path=script, root=repo):
+        return subprocess.Popen(
+            [sys.executable, driver, script_path, root, *args],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+    def log(name="guard.log"):
+        try:
+            with open(os.path.join(data, name), encoding="utf-8",
+                      errors="replace") as fh:
+                return fh.read()
+        except OSError:
+            return ""
+
+    subprocess.run(["git", "init", "-q", "-b", "main", repo], check=True,
+                   capture_output=True)
+    first = version("v1", "good")
+    args = ("--port", str(port), "--data-dir", data)
+    proc = guard(*args)
+    pids = set()
+    try:
+        one = until(lambda a: True)
+        pids.add(one.get("pid"))
+        check("4.8 guard: starts the bridge", one.get("version") == "v1",
+              log())
+        ask("/crash")
+        two = until(lambda a: a["pid"] not in pids)
+        pids.add(two.get("pid"))
+        note = json.loads(two.get("note") or "{}")
+        check("4.8 guard: starts it again after a crash, and says why",
+              "crashed" in note.get("text", "")
+              and note.get("detail") == "RuntimeError: out of luck",
+              str(note) + log())
+        check("4.8 guard: the log from before the crash is still there",
+              log("bridge.log").count("stub v1") == 2
+              and "out of luck" in log("bridge.err.log"))
+        ask("/75")
+        three = until(lambda a: a["pid"] not in pids)
+        pids.add(three.get("pid"))
+        check("4.8 guard: a restart that was asked for is no crash",
+              bool(three) and three.get("note") is None, str(three))
+        time.sleep(1.0)     # it has to be heard once before it can hang
+        ask("/hang")
+        four = until(lambda a: a["pid"] not in pids)
+        pids.add(four.get("pid"))
+        check("4.8 guard: a bridge that hangs is replaced",
+              "stopped answering" in (four.get("note") or ""), log())
+        check("4.8 guard: a second one is not needed",
+              guard(*args).wait(20) == 3)
+
+        def update(name, mode, before):
+            after = version(name, mode)
+            with open(pending, "w") as fh:
+                json.dump({"before": before, "after": after}, fh)
+            old = ask()["pid"]
+            ask("/75")
+            return after, old
+        second, old = update("v2", "good", first)
+        found = until(lambda a: a["pid"] != old)
+        for _ in range(100):
+            if not os.path.exists(pending):
+                break
+            time.sleep(0.1)
+        check("4.8 guard: a good update stays",
+              found.get("version") == "v2" and not os.path.exists(pending)
+              and git("rev-parse", "HEAD") == second, log())
+        for name, mode, reason in (
+                ("v3", "crash", "this version is broken"),
+                ("v4", "mute", "did not answer")):
+            bad, old = update(name, mode, second)
+            found = until(lambda a: a["version"] == "v2" and a["pid"] != old)
+            note = json.loads(found.get("note") or "{}")
+            check("4.8 guard: an update is taken back (%s)" % mode,
+                  note.get("kind") == "rollback" and note["commit"] == bad
+                  and reason in note["detail"]
+                  and git("rev-parse", "HEAD") == second
+                  and not os.path.exists(pending), str(note) + log())
+        ask("/0")
+        try:
+            code = proc.wait(15)
+        except subprocess.TimeoutExpired:
+            code = None
+        check("4.8 guard: stopped by the owner -> both end", code == 0
+              and ask() is None, str(code) + log())
+    finally:
+        proc.kill()
+        proc.wait()
+        ask("/0")
+
+    # --- the real bridge under the guard -----------------------------------
+    shutil.rmtree(data, True)
+    os.makedirs(data)
+    proc = guard(*args, "--fake-llm", script_path="-", root="-")
+    try:
+        until(lambda a: False, 0.1)
+        for _ in range(300):
+            if ask("/ping"):
+                break
+            time.sleep(0.1)
+        with open(os.path.join(data, "config.json")) as fh:
+            token = json.load(fh)["token"]
+
+        def status():
+            return ask("/v1/status", token=token) or {}
+
+        def bridge_pid():
+            cards = (ask("/v1/services", token=token) or {}).get("services")
+            return cards[0]["pid"] if cards else None
+
+        def comes_back(old):
+            for _ in range(400):
+                pid = bridge_pid()
+                if pid and pid != old:
+                    return pid
+                time.sleep(0.1)
+            return None
+        check("4.8 bridge: knows that it is guarded",
+              status().get("guarded") is True, log() + log("bridge.err.log"))
+        first_pid = bridge_pid()
+        os.kill(first_pid, signal.SIGTERM if os.name == "nt"
+                else signal.SIGKILL)
+        second_pid = comes_back(first_pid)
+        events = (ask("/v1/timeline", token=token) or {}).get("events", [])
+        check("4.8 bridge: back after being killed, and in the timeline",
+              second_pid is not None and any(
+                  "crashed and was restarted" in e["text"] for e in events),
+              str(events)[:300] + log())
+
+        def restart():
+            request = urllib.request.Request(
+                "http://127.0.0.1:%d/v1/services/bridge/restart" % port,
+                data=b"{}", headers={"Authorization": "Bearer " + token})
+            with urllib.request.urlopen(request, timeout=20) as answer:
+                return json.loads(answer.read())
+        restart()
+        third_pid = comes_back(second_pid)
+        check("4.8 bridge: restart from the phone goes through the guard",
+              third_pid is not None and "restart asked for" in log(), log())
+        proc.kill()
+        proc.wait()
+        check("4.8 bridge: notices that the guard is gone",
+              status().get("guarded") is False)
+        if os.name != "nt":     # there the script starts a real guard
+            restart()
+            fourth_pid = comes_back(third_pid)
+            check("4.8 bridge: restarts without a guard too",
+                  fourth_pid is not None)
+    finally:
+        proc.kill()
+        last = bridge_pid()
+        if last:
+            os.kill(last, signal.SIGTERM if os.name == "nt"
+                    else signal.SIGKILL)
+
+
+def v48_trial_tests() -> None:
+    """4.8: what the updates page says while a new bridge is tried out."""
+    from nexbridge.updates import Updates
+    tmp = tempfile.mkdtemp(prefix="nexai-trial-")
+    atexit.register(shutil.rmtree, tmp, True)
+    pending = os.path.join(tmp, "update-pending.json")
+    state = os.path.join(tmp, "updates.json")
+
+    class _Git:
+        def check(self):
+            return {"supported": True, "behind": 1, "local_changes": False,
+                    "commits": [{"id": "bbbbbbb", "subject": "x", "t": 1}]}
+
+        def apply(self):
+            return {"ok": True, "updated": True, "message": "1 change",
+                    "before": "a" * 40, "after": "b" * 40}
+
+    def make(guarded=True):
+        return Updates({}, tmp, state, None, None, _Git(), "4.8.0",
+                       trial_path=pending, guarded=guarded, poll_s=0.05)
+
+    def finished(updates):
+        for _ in range(100):
+            job = updates.state()["job"]
+            if not job["running"]:
+                return job
+            time.sleep(0.05)
+        return updates.state()["job"]
+    updates = make()
+    updates.run(["bridge"], wait=True)
+    with open(pending) as fh:
+        noted = json.load(fh)
+    check("4.8 trial: the update leaves a way back",
+          noted == {"before": "a" * 40, "after": "b" * 40})
+    updates = make()
+    job = updates.state()["job"]
+    check("4.8 trial: not called done before it is", job["running"] is True
+          and job["steps"][-1]["state"] == "working", str(job))
+    os.remove(pending)
+    job = finished(updates)
+    check("4.8 trial: done when the guard says so", job["ok"] is True
+          and job["steps"][-1]["state"] == "done", str(job))
+    make().run(["bridge"], wait=True)
+    make()                      # the bad version
+    os.remove(pending)          # the guard goes back
+    updates = make()            # the old version again
+    updates.went_back("the old one is back", "b" * 40)
+    job = make().state()["job"]
+    check("4.8 trial: an update taken back is shown as failed",
+          job["ok"] is False and job["running"] is False
+          and job["steps"][-1]["state"] == "failed"
+          and "old one is back" in job["message"], str(job))
+    card = make()._check_bridge()
+    check("4.8 trial: warns about the same version",
+          "did not run properly" in card["detail"], str(card))
+    make().run(["bridge"], wait=True)
+    job = make(guarded=False).state()["job"]
+    check("4.8 trial: without a guard the note does not stay",
+          job["ok"] is True and not os.path.exists(pending), str(job))
+
+
 def v4_unit_tests() -> None:
     """4.0: the review's bugs stay fixed, plus the new modules."""
     sys.path.insert(0, "bridge")
@@ -2444,6 +2931,9 @@ def main() -> int:
     m21_p3_unit_tests()
     v4_unit_tests()
     v4_update_tests()
+    v48_watchdog_tests()
+    v48_trial_tests()
+    v48_guard_tests()
 
     # Fresh, ISOLATED data dir. It must NOT be bridge/data: that is the
     # real bridge's store dir, and its pairings.json holds the phone's
