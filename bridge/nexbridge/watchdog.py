@@ -3,7 +3,11 @@
 - If Basalt or the Hermes gateway stops UNEXPECTEDLY (not via a
   phone action in the last few seconds), restart it automatically —
   on/off per service, with a cap on restarts per hour so a crash
-  loop cannot restart forever.
+  loop cannot restart forever. A start that fails is tried again, a
+  little later each time, and the owner hears about it (4.8).
+- If a service runs but its health address says nothing for minutes, it
+  hangs and is restarted too (4.8). It must have answered before, so a
+  wrong address in services.json never gets a healthy service killed.
 - Alert when available RAM stays under the threshold (default
   1 GB), once per crossing.
 
@@ -18,6 +22,10 @@ import time
 from collections import deque
 
 _TICK_S = 30.0
+_RETRY_S = (60.0, 180.0, 600.0)  # wait after the 1st, 2nd, later attempts
+_HANGS_S = 240.0              # this long without an answer ...
+_HANGS_CHECKS = 6             # ... and at least so many checks in a row
+_GAP_S = 120.0                # a longer pause between checks: it slept
 _RAM_RECOVER_FACTOR = 1.5     # the RAM alert re-arms above 1.5x the
                               # threshold
 
@@ -29,8 +37,11 @@ class Watchdog:
 
     def __init__(self, cfg: dict, services_provider, restart,
                  ram_provider=None, hub=None, ntfy=None,
-                 printer=None) -> None:
+                 printer=None, revive=None, clock=time.monotonic) -> None:
+        """``revive`` restarts a service that hangs (stop, then start)."""
         self.cfg = cfg
+        self._revive = revive or restart
+        self._clock = clock
         self._services = services_provider
         self._restart = restart
         self._ram = ram_provider
@@ -38,7 +49,11 @@ class Watchdog:
         self.ntfy = ntfy
         self._print = printer or (lambda line: None)
         self._lock = threading.Lock()
-        self._seen_running: dict[str, bool] = {}
+        self._wanted: set[str] = set()    # seen running, nobody stopped it
+        self._trouble: dict[str, dict] = {}  # id -> what was tried so far
+        self._answered: set[str] = set()     # its health answered once
+        self._silent: dict[str, list] = {}   # id -> [since, checks]
+        self._last_tick: float | None = None
         # Services the owner stopped: never restarted until they have been
         # seen running again. (A 10 s grace against a 30 s check meant most
         # owner stops looked like crashes.)
@@ -145,11 +160,145 @@ class Watchdog:
     # --------------------------------------------------------------- tick
 
     def _restarts_in_last_hour(self, service_id: str) -> int:
-        now = time.time()
+        now = self._clock()
         bucket = self._restarts.setdefault(service_id, deque())
         while bucket and now - bucket[0] > 3600.0:
             bucket.popleft()
         return len(bucket)
+
+    def _say(self, service_id: str, message: str) -> None:
+        # The timeline, the app and ntfy all listen on the hub.
+        self._print("[watchdog] %s" % message)
+        if self.hub is not None:
+            self.hub.publish("watchdog",
+                             {"id": service_id, "message": message})
+
+    def _hangs(self, card: dict, now: float) -> bool:
+        """It runs, answered before, and has been silent for minutes."""
+        service_id = card["id"]
+        if card.get("answers") is not False:
+            self._silent.pop(service_id, None)
+            if card.get("answers"):
+                self._answered.add(service_id)
+            return False
+        if service_id not in self._answered:
+            return False
+        since = self._silent.setdefault(service_id, [now, 0])
+        since[1] += 1
+        return since[1] >= _HANGS_CHECKS and now - since[0] >= _HANGS_S
+
+    def _look(self, cards: list, now: float) -> list[tuple]:
+        """Compare with the last check. Returns what to restart:
+        (card, "stopped" or "hangs", restarts so far, limit)."""
+        rules = self.cfg.get("watchdog_services") or {}
+        todo = []
+        for card in cards:
+            service_id = str(card.get("id"))
+            # Restarting the bridge would restart the watchdog itself;
+            # nex_guard.py looks after that one.
+            if service_id == "bridge" or card.get("state") == "checking":
+                continue
+            if service_id in self._busy:
+                self._silent.pop(service_id, None)
+                continue        # look again once the action is over
+            rule = rules.get(service_id)
+            watched = isinstance(rule, dict) and rule.get("enabled")
+            why = None
+            if card.get("running"):
+                self._held.discard(service_id)
+                self._wanted.add(service_id)
+                if self._hangs(card, now):
+                    why = "hangs"
+                elif card.get("state") in (None, "ready") \
+                        and card.get("answers") is not False:
+                    # A model that is still loading may crash again.
+                    trouble = self._trouble.pop(service_id, None)
+                    if trouble and trouble.get("told") and watched:
+                        todo.append((card, "fine", 0, 0))
+            else:
+                self._silent.pop(service_id, None)
+                self._answered.discard(service_id)
+                if service_id in self._held:
+                    self._wanted.discard(service_id)
+                    self._trouble.pop(service_id, None)
+                elif service_id in self._wanted \
+                        and card.get("state") not in ("starting", "loading"):
+                    why = "stopped"
+            if why is None or not watched:
+                continue
+            trouble = self._trouble.setdefault(
+                service_id, {"next": 0.0, "tries": 0, "told": False,
+                             "full": False})
+            if now < trouble["next"]:
+                continue
+            todo.append((card, why, self._restarts_in_last_hour(service_id),
+                         rule.get("max_restarts_per_hour", 3)))
+        return todo
+
+    def _help(self, card: dict, why: str, used: int, limit: int,
+              actions: list) -> None:
+        service_id = str(card.get("id"))
+        name = str(card.get("name") or service_id)
+        if why == "fine":
+            self._say(service_id, "%s is running again." % name)
+            return
+        with self._lock:
+            trouble = self._trouble.get(service_id)
+            # The owner may have stopped it while this check was going on.
+            if trouble is None or service_id in self._held \
+                    or service_id in self._busy:
+                return
+            if used >= limit:
+                if trouble["full"]:
+                    return
+                trouble["full"] = trouble["told"] = True
+            else:
+                trouble["full"] = False
+                self._restarts[service_id].append(self._clock())
+        what = ("does not answer" if why == "hangs"
+                else "stopped unexpectedly")
+        if used >= limit:
+            self._say(service_id, "%s %s, and it was already restarted %d "
+                      "time%s this hour. The next try is within the hour; "
+                      "its log may say why." % (name, what, limit,
+                                                "" if limit == 1 else "s"))
+            actions.append({"service": service_id, "action": "gave-up"})
+            return
+        problem = None
+        try:
+            # None counts as fine: only an explicit False is a failure.
+            if (self._revive if why == "hangs"
+                    else self._restart)(service_id) is False:
+                problem = "it did not come up"
+        except Exception as exc:  # noqa: BLE001 - said below
+            problem = str(exc)[:200] or type(exc).__name__
+        with self._lock:
+            trouble = self._trouble.get(service_id)
+            if trouble is None:     # the owner stopped it meanwhile
+                return
+            if problem is None:     # a new process: watch it from the start
+                self._silent.pop(service_id, None)
+                self._answered.discard(service_id)
+            trouble["tries"] += 1
+            trouble["next"] = self._clock() + _RETRY_S[
+                min(trouble["tries"], len(_RETRY_S)) - 1]
+            tell = problem is None or not trouble["told"]
+            if problem is not None:
+                trouble["told"] = True
+        if problem is None:
+            actions.append({"service": service_id, "action": "auto-restart",
+                            "restarts_this_hour": used + 1})
+            self._say(service_id, "%s %s and was restarted automatically "
+                      "(%d of %d per hour)." % (name, what, used + 1, limit))
+        else:
+            actions.append({"service": service_id,
+                            "action": "restart-failed"})
+            self._print("[watchdog] restart %s failed: %s"
+                        % (service_id, problem))
+            if tell:
+                self._say(service_id, "%s %s and could not be started again "
+                          "(%s). It will be tried again."
+                          % (name, what, problem))
 
     def _limits(self, actions: list) -> None:
         try:
@@ -187,67 +336,22 @@ class Watchdog:
         if not self.cfg.get("watchdog_enabled"):
             return actions
         try:
-            cards = self._services() or []
+            cards = [c for c in self._services() or [] if isinstance(c, dict)]
         except Exception:  # noqa: BLE001
             cards = []
-        running_by_id = {str(c.get("id")): bool(c.get("running"))
-                         for c in cards if isinstance(c, dict)
-                         and c.get("state") != "checking"}
-        per_service = self.cfg.get("watchdog_services") or {}
+        now = self._clock()
         with self._lock:
-            for service_id, was_running in list(self._seen_running.items()):
-                # The bridge's own card can never be watched: restarting
-                # it would restart the watchdog itself.
-                if service_id == "bridge":
-                    continue
-                entry = per_service.get(service_id)
-                if not isinstance(entry, dict) or not entry.get("enabled"):
-                    continue
-                now_running = running_by_id.get(service_id)
-                if now_running is None:
-                    continue  # service disappeared from the list
-                if service_id in self._busy:
-                    continue  # look again once the action is over
-                if now_running:
-                    self._held.discard(service_id)
-                if was_running and not now_running:
-                    if service_id in self._held:
-                        self._seen_running[service_id] = now_running
-                        continue
-                    max_restarts = entry.get("max_restarts_per_hour", 3)
-                    used = self._restarts_in_last_hour(service_id)
-                    if used >= max_restarts:
-                        continue
-                    try:
-                        if self._restart(service_id) is False:
-                            raise RuntimeError("it did not come up")
-                    except Exception as exc:  # noqa: BLE001
-                        self._print("[watchdog] restart %s failed: %s"
-                                    % (service_id, exc))
-                        self._seen_running[service_id] = now_running
-                        continue
-                    self._restarts[service_id].append(time.time())
-                    actions.append({"service": service_id,
-                                    "action": "auto-restart",
-                                    "restarts_this_hour": used + 1})
-                    self._print("[watchdog] %s stopped unexpectedly — "
-                                "restarting (%d/%d this hour)"
-                                % (service_id, used + 1, max_restarts))
-                    if self.hub is not None:
-                        self.hub.publish("watchdog", {
-                            "id": service_id,
-                            "message": "%s stopped unexpectedly and was "
-                                       "restarted automatically (%d of %d "
-                                       "per hour)."
-                                       % (service_id, used + 1,
-                                          max_restarts)})
-                    # ntfy: the bridge's event observer forwards this
-                    # hub event — the watchdog does not send directly.
-                self._seen_running[service_id] = now_running
-            # First sight: remember the state without acting on it.
-            for service_id, now_running in running_by_id.items():
-                if service_id not in self._seen_running:
-                    self._seen_running[service_id] = now_running
+            if self._last_tick is not None \
+                    and now - self._last_tick > _GAP_S:
+                # The laptop slept (or a restart took long): that silence
+                # was not the service's.
+                self._silent.clear()
+            todo = self._look(cards, now)
+        # Outside the lock: a restart takes a while, and stopping a service
+        # from the phone must not wait for it.
+        for card, why, used, limit in todo:
+            self._help(card, why, used, limit, actions)
+        self._last_tick = self._clock()
         # Temperature, disk and RAM alerts: once per crossing.
         self._limits(actions)
         if self._ram is not None:

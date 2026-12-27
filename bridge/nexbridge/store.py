@@ -18,6 +18,7 @@ import time
 import uuid
 
 _PAIRINGS_SAVE_INTERVAL_S = 300.0  # throttle last_used writes (M11)
+_TOKEN_DAYS = 365          # after the last use
 _HASHED_KEY = re.compile("[0-9a-f]{64}")
 
 
@@ -134,8 +135,17 @@ class Store:
                 self._save("pairings")
                 self._last_pairings_save = time.time()
                 return False
-            entry["last_used"] = time.time()
-            self._save_pairings_throttled()
+            now = time.time()
+            entry["last_used"] = now
+            if entry.get("expires") \
+                    and entry["expires"] < now + (_TOKEN_DAYS - 1) * 86400:
+                # A device in use never has to pair again. Written at once,
+                # and at most once a day.
+                entry["expires"] = now + _TOKEN_DAYS * 86400
+                self._save("pairings")
+                self._last_pairings_save = now
+            else:
+                self._save_pairings_throttled()
             return True
 
     def _save_pairings_throttled(self) -> None:

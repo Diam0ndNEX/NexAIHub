@@ -4,6 +4,22 @@ Plain lines for you as the user — newest version first. This same file
 is bundled into the app: Settings > What's new shows it, and after an
 update the newest entry is shown once on first launch.
 
+## 4.8.0 - 2026-12-27
+
+- The bridge comes back by itself. A small guard next to it starts it again
+  after a crash, and also when it still runs but has stopped answering.
+- A bridge update that does not run properly is taken back by itself, so an
+  update from your phone can't lock you out. Settings > Updates says so.
+- Watchdog: when a service can't be started again, it now keeps trying and
+  tells you, also when the limit per hour is reached. Before, it gave up after
+  one failed try and said nothing.
+- Watchdog: Basalt is also restarted when it runs but has not answered for
+  four minutes.
+- A paired device stays paired as long as you use it. Before, pairing ended
+  after one year.
+- The bridge's log keeps what happened before a crash or a restart.
+- Checkup tells you when the watchdog is off.
+
 ## 4.7.0 - 2026-12-26
 
 - Basalt's own web page opens inside the app: Control > Basalt > Open Basalt's

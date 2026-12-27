@@ -84,14 +84,18 @@ class Updater:
             return {"ok": False, "updated": False,
                     "message": "The laptop has commits GitHub doesn't: %s"
                                % out[-200:]}
+        # The guard is only read, not run; not every old version has one.
         code, out = self._run([sys.executable, "-c",
-                               "import sys; sys.path.insert(0, 'bridge'); "
-                               "import nexbridge.server"])
+                               "import os, sys; sys.path.insert(0, 'bridge')"
+                               "; import nexbridge.server\n"
+                               "if os.path.exists('bridge/nex_guard.py'): "
+                               "import nex_guard"])
         if code != 0:
             # --keep refuses to touch local edits, unlike --hard.
             self._git("reset", "--keep", before)
             return {"ok": False, "updated": False,
                     "message": "The new version does not start, so the old "
                                "one was kept: %s" % out[-200:]}
-        return {"ok": True, "updated": True,
+        _, after = self._git("rev-parse", "HEAD")
+        return {"ok": True, "updated": True, "before": before, "after": after,
                 "message": "Updated with %d change(s)." % state["behind"]}

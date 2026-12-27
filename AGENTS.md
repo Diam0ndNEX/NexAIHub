@@ -59,6 +59,9 @@ NexAIHub/                    repo root
                              updates + update (Basalt, Hermes, git), quick (lock, volume, clipboard),
                              jobs + upstream (chat), termjobs, commands,
                              scheduler, speedtest, modelspeed, store, config ...
+  bridge/nex_guard.py        starts the bridge, restarts it after a crash, takes
+                             back a bad update. Stands alone: it must not import
+                             nexbridge. Stop both with ops/stop-bridge.ps1
   bridge/test_bridge.py      runs on Windows, macOS and Linux
   NexAIHub/
     App/                     NexAIHubApp + AppStores (all stores), RootView, AppShell

@@ -6,6 +6,10 @@
 #   llama-server answers; everything else stays exactly as it is,
 #   UTF-8 without a BOM)
 #
+# 4.8: starts nex_guard.py, which starts the bridge, starts it again after a
+# crash and takes back an update that does not run. If the guard itself does
+# not start, the bridge is started without it, as before.
+#
 # M21: parameters so the bridge can restart itself through this script
 # (bug 7) and the startup task / tests can start it anywhere:
 #   -Port <n>        the port to run on (default 8765)
@@ -61,15 +65,33 @@ if (-not (Test-Path $DataDir)) { New-Item -ItemType Directory -Path $DataDir | O
 
 # Hidden + detached: survives this shell and the agent's restarts.
 # The redirected console is where the PIN boxes go; the token only lives in
-# config.json, so bridge.log never contains it.
-$argList = @("nex_bridge.py", "--port", [string]$Port)
-if ($UseDataDir) { $argList += @("--data-dir", $DataDir) }
+# config.json, so bridge.log never contains it. The guard writes the logs
+# (it adds to them, so what was said before a crash is still there).
+$argList = @("--port", [string]$Port)
+if ($UseDataDir) { $argList += @("--data-dir", "`"$DataDir`"") }
 if ($ExtraArgs.Trim()) {
     $argList += ($ExtraArgs -split '\s+' | Where-Object { $_.Trim() })
 }
 
+$guard = Start-Process -FilePath "python" `
+    -ArgumentList (@("nex_guard.py") + $argList) `
+    -WorkingDirectory $BridgeDir `
+    -RedirectStandardError (Join-Path $DataDir "guard.err.log") `
+    -WindowStyle Hidden -PassThru
+$null = $guard.Handle   # without this, ExitCode stays empty
+Start-Sleep -Seconds 2
+if (-not $guard.HasExited) {
+    Write-Host "Nex Bridge started, guarded by PID $($guard.Id), hidden. Log: $Log"
+    exit 0
+}
+if ($guard.ExitCode -eq 3) {
+    Write-Host "The guard is already there and starts the bridge now."
+    exit 0
+}
+Write-Host "The guard did not start (code $($guard.ExitCode)), see guard.err.log. Starting the bridge without it."
+
 $proc = Start-Process -FilePath "python" `
-    -ArgumentList $argList `
+    -ArgumentList (@("nex_bridge.py") + $argList) `
     -WorkingDirectory $BridgeDir `
     -RedirectStandardOutput $Log `
     -RedirectStandardError $ErrLog `

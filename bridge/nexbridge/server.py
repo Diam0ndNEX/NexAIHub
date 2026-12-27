@@ -25,7 +25,7 @@ import time
 from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from . import VERSION
+from . import VERSION, guard
 from .modelpage import PageError, page_url
 from .commands import (_validated_entry, create_command, delete_command,
                        load_commands, run_shell, update_command)
@@ -168,7 +168,9 @@ class Bridge:
             services_provider=lambda: self.services_list()["services"],
             restart=self._watchdog_restart,
             ram_provider=self.sampler.latest,
-            hub=self.events, ntfy=self.ntfy, printer=self._print)
+            hub=self.events, ntfy=self.ntfy, printer=self._print,
+            revive=lambda service_id: self._watchdog_restart(
+                service_id, "restart"))
         self.watchdog._save = self._save_cfg
         # Every alert-worthy event goes through the hub; this observer
         # forwards them to ntfy when it is enabled (off by default).
@@ -184,10 +186,20 @@ class Bridge:
             cfg, cfg_dir, os.path.join(data_dir, "updates.json"),
             self.services, self._stack_action, Updater(project_root()),
             VERSION, restart_bridge=lambda: self._bridge_self_action("restart"),
-            note=self.timeline.add, printer=self._print)
+            note=self.timeline.add, printer=self._print,
+            trial_path=guard.pending_path(data_dir),
+            guarded=self.guarded())
+        self._guard_note = guard.note()
+        if self._guard_note.get("kind") == "rollback":
+            self.updates.went_back(self._guard_note["text"],
+                                   self._guard_note.get("commit"))
         self._command_history: deque = deque(maxlen=50)
         self._pin_timer = None
         self._exiting = False
+
+    def guarded(self) -> bool:
+        """Will somebody start this bridge again when it dies? (4.8)"""
+        return guard.running(self.data_dir)
 
     def _save_cfg(self) -> None:
         """Persist config.json (ntfy topic, watchdog settings, ...)."""
@@ -199,11 +211,14 @@ class Bridge:
         except OSError:
             pass
 
-    def _watchdog_restart(self, service_id: str) -> bool:
-        """The watchdog's restart callback: start the stopped service."""
-        result = self.services.action(service_id, "start")
-        self._print("[watchdog] start %s -> %s"
-                    % (service_id, "ok" if result.get("ok") else "failed"))
+    def _watchdog_restart(self, service_id: str,
+                          action: str = "start") -> bool:
+        """The watchdog's restart callback: start the stopped service, or
+        restart the one that hangs."""
+        result = self.services.action(service_id, action)
+        self._print("[watchdog] %s %s -> %s"
+                    % (action, service_id,
+                       "ok" if result.get("ok") else "failed"))
         return bool(result.get("ok"))
 
     def _stack_action(self, service_id: str, action: str) -> dict:
@@ -345,6 +360,14 @@ class Bridge:
         self.watchdog.start()
         self.speedtest.start_timer()
         self.updates.start_timer()
+        if self._guard_note:
+            # Goes to the timeline and ntfy. The reason stays on the laptop
+            # and in the app: it can hold file names.
+            self.events.publish("alert", {
+                "kind": "bridge", "message": self._guard_note["text"]})
+            detail = str(self._guard_note.get("detail") or "")
+            if detail:
+                self.timeline.add("bridge", "The reason: %s" % detail, "bad")
         self._pin_timer = threading.Thread(target=self._pin_loop,
                                            name="nex-pin", daemon=True)
         self._pin_timer.start()
@@ -421,6 +444,8 @@ class Bridge:
             "commands_editable": self.commands_editable(),
             # M21 bug 3: whether this bridge copy starts before login.
             "startup": self.startup_info(),
+            # 4.8: started again after a crash by nex_guard.py.
+            "guarded": self.guarded(),
             # 4.0: lock/volume/clipboard need the signed-in desktop.
             "desktop": has_desktop(),
         }
@@ -519,7 +544,14 @@ class Bridge:
                             log_path=log_path)
             return {"ok": True, "was_running": True, "service": None,
                     "message": "the bridge is stopping"}
+        if action == "restart" and guard.running(self.data_dir):
+            self._self_exit(delay=0.8, relaunch=False, argv=argv,
+                            log_path=log_path, code=guard.RESTART)
+            return {"ok": True, "restarted": True, "service": None,
+                    "message": "the bridge is restarting — the app "
+                               "reconnects in a few seconds"}
         if action == "restart":
+            # Nobody is watching (started by hand, or the guard was ended).
             # M21 bug 7: relaunch through ops/start-bridge.ps1 — the
             # same hidden, detached, log-redirected start the Startup
             # folder and the scheduled task use — instead of re-execing
@@ -580,12 +612,12 @@ class Bridge:
         raise ApiError(400, "bad_request", "unknown action")
 
     def _self_exit(self, delay: float, relaunch: bool, argv: list,
-                   log_path: str) -> None:
+                   log_path: str, code: int = 0) -> None:
         self._exiting = True
         def _exit() -> None:
             time.sleep(delay)
             self.store.flush_pairings()
-            os._exit(0)
+            os._exit(code)
         threading.Thread(target=_exit, name="nex-exit", daemon=True).start()
 
     # ------------------------------------------------------- saved commands
@@ -1054,7 +1086,9 @@ class Bridge:
             cards=self.services_list()["services"], sample=sample,
             stack_ids=self.stack.selected(), slowdown=speed.get("slowdown"),
             issues=self.issues(), uptime_s=system_uptime_s(),
-            startup=self.startup_info(), disk=sample.get("disk"))}
+            startup=self.startup_info(), disk=sample.get("disk"),
+            watching=bool(self.cfg.get("watchdog_enabled")),
+            guarded=self.guarded())}
 
     # -------------------------------------------------- 4.0: updates
 
@@ -1831,6 +1865,9 @@ class Handler(BaseHTTPRequestHandler):
 
 class _Server(ThreadingHTTPServer):
     daemon_threads = True
+    # On Windows this option lets two programs listen on one port at once, and
+    # then the phone talks to either of them.
+    allow_reuse_address = os.name != "nt"
 
     def server_bind(self) -> None:
         # The standard version also looks up this computer's full name, which
@@ -1892,6 +1929,9 @@ def run(port: int | None = None, data_dir: str | None = None,
     try:
         while thread.is_alive():
             thread.join(0.5)
+        # Nobody asked for this: the guard has to see a crash.
+        print("the web server ended by itself", file=sys.stderr, flush=True)
+        os._exit(1)
     except KeyboardInterrupt:
         print("\nshutting down...", flush=True)
     finally:

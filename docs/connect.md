@@ -65,12 +65,15 @@ almost identical — the wrong one once sent the phone to the dashboard.
   `public_url`.
 - `ops\start-bridge.ps1` — starts the **real** bridge hidden and
   detached (survives agent restarts); never a second copy (probes
-  `/ping` first); console output including the PIN boxes goes to
+  `/ping` first), through its guard `bridge\nex_guard.py`, which starts
+  it again after a crash (4.8; what it did is in `bridge\data\guard.log`);
+  console output including the PIN boxes is added to
   `bridge\data\bridge.log`; fixes a stale/missing `"engine"` key.
   M21: takes optional `-Port <n>`, `-DataDir <path>` and
   `-ExtraArgs <s>` parameters — the bridge's own "Restart bridge"
   action relaunches through this script (bug 7).
-- `ops\stop-bridge.ps1` — stops only the bridge process.
+- `ops\stop-bridge.ps1` — stops only the bridge and its guard. Ending just
+  `nex_bridge.py` does not stop it: the guard starts it again.
 - `ops\pin.ps1` — prints the public address + the current PIN; says so
   when the bridge isn't running.
 - `bridge\install_autostart.bat` — puts a hidden-startup shortcut in

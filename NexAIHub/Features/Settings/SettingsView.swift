@@ -342,7 +342,7 @@ private struct WatchdogSettingsPage: View {
                         update(WatchdogUpdateRequest(enabled: $0))
                     }))
                 } footer: {
-                    Text("Restarts a service that crashes. One that you stopped yourself stays off.")
+                    Text("Restarts a service that crashes or hangs. One that you stopped yourself stays off.")
                 }
                 .listRowBackground(Theme.surface)
                 if rules.enabled {

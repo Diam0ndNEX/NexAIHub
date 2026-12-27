@@ -43,6 +43,7 @@ the caller asks to stop the other first (``stop_conflicts``).
 
 from __future__ import annotations
 
+import http.client
 import json
 import os
 import re
@@ -277,6 +278,8 @@ class ServiceManager:
         # the watcher's 10 s cycle never spawns Basalt's /health or the
         # Hermes CLI more than a few times per minute.
         self._health_cache: dict[str, tuple[float, dict | None]] = {}
+        # Did the health address say anything at all, an error included?
+        self._answers: dict[str, bool] = {}
         self._status_cache: dict[str, tuple[float, tuple[bool, int | None]]] = {}
         # A status command can take many seconds (the Hermes CLI is a Python
         # program). Lists never wait for it: they show the last answer and a
@@ -447,6 +450,7 @@ class ServiceManager:
         if cached is not None and now - cached[0] < _HEALTH_TTL:
             return cached[1]
         result = None
+        answers = False
         try:
             # A closed port is quick to notice this way, slow through HTTP.
             if defn.port and not self.port_open(defn.port):
@@ -454,13 +458,17 @@ class ServiceManager:
             request = urllib.request.Request(
                 defn.health_url, headers={"Accept": "application/json"})
             with urllib.request.urlopen(request, timeout=2.5) as response:
+                answers = True
                 if 200 <= int(response.status) < 300:
                     data = json.loads(response.read().decode("utf-8",
                                                              "replace"))
                     if isinstance(data, dict):
                         result = data
-        except (OSError, ValueError, urllib.error.URLError):
+        except urllib.error.HTTPError:
+            answers = True
+        except (OSError, ValueError, http.client.HTTPException):
             result = None
+        self._answers[defn.id] = answers
         self._health_cache[defn.id] = (now, result)
         return result
 
@@ -670,6 +678,10 @@ class ServiceManager:
             "name": defn.name,
             "running": running,
             "state": state,
+            # For the watchdog: false = it runs but says nothing. None = it
+            # has no health address.
+            "answers": (self._answers.get(defn.id)
+                        if running and defn.health_url else None),
             "state_elapsed_s": round(elapsed, 1) if elapsed is not None else None,
             "port": defn.port,
             "pid": pid,

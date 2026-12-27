@@ -213,7 +213,8 @@ class Usage:
 
 
 def checkup(*, cards: list, sample: dict, stack_ids: list, slowdown,
-            issues: list, uptime_s, startup: dict, disk) -> list[dict]:
+            issues: list, uptime_s, startup: dict, disk,
+            watching: bool = True, guarded: bool = True) -> list[dict]:
     """The Checkup screen. Worst first; ``fix`` is something the app can
     do with one tap: {"kind": "service", "id", "action"} or
     {"kind": "stack"}."""
@@ -293,6 +294,13 @@ def checkup(*, cards: list, sample: dict, stack_ids: list, slowdown,
         add("startup", "warn", "Starts only after you log in",
             "After a restart the laptop waits at the login screen. Run "
             "ops\\install-startup-task.ps1 once as admin to fix that.")
+    if not watching:
+        add("watchdog", "warn", "Crashed services stay off",
+            "Turn on Settings > Watchdog, and Basalt and the Hermes gateway "
+            "are started again after a crash or when they hang.")
+    if not guarded:
+        add("guard", "warn", "Nobody restarts the bridge after a crash",
+            "Restart Nex Bridge once in Control to fix that.")
     for index, issue in enumerate(issues):
         add("issue-%d" % index, "warn", "Bridge setup", str(issue))
     order = {"bad": 0, "warn": 1, "ok": 2}
