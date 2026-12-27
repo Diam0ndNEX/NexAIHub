@@ -92,6 +92,11 @@ jobs:
         shell: pwsh
         timeout-minutes: 8
         run: ./ops/test-windows.ps1
+      - name: Update a running 4.7.0
+        if: runner.os == 'Windows' && !cancelled()
+        shell: pwsh
+        timeout-minutes: 10
+        run: ./ops/try-update.ps1
 
   swift-syntax:
     name: Swift syntax
