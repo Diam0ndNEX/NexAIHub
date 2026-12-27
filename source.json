@@ -16,12 +16,21 @@
       "iconURL": "https://raw.githubusercontent.com/Diam0ndNEX/NexAIHub/source/icon.png",
       "tintColor": "#3B82F6",
       "category": "utilities",
-      "version": "4.8.0",
-      "versionDate": "2026-12-27T03:12:35Z",
-      "versionDescription": "- The bridge comes back by itself. A small guard next to it starts it again\n  after a crash, and also when it still runs but has stopped answering.\n- A bridge update that does not run properly is taken back by itself, so an\n  update from your phone can't lock you out. Settings > Updates says so.\n- Watchdog: when a service can't be started again, it now keeps trying and\n  tells you, also when the limit per hour is reached. Before, it gave up after\n  one failed try and said nothing.\n- Watchdog: Basalt is also restarted when it runs but has not answered for\n  four minutes.\n- A paired device…",
-      "downloadURL": "https://github.com/Diam0ndNEX/NexAIHub/releases/download/build-183/NexAIHub.ipa",
-      "size": 3774216,
+      "version": "4.8.1",
+      "versionDate": "2026-12-27T08:39:14Z",
+      "versionDescription": "- After a Basalt update that works, only the new version and the one before it\n  stay on the laptop. Older version folders are deleted.\n- Your own .bat files next to them are pointed at the new version.",
+      "downloadURL": "https://github.com/Diam0ndNEX/NexAIHub/releases/download/build-184/NexAIHub.ipa",
+      "size": 3774278,
       "versions": [
+        {
+          "version": "4.8.1",
+          "buildVersion": "184",
+          "date": "2026-12-27T08:39:14Z",
+          "localizedDescription": "- After a Basalt update that works, only the new version and the one before it\n  stay on the laptop. Older version folders are deleted.\n- Your own .bat files next to them are pointed at the new version.",
+          "downloadURL": "https://github.com/Diam0ndNEX/NexAIHub/releases/download/build-184/NexAIHub.ipa",
+          "size": 3774278,
+          "minOSVersion": "18.0"
+        },
         {
           "version": "4.8.0",
           "buildVersion": "183",
