@@ -29,6 +29,9 @@ These are real errors seen in earlier projects by this same agent setup, plus co
 - A `Task` stored in a view dies with it: long work belongs in a store.
 
 ## Common traps
+- `while let task { await task.value }`: only when the task sets that property to nil itself,
+  as its last step. Awaiting a finished task does not give way, so if the caller clears it, a
+  waiter that wakes up first loops forever and the app freezes (happened in `ChatStore.sync()`).
 - `onChange(of:)`: use the iOS 17+ form `.onChange(of: value) { oldValue, newValue in }` or
   `.onChange(of: value) { }` (zero-parameter). The one-parameter closure is deprecated (warning only).
 - `@MainActor` stores: call them from `Task { @MainActor in ... }` inside callbacks

@@ -412,6 +412,12 @@ final class LiveBridgeTests: XCTestCase {
             XCTAssertEqual(store.conversation(id)?.pinned, true)
         }
 
+        // Several at once: this froze the app when one woke up too early.
+        for _ in 0..<5 {
+            let many = (0..<6).map { _ in Task { await phone.sync() } }
+            for one in many { await one.value }
+        }
+
         phone.delete(id)
         await phone.sync()
         await tablet.sync()

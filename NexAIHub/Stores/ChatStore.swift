@@ -647,10 +647,15 @@ final class ChatStore: ObservableObject {
         // this call is about, so wait for it and then run once more.
         while let syncing { await syncing.value }
         guard syncsChats, connection.linkState.isConnected else { return }
-        let run = Task { await exchange() }
+        // Cleared by the task itself. When the caller did it, a second caller
+        // could wake up first, find the finished task again and again, and
+        // never let the first one go on: the app froze.
+        let run = Task {
+            await exchange()
+            syncing = nil
+        }
         syncing = run
         await run.value
-        syncing = nil
     }
 
     private func exchange() async {

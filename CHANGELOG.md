@@ -19,6 +19,7 @@ update the newest entry is shown once on first launch.
   after one year.
 - The bridge's log keeps what happened before a crash or a restart.
 - Checkup tells you when the watchdog is off.
+- Fixed: the app could freeze when two chat syncs came at the same time.
 
 ## 4.7.0 - 2026-12-26
 

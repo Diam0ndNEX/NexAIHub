@@ -125,12 +125,15 @@ final class SettingsSync {
 
     func sync() async {
         noteChanges()
-        if let running { await running.value }
+        while let running { await running.value }
         guard chat.syncsChats, connection.linkState.isConnected else { return }
-        let run = Task { await exchange() }
+        // Cleared by the task itself, see ChatStore.sync().
+        let run = Task {
+            await exchange()
+            running = nil
+        }
         running = run
         await run.value
-        running = nil
     }
 
     /// Everything that differs from what was last known was changed here.
