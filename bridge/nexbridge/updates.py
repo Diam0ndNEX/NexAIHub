@@ -43,6 +43,10 @@ _ORDER = ("hermes", "basalt", "bridge")
 _NAMES = {"basalt": "Basalt", "hermes": "Hermes", "bridge": "Nex Bridge"}
 _VERSION_RE = re.compile(r"(\d+\.\d+(?:\.\d+)?)")
 
+# A version folder as the download names it, or one set aside by _unpack.
+_DOWNLOAD_RE = re.compile(r"^basalt-v\d+(\.\d+)+-windows-x64(\.old-\d+)?$",
+                          re.IGNORECASE)
+
 
 class UpdateFailed(Exception):
     """Shown to the owner as is."""
@@ -716,7 +720,53 @@ class Updates:
             shutil.rmtree(work, ignore_errors=True)
         with self._lock:
             self._job["can_cancel"] = False
-        return self._switch_basalt(old_root, new_root, old_version, version)
+        message = self._switch_basalt(old_root, new_root, old_version, version)
+        # Only now: the new version answers.
+        self._repoint_scripts(old_root, new_root)
+        removed = self._remove_old_versions(old_root, new_root)
+        if removed:
+            message += ". Removed %s" % ", ".join(removed)
+        return message
+
+    def _repoint_scripts(self, old_root: str, new_root: str) -> None:
+        """The owner's own .bat files beside the versions follow along."""
+        home = os.path.dirname(old_root)
+        pattern = re.compile(re.escape(os.fsencode(old_root)), re.IGNORECASE)
+        target = os.fsencode(new_root)
+        for name in os.listdir(home):
+            if not name.lower().endswith(".bat"):
+                continue
+            path = os.path.join(home, name)
+            try:
+                with open(path, "rb") as handle:
+                    before = handle.read()
+                after = pattern.sub(lambda _: target, before)
+                if after != before:
+                    with open(path, "wb") as handle:
+                        handle.write(after)
+            except OSError as exc:
+                self._print("[update] %s was not changed: %s" % (name, exc))
+
+    def _remove_old_versions(self, old_root: str, new_root: str) -> list[str]:
+        """Keeps the new version and the one before it, removes the rest."""
+        home = os.path.dirname(new_root)
+        keep = {os.path.normcase(old_root), os.path.normcase(new_root)}
+        removed = []
+        for name in sorted(os.listdir(home)):
+            path = os.path.join(home, name)
+            if not _DOWNLOAD_RE.match(name) or os.path.normcase(path) in keep \
+                    or os.path.islink(path) or not os.path.isdir(path):
+                continue
+            try:
+                # A model someone put in there is not ours to delete.
+                if any(file.lower().endswith(".basalt")
+                       for _, _, files in os.walk(path) for file in files):
+                    continue
+                shutil.rmtree(path)
+                removed.append(name)
+            except OSError as exc:
+                self._print("[update] %s was not removed: %s" % (name, exc))
+        return removed
 
     def _download(self, asset: dict, target: str) -> None:
         self._step("basalt-download", "working", "", 0.0)

@@ -2496,6 +2496,10 @@ HTTPServer(("127.0.0.1", int(sys.argv[1])), H).serve_forever()
         with urllib.request.urlopen("http://127.0.0.1:%d/" % port,
                                     timeout=3) as response:
             return json.loads(response.read())["model"]
+    stale = folder("basalt-v0.8.0-windows-x64", "v8")
+    script = os.path.join(tmp, "Start Basalt.bat")
+    with open(script, "wb") as fh:
+        fh.write(os.fsencode('cd /d "%s"\r\n' % os.path.join(old, "bin")))
     manager.start("basalt")
     try:
         publish("0.9.1", "mute")
@@ -2545,6 +2549,11 @@ HTTPServer(("127.0.0.1", int(sys.argv[1])), H).serve_forever()
               and "uv sync" in ran)
         check("updates: the old version stays on the disk",
               os.path.isfile(exe))
+        check("updates: versions before that one are removed",
+              not os.path.exists(stale))
+        with open(script, "rb") as fh:
+            check("updates: the owner's .bat follows the new version",
+                  os.fsencode(os.path.join(new, "bin")) in fh.read())
         check("updates: nothing newer -> nothing to do",
               updates.run(["basalt"], wait=True)["job"]["ok"] is True
               and answer() == "v10")

@@ -4,6 +4,12 @@ Plain lines for you as the user — newest version first. This same file
 is bundled into the app: Settings > What's new shows it, and after an
 update the newest entry is shown once on first launch.
 
+## 4.8.1 - 2026-12-27
+
+- After a Basalt update that works, only the new version and the one before it
+  stay on the laptop. Older version folders are deleted.
+- Your own .bat files next to them are pointed at the new version.
+
 ## 4.8.0 - 2026-12-27
 
 - The bridge comes back by itself. A small guard next to it starts it again
