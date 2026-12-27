@@ -31,201 +31,19 @@ permissions:
   contents: read
 
 jobs:
-  # Windows is the slowest part of a quick run, so it only runs when something
-  # it tests has changed since the last green build (not just the last push:
-  # that one may have been cancelled).
-  changes:
-    name: What changed
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      contents: read
-      actions: read
-    outputs:
-      os: ${{ steps.pick.outputs.os }}
-    steps:
-      - id: pick
-        env:
-          GH_TOKEN: ${{ github.token }}
-          R: ${{ github.repository }}
-          FULL: ${{ github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[test]') }}
-        run: |
-          windows=true
-          if [ "$FULL" != true ]; then
-            last=$(gh api "repos/$R/actions/workflows/build.yml/runs?branch=main&status=success&per_page=1" -q '.workflow_runs[0].head_sha' || true)
-            if [ -n "$last" ] && files=$(gh api "repos/$R/compare/$last...$GITHUB_SHA" -q '.files[].filename'); then
-              # The API lists 300 files at most: beyond that, test everything.
-              if [ "$(wc -l <<< "$files")" -lt 300 ] && ! grep -qE '^(bridge/|ops/|[^/]*\.bat$|\.github/)' <<< "$files"; then
-                windows=false
-              fi
-            fi
-          fi
-          if [ "$windows" = true ]; then
-            echo 'os=["ubuntu-latest","windows-latest"]' >> "$GITHUB_OUTPUT"
-          else
-            echo 'os=["ubuntu-latest"]' >> "$GITHUB_OUTPUT"
-          fi
-
-  bridge:
-    name: Bridge (${{ matrix.os }})
-    needs: changes
+  test:
+    name: App tests
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON(needs.changes.outputs.os) }}
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-python@v6
-        with:
-          python-version: "3.12"
-      - name: Bridge tests
-        run: python bridge/test_bridge.py
-        env:
-          PYTHONUTF8: "1"
-          # Full only: download the Python packages, make a file of every type.
-          NEX_TEST_PACKAGES: ${{ (github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[test]')) && '1' || '' }}
-      # The part only Windows can test: the scripts the owner double-clicks.
-      - name: Start Everything.bat and Stop Everything.bat
-        if: runner.os == 'Windows'
-        shell: pwsh
-        timeout-minutes: 8
-        run: ./ops/test-windows.ps1
-      - name: Update a running 4.7.0
-        if: runner.os == 'Windows' && !cancelled()
-        shell: pwsh
-        timeout-minutes: 10
-        run: ./ops/try-update.ps1
-
-  swift-syntax:
-    name: Swift syntax
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@v5
-      - name: Parse every Swift file
-        run: |
-          if ! command -v swiftc >/dev/null; then
-            echo "::notice::no Swift on this image, the Mac build will tell"
-            exit 0
-          fi
-          find NexAIHub NexWidget NexAIHubTests -name '*.swift' -print0 | xargs -0 swiftc -parse
-
-  core:
-    name: Core tests
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@v5
-      - name: The app's logic against a real bridge, without a simulator
-        run: ci/core/run.sh
-
-  # Intel Macs on purpose. Apple silicon is much faster when there is one, but
-  # often none is free and the job is dropped after 15 minutes (seen again on
-  # 2026-12-26). The IPA is arm64 either way.
-  ipa:
-    name: IPA
-    needs: swift-syntax
-    runs-on: macos-26-intel
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@v5
-      - run: xcodebuild -version
-      # Straight from its releases: Homebrew needs minutes on Intel Macs.
-      - name: Generate the Xcode project
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh release download -R yonaskolb/XcodeGen -p xcodegen.zip -D "$RUNNER_TEMP"
-          unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP"
-          "$RUNNER_TEMP/xcodegen/bin/xcodegen" generate
-      # As NexPlay does it: last run's build folder comes back and every file
-      # gets a date made from its content, so only changed files are compiled.
-      - name: Xcode version
-        run: echo "XCODE_ID=$(xcodebuild -version | tr -d ' \n')" >> "$GITHUB_ENV"
-      - name: Restore last build folder
-        uses: actions/cache/restore@v4
-        with:
-          key: nexcore-dd-${{ env.XCODE_ID }}-${{ github.run_id }}
-          restore-keys: nexcore-dd-${{ env.XCODE_ID }}-
-          path: |
-            build/Build/Intermediates.noindex
-            build/Build/Products
-            build/ModuleCache.noindex
-            build/SourcePackages
-            build/info.plist
-      - name: Build (unsigned, device)
-        run: |
-          python3 ci/stable_mtimes.py . NexAIHub.xcodeproj
-          # The build number rides the CI run number so two IPAs can always
-          # be told apart ("version (build)" in Settings).
-          build() {
-            xcodebuild -project NexAIHub.xcodeproj -scheme NexAIHub -configuration Release \
-              -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build \
-              CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
-              CURRENT_PROJECT_VERSION=${{ github.run_number }} \
-              SWIFT_COMPILATION_MODE=singlefile DEBUG_INFORMATION_FORMAT=dwarf \
-              COMPILER_INDEX_STORE_ENABLE=NO ONLY_ACTIVE_ARCH=YES \
-              -showBuildTimingSummary build 2>&1 | tee build.log | grep -E "error:|BUILD (SUCCEEDED|FAILED)" || true
-            grep -q "BUILD SUCCEEDED" build.log
-          }
-          # A reused build folder can go stale: once more from nothing when it
-          # fails without an error in a source file.
-          if ! build; then
-            [ -d build/Build ] && ! grep -qE '\.swift:[0-9]+:[0-9]+: error:' build.log || exit 1
-            echo "::warning::Building again from scratch"
-            rm -rf build
-            build
-          fi
-      - name: Error summary
-        if: failure()
-        run: |
-          echo "===== ERRORS (first 40, unique) ====="
-          { echo '```'; grep -E "error:" build.log | sed "s|$PWD/||g" | sort -u | head -40; echo '```'; } \
-            | tee -a "$GITHUB_STEP_SUMMARY" || true
-      - name: Package IPA
-        run: |
-          mkdir -p Payload
-          cp -R build/Build/Products/Release-iphoneos/NexAIHub.app Payload/
-          test -d Payload/NexAIHub.app/PlugIns/NexWidget.appex
-          zip -qry NexAIHub.ipa Payload
-          ls -la NexAIHub.ipa
-      - uses: actions/upload-artifact@v5
-        with:
-          name: NexAIHub-ipa
-          path: NexAIHub.ipa
-          compression-level: 0
-          retention-days: 7
-      - uses: actions/upload-artifact@v5
-        if: always()
-        with:
-          name: build-log
-          path: build.log
-          if-no-files-found: ignore
-          retention-days: 7
-      # The app itself is left out: it is put together again in seconds.
-      - name: Tidy the build folder
-        run: rm -rf build/Build/Products/Release-iphoneos/NexAIHub.app Payload
-      - name: Save the build folder for the next run
-        uses: actions/cache/save@v4
-        with:
-          key: nexcore-dd-${{ env.XCODE_ID }}-${{ github.run_id }}
-          path: |
-            build/Build/Intermediates.noindex
-            build/Build/Products
-            build/ModuleCache.noindex
-            build/SourcePackages
-            build/info.plist
-
-  test:
-    name: App tests
-    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[test]')
-    needs: swift-syntax
+        ref: ["434f820", "490bad5", "5465a93"]
     runs-on: macos-26-intel
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - run: git checkout -q ${{ matrix.ref }}
       # Straight from its releases: Homebrew needs minutes on Intel Macs.
       - name: Generate the Xcode project
         env:
@@ -308,12 +126,25 @@ jobs:
         timeout-minutes: 35
         run: |
           set -o pipefail
+          (
+            while sleep 5; do
+              if grep -q "testEveryScreenDraws.*started" test.log 2>/dev/null; then
+                sleep 240
+                if ! grep -q "testLongReplyOpensQuickly.*started" test.log; then
+                  P=$(pgrep -x NexAIHub | tail -1)
+                  sample "$P" 5 -file sample.txt >/dev/null 2>&1 || true
+                  ps -o pid,pcpu,rss,time -p "$P" > ps.txt || true
+                fi
+                break
+              fi
+            done
+          ) &
           xcodebuild -project NexAIHub.xcodeproj -scheme NexAIHub -configuration Debug \
             -destination "platform=iOS Simulator,id=$UDID" -derivedDataPath build \
             CODE_SIGNING_ALLOWED=NO CURRENT_PROJECT_VERSION=${{ github.run_number }} \
             -test-timeouts-enabled YES -default-test-execution-time-allowance 420 \
             -maximum-test-execution-time-allowance 420 \
-            test-without-building 2>&1 | tee test.log \
+            -only-testing:NexAIHubTests/LiveBridgeTests test-without-building 2>&1 | tee test.log \
             | grep --line-buffered -E "error:|Test Case .* started|Test Case .* failed|XCTAssert|Executed [0-9]+ test|Test skipped|TEST (EXECUTE )?(SUCCEEDED|FAILED)" || true
           grep -qE "TEST (EXECUTE )?SUCCEEDED" test.log
       - name: Collect the pictures of every screen
@@ -343,44 +174,11 @@ jobs:
       - uses: actions/upload-artifact@v5
         if: always()
         with:
-          name: test-results
+          name: test-results-${{ matrix.ref }}
           path: |
             test.log
+            sample.txt
+            ps.txt
             shots
           if-no-files-found: ignore
 
-  publish:
-    name: Release and FlareStore
-    needs: [bridge, core, ipa, test]
-    # "test" is skipped on quick runs; when it runs, it has to pass.
-    if: >-
-      !cancelled() && github.ref == 'refs/heads/main' &&
-      (github.event_name == 'push' || inputs.publish) &&
-      needs.bridge.result == 'success' && needs.core.result == 'success' &&
-      needs.ipa.result == 'success' &&
-      (needs.test.result == 'success' || needs.test.result == 'skipped')
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/checkout@v5
-      - uses: actions/download-artifact@v5
-        with:
-          name: NexAIHub-ipa
-      - name: Release notes
-        run: python3 ci/release/release_notes.py "$RUNNER_TEMP/notes.md"
-      - name: Release
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: build-${{ github.run_number }}
-        run: |
-          VERSION=$(grep -m1 'MARKETING_VERSION:' project.yml | cut -d'"' -f2)
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" NexAIHub.ipa --clobber
-          else
-            gh release create "$TAG" NexAIHub.ipa --target "$GITHUB_SHA" \
-              --title "NexCore $VERSION (build ${{ github.run_number }})" --notes-file "$RUNNER_TEMP/notes.md"
-          fi
-      - name: Add this build to the FlareStore source
-        run: bash ci/release/publish_source.sh "build-${{ github.run_number }}" NexAIHub.ipa "${{ github.run_number }}"
