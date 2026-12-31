@@ -223,7 +223,7 @@ impl Updates {
         let found: Vec<J> = std::thread::scope(|scope| {
             let all: Vec<_> = checks.iter().map(|(id, f)| (id, scope.spawn(|| f(self)))).collect();
             all.into_iter().map(|(id, t)| t.join().unwrap_or_else(|_| Err("internal error".into())).unwrap_or_else(|e| {
-                let old = self.component(id)["current"].clone();
+                let old = if *id == "bridge" { json!(VERSION) } else { self.component(id)["current"].clone() };
                 row(id, old, None, "unknown", json!({"detail": format!("Could not check: {}", cut(&e, 200))}))
             })).collect()
         });
@@ -987,6 +987,16 @@ mod tests {
     #[cfg(unix)]
     fn folder() -> PathBuf {
         std::env::temp_dir().join(format!("nex-upd-{}", hex(&random(6))))
+    }
+    #[cfg(unix)]
+    #[test]
+    fn without_github_our_own_version_is_still_known() {
+        let dir = folder();
+        std::fs::create_dir_all(&dir).unwrap();
+        let s = setup(dir, json!({"services": []}), &github(vec![]));
+        s.updates.look();
+        let row = s.updates.component("bridge");
+        assert_eq!((row["current"].as_str(), row["state"].as_str()), (Some(VERSION), Some("unknown")));
     }
     #[cfg(unix)]
     #[test]
