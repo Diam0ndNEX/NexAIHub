@@ -757,6 +757,7 @@ struct TerminalSaved: View {
                             row(title: command.name, text: command.command ?? "", detail: nil)
                         }
                     }
+                    .listRowBackground(Theme.surface)
                 }
                 if !history.isEmpty {
                     Section("Last commands") {
@@ -895,6 +896,7 @@ struct TerminalSettings: View {
     var body: some View {
         NavigationStack {
             Form {
+                Group {
                 Section { preview.listRowInsets(EdgeInsets()) }
                 Section("Colours") {
                     ScrollView(.horizontal, showsIndicators: false) {
@@ -944,6 +946,8 @@ struct TerminalSettings: View {
                 } header: { Text("Keys") } footer: {
                     Text("With Option as Alt, a real keyboard no longer types signs like @ and | with Option.")
                 }
+                }
+                .listRowBackground(Theme.surface)
             }
             .scrollContentBackground(.hidden)
             .nexCanvas()

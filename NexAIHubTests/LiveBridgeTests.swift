@@ -121,7 +121,7 @@ final class LiveBridgeTests: XCTestCase {
         await store.refresh()
         XCTAssertEqual(store.enabled, true)
         XCTAssertFalse(store.shells.isEmpty)
-        UserDefaults.standard.set("terminal", forKey: "run.part")
+        UserDefaults.standard.set("Terminal", forKey: "run.part")
         let router = AppRouter()
         let phone = CGSize(width: 402, height: 874)
         try await draw(AnyView(RunView()), named: "terminal-empty", size: phone, dark: true, router: router)
@@ -146,11 +146,11 @@ final class LiveBridgeTests: XCTestCase {
         try await client.typeInTerminal(first.id, "sleep 1; echo background-$((40+2))\r")
         let art = """
         clear; printf '\\033[1;31mred\\033[0m \\033[32mgreen\\033[0m \\033[44;97m blue \\033[0m \\033[38;5;208morange\\033[0m \\033[3;4mitalic\\033[0m\\n'; \
-        printf '┌────┬────┐\\n│ ab │ 日 │\\n├────┼────┤\\n│ 👍 │ ü  │\\n╰────┴────╯ ╔══╗ ▁▂▃▄▅▆▇█ ░▒▓\\n'; printf '\\033]9;4;1;60\\007'
+        printf '┌────┬────┐\\n│ ab │ 日 │\\n├────┼────┤\\n│ 👍 │ ü  │\\n╰────┴────╯ ╔══╗ ▁▂▃▄▅▆▇█ ░▒▓\\n'; printf '\\033]9;4;1;60\\007'; sleep 6
         """
         two.type(art + "\r")
-        try await wait("picture") { two.screen.allText.contains("└") || two.screen.allText.contains("╰") }
-        try await wait("progress") { two.info.progress?.percent == 60 || two.info.lastCommand != nil }
+        try await wait("picture") { two.screen.allText.contains("red green") }
+        try await wait("progress") { two.info.progress?.percent == 60 }
         try await draw(AnyView(RunView()), named: "terminal", size: phone, dark: true, router: router)
         try await draw(AnyView(RunView()), named: "terminal-light", size: phone, dark: false, router: router)
         store.prefs.columns = 100
@@ -192,6 +192,7 @@ final class LiveBridgeTests: XCTestCase {
         try await store.closeOthers(than: "")
         XCTAssertTrue(store.terminals.isEmpty)
         store.hide()
+        UserDefaults.standard.removeObject(forKey: "run.part")
     }
 
     func testAutomations() async throws {
