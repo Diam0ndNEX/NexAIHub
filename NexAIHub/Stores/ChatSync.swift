@@ -49,7 +49,8 @@ struct ChatSyncState: Codable {
     var base: [String: Double] = [:]
     var deleted: [String: Double] = [:]
 
-    static func isLater(_ one: Double, than other: Double) -> Bool { one > other + 0.01 }
+    /// The same tolerance as on the laptop: just above the rounding of `Date`.
+    static func isLater(_ one: Double, than other: Double) -> Bool { one > other + 0.00001 }
 }
 
 enum ChatMerge {

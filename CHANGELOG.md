@@ -32,6 +32,8 @@ update the newest entry is shown once on first launch.
   to the Hermes gateway.
 - Fixed: alerts from the laptop came through only when something else happened.
 - Fixed: text in the chat ran one piece behind.
+- Fixed: when two devices changed the same chat within a hundredth of a second,
+  neither got the other's change.
 - The whole list, 112 points, is in docs/IMPROVEMENTS-5.1.md on GitHub.
 
 ## 5.0.0 - 2026-12-31

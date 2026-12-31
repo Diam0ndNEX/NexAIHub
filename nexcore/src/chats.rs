@@ -10,7 +10,10 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{LazyLock, Mutex};
 
-const EPS: f64 = 0.01; // clocks travel as JSON numbers
+/// Times travel exactly; only the app's own conversion rounds, by less than a
+/// millionth of a second. With 0.01 here, two devices that changed a chat
+/// within 10 ms counted as the same version and never got each other's change.
+const EPS: f64 = 0.00001;
 const ANSWER_BYTES: usize = 6 << 20;
 const MAX_CHATS: usize = 5000;
 static ID: LazyLock<Regex> = LazyLock::new(|| Regex::new("^[0-9A-F]{8}(-[0-9A-F]{4}){3}-[0-9A-F]{12}$").unwrap());
@@ -211,6 +214,27 @@ mod tests {
     fn pieces() {
         assert_eq!(around("Grüße aus WIEN heute", "wien").unwrap(), "Grüße aus WIEN heute");
         assert!(around("abc", "x").is_none());
+    }
+    #[test]
+    fn two_changes_milliseconds_apart() {
+        let dir = std::env::temp_dir().join(format!("nex-chats-{}", hex(&random(6))));
+        let chats = Chats::new(dir.join("c"), dir.join("f"));
+        let id = "11111111-2222-3333-4444-55555555555B";
+        let put = |t: f64, base: f64, title: &str| chats.sync(&json!({"have": {id: t}, "put": [{"id": id, "updated": t, "base": base, "chat": {"title": title}}]})).unwrap();
+        let (first, tablet, phone) = (1798700000.1, 1798700031.542975, 1798700031.5464969);
+        put(first, 0.0, "both");
+        assert!(put(tablet, first, "tablet").contains("\"conflicts\":[]"));
+        // The phone changed it 3.5 ms later without knowing the tablet's change.
+        assert!(chats.sync(&json!({"have": {id: phone}})).unwrap().contains(&format!("\"wanted\":[\"{id}\"]")));
+        let answer: J = serde_json::from_str(&put(phone, first, "phone")).unwrap();
+        assert_eq!(answer["conflicts"][0]["chat"]["title"], "tablet");
+        // Merged and sent again: the tablet hears of it.
+        assert!(put(phone + 0.02, tablet, "merged").contains("\"conflicts\":[]"));
+        assert!(chats.sync(&json!({"have": {id: tablet}})).unwrap().contains("merged"));
+        // The rounding of the app's clock is no change.
+        let same = chats.sync(&json!({"have": {id: phone + 0.02 + 3e-7}})).unwrap();
+        assert!(same.contains("\"newer\":[]") && same.contains("\"wanted\":[]"));
+        std::fs::remove_dir_all(dir).unwrap();
     }
     #[test]
     fn one_bad_chat_changes_nothing() {
