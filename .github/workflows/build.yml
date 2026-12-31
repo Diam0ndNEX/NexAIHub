@@ -356,9 +356,9 @@ jobs:
                       "request_id": "ci%d" % n} for n in range(40)],
                     open(d + "/speeds.json", "w"))
           PY
-          cargo build --release --locked --manifest-path nexcore/Cargo.toml
-          nohup nexcore/target/release/nexcore run --port 8799 --data-dir "$D" --fake-llm > "$D/out.log" 2>&1 &
-          for i in $(seq 20); do curl -sf http://127.0.0.1:8799/ping && break; sleep 1; done
+          # Beside the app's own build: on these Macs it takes long. Without
+          # optimising, which these tests don't need.
+          nohup bash -c "cargo build --locked --manifest-path nexcore/Cargo.toml && exec nexcore/target/debug/nexcore run --port 8799 --data-dir '$D' --fake-llm" > "$D/out.log" 2>&1 &
       - name: Build for testing
         run: |
           xcodebuild -project NexAIHub.xcodeproj -scheme NexAIHub -configuration Debug \
@@ -367,6 +367,11 @@ jobs:
             build-for-testing 2>&1 | tee test.log | grep -E "error:|BUILD (SUCC|FAIL)" || true
           grep -q "BUILD SUCCEEDED" test.log
           xcrun simctl bootstatus "$UDID" -b
+      - name: Is the test bridge there?
+        run: |
+          for i in $(seq 240); do curl -sf http://127.0.0.1:8799/ping && exit 0; sleep 5; done
+          tail -40 "$RUNNER_TEMP/bridge/out.log"
+          exit 1
       - name: Unit tests
         timeout-minutes: 35
         env:

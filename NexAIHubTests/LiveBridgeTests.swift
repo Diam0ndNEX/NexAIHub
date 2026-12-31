@@ -58,7 +58,8 @@ final class LiveBridgeTests: XCTestCase {
         _ = try await client.jobs()
         _ = try await client.stack()
         _ = try await client.timeline()
-        XCTAssertGreaterThan(try await client.automations().when.count, 5)
+        let automations = try await client.automations()
+        XCTAssertGreaterThan(automations.when.count, 5)
         _ = try await client.searchLogs("a")
         for try await sample in client.systemStream() {
             XCTAssertNotNil(sample.t)
@@ -198,13 +199,16 @@ final class LiveBridgeTests: XCTestCase {
     func testAutomations() async throws {
         let rule = AutomationRequest(name: "Test", when: "terminal_done", then: "notify", message: "Done")
         try await client.addAutomation(rule)
-        let made = try XCTUnwrap(try await client.automations().automations.last)
+        var list = try await client.automations().automations
+        let made = try XCTUnwrap(list.last)
         XCTAssertEqual(made.when, "terminal_done")
         try await client.setAutomation(made.id, enabled: false)
-        XCTAssertEqual(try await client.automations().automations.last?.enabled, false)
+        list = try await client.automations().automations
+        XCTAssertEqual(list.last?.enabled, false)
         try await draw(AnyView(AutomationsView()), named: "automations-one", size: CGSize(width: 402, height: 874), dark: true, router: AppRouter())
         try await client.deleteAutomation(made.id)
-        XCTAssertTrue(try await client.automations().automations.isEmpty)
+        list = try await client.automations().automations
+        XCTAssertTrue(list.isEmpty)
     }
 
     func testStartAndStopEverything() async throws {
