@@ -192,6 +192,10 @@ final class TerminalCanvas: UIScrollView, UIKeyInput, UIScrollViewDelegate, UIEd
         guard let screen = session?.screen else { return }
         let height = CGFloat(screen.lineCount - firstLine) * cell.height
         if contentSize.height != height || contentSize.width != bounds.width { contentSize = CGSize(width: bounds.width, height: height) }
+        // The rest that is no whole line stays below, not as half a line on top.
+        let rest = max(0, bounds.height - CGFloat(screen.rows) * cell.height)
+        let inset = rest < cell.height ? rest : 0
+        if contentInset.bottom != inset { contentInset.bottom = inset }
         if screen.dropped > lastDropped {
             // Lines went away at the top: stay with the same text.
             let gone = screen.dropped - lastDropped
@@ -206,7 +210,7 @@ final class TerminalCanvas: UIScrollView, UIKeyInput, UIScrollViewDelegate, UIEd
     /// before the cursor does.
     private var end: CGFloat {
         guard let screen = session?.screen else { return 0 }
-        let last = max(0, contentSize.height - bounds.height)
+        let last = max(0, contentSize.height + contentInset.bottom - bounds.height)
         return min(last, CGFloat(screen.cursorLine - firstLine) * cell.height)
     }
     func scrollToEnd() {

@@ -365,6 +365,8 @@ struct TerminalPane<MenuItems: View>: View {
     @State private var fetchPath = ""
     @State private var fetched: SharedFile?
     @State private var uploading = false
+    /// The line is really gone, not only being set up.
+    @State private var lost = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -383,6 +385,12 @@ struct TerminalPane<MenuItems: View>: View {
         }
         .background(Color(hex: prefs.theme.background))
         .onAppear(perform: connect)
+        .task(id: session.live) {
+            lost = false
+            guard !session.live else { return }
+            try? await Task.sleep(nanoseconds: 2_000_000_000)
+            lost = !Task.isCancelled
+        }
         .onDisappear { UIApplication.shared.isIdleTimerDisabled = false }
         .onChange(of: prefs.stayAwake, initial: true) { _, on in UIApplication.shared.isIdleTimerDisabled = on }
         .sheet(isPresented: $showSaved) {
@@ -445,7 +453,7 @@ struct TerminalPane<MenuItems: View>: View {
     private var notices: some View {
         VStack(spacing: 6) {
             if session.loading { ProgressView().padding(Spacing.sm).nexFloating(cornerRadius: 14) }
-            if !session.live && !session.loading && session.info.running {
+            if lost && !session.live && !session.loading && session.info.running {
                 Label("Reconnecting", systemImage: "wifi.exclamationmark").font(.footnote).padding(.horizontal, Spacing.sm).padding(.vertical, 6).nexFloating(cornerRadius: 14)
             }
             if uploading { Label("Sending the file", systemImage: "arrow.up.circle").font(.footnote).padding(.horizontal, Spacing.sm).padding(.vertical, 6).nexFloating(cornerRadius: 14) }
