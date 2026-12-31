@@ -99,23 +99,27 @@ jobs:
         run: cargo test --release --locked --manifest-path nexcore/Cargo.toml
         env:
           RUSTFLAGS: ${{ runner.os == 'Windows' && '-C target-feature=+crt-static' || '' }}
+      # From here on every test runs even when one before it failed, so one run
+      # shows everything that is wrong.
       # Full only: download the Python packages, make a file of every type.
       - name: Chat scripts with the real packages
-        if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[test]')
+        if: ${{ !cancelled() && (github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[test]')) }}
         run: cargo test --release --locked --manifest-path nexcore/Cargo.toml -- --ignored
         env:
           RUSTFLAGS: ${{ runner.os == 'Windows' && '-C target-feature=+crt-static' || '' }}
       - name: Every route over HTTP
+        if: ${{ !cancelled() }}
         run: python nexcore/tests/http_test.py
         env:
           PYTHONUTF8: "1"
       - name: Guard, command line, new features
+        if: ${{ !cancelled() }}
         run: python nexcore/tests/e2e_test.py
         env:
           PYTHONUTF8: "1"
       # The part only Windows can test: the scripts the owner double-clicks.
       - name: Start Everything.bat and Stop Everything.bat
-        if: runner.os == 'Windows'
+        if: ${{ !cancelled() && runner.os == 'Windows' }}
         shell: pwsh
         timeout-minutes: 8
         run: ./ops/test-windows.ps1

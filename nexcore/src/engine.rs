@@ -150,8 +150,8 @@ impl Real {
                 while !over2.load(Ordering::Relaxed) {
                     if stop() {
                         if let Some(s) = line2.lck().as_ref() {
+                            // Again and again until the reader has seen it.
                             client::cut_off(s);
-                            return;
                         }
                     }
                     std::thread::park_timeout(Duration::from_millis(40));

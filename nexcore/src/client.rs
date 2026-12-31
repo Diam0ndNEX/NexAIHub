@@ -199,8 +199,15 @@ fn send_tls(ask: &Ask) -> io::Result<Answer> {
         Err(e) => Err(io::Error::other(e.to_string())),
     }
 }
+/// Ends the connection from another thread, also under a read that waits.
 pub fn cut_off(stream: &TcpStream) {
     let _ = stream.shutdown(Shutdown::Both);
+    // On Windows a shutdown does not wake a read that is already waiting.
+    #[cfg(windows)]
+    unsafe {
+        use std::os::windows::io::AsRawSocket;
+        windows_sys::Win32::System::IO::CancelIoEx(stream.as_raw_socket() as _, std::ptr::null());
+    }
 }
 /// A whole small answer: (status, body).
 pub fn fetch(method: &str, url: &str, headers: &[(&str, &str)], body: Option<&[u8]>, seconds: f64) -> io::Result<(u16, Vec<u8>)> {
