@@ -411,7 +411,7 @@ struct TerminalPane<MenuItems: View>: View {
             Button("Get") { fetch() }
             Button("Cancel", role: .cancel) {}
         } message: { Text("From \(session.info.cwd) on the laptop.") }
-        .sheet(item: $fetched) { ShareSheet(url: $0.url) }
+        .sheet(item: $fetched) { ShareSheet(items: [$0.url]).presentationDetents([.medium, .large]) }
         .background {
             Button("Find") { searching.toggle() }.keyboardShortcut("f", modifiers: .command).opacity(0).accessibilityHidden(true)
         }
@@ -630,14 +630,6 @@ struct SharedFile: Identifiable {
     let url: URL
     var id: String { url.path }
 }
-struct ShareSheet: UIViewControllerRepresentable {
-    let url: URL
-    func makeUIViewController(context: Context) -> UIActivityViewController {
-        UIActivityViewController(activityItems: [url], applicationActivities: nil)
-    }
-    func updateUIViewController(_ controller: UIActivityViewController, context: Context) {}
-}
-
 // MARK: - Keys
 
 private struct TerminalKeyBar<More: View>: View {

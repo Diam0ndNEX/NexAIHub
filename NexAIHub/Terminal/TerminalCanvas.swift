@@ -28,7 +28,7 @@ final class TerminalCanvas: UIScrollView, UIKeyInput, UIScrollViewDelegate, UIEd
     private var ascent: CGFloat = 11
     private var fonts: [UIFont] = []
     private var following = true
-    private var focused = false
+    private var hasFocus = false
     private var cursorOn = true
     private var blinker: Timer?
     private var link: CADisplayLink?
@@ -103,7 +103,7 @@ final class TerminalCanvas: UIScrollView, UIKeyInput, UIScrollViewDelegate, UIEd
     }
     private func applyLook() {
         guard let prefs else { return }
-        let look = "\(prefs.themeID) \(prefs.fontSize) \(prefs.face) \(prefs.spacing) \(prefs.columns) \(bounds.width) \(prefs.blink) \(prefs.cursor) \(focused)"
+        let look = "\(prefs.themeID) \(prefs.fontSize) \(prefs.face) \(prefs.spacing) \(prefs.columns) \(bounds.width) \(prefs.blink) \(prefs.cursor) \(hasFocus)"
         guard look != self.look else { return changed() }
         self.look = look
         theme = prefs.theme
@@ -259,7 +259,7 @@ final class TerminalCanvas: UIScrollView, UIKeyInput, UIScrollViewDelegate, UIEd
         blinker?.invalidate()
         blinker = nil
         cursorOn = true
-        guard focused, prefs?.blink == true, !UIAccessibility.isReduceMotionEnabled else { return }
+        guard hasFocus, prefs?.blink == true, !UIAccessibility.isReduceMotionEnabled else { return }
         let timer = Timer(timeInterval: 0.55, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self, self.session?.screen.cursorBlinks != false else { return }
@@ -468,7 +468,7 @@ final class TerminalCanvas: UIScrollView, UIKeyInput, UIScrollViewDelegate, UIEd
         var place = box(screen.col, y)
         if under.width == 2 { place.size.width *= 2 }
         context.setFillColor(color(theme.cursor))
-        guard focused else {
+        guard hasFocus else {
             context.setStrokeColor(color(theme.cursor))
             context.setLineWidth(1)
             context.stroke(place.insetBy(dx: 0.5, dy: 0.5))
@@ -514,13 +514,13 @@ final class TerminalCanvas: UIScrollView, UIKeyInput, UIScrollViewDelegate, UIEd
             onLink?(link)
             return
         }
-        if focused, session.screen.mouse != .off {
+        if hasFocus, session.screen.mouse != .off {
             let (col, row) = spot(place)
             session.type(TerminalKeys.mouse(button: 0, col: col, row: row, down: true, sgr: session.screen.mouseSGR)
                          + TerminalKeys.mouse(button: 0, col: col, row: row, down: false, sgr: session.screen.mouseSGR))
             return
         }
-        if focused {
+        if hasFocus {
             moveCursor(to: point(place))
         } else {
             _ = becomeFirstResponder()
@@ -680,7 +680,7 @@ final class TerminalCanvas: UIScrollView, UIKeyInput, UIScrollViewDelegate, UIEd
         return good
     }
     private func focus(_ on: Bool) {
-        focused = on
+        hasFocus = on
         onFocus?(on)
         if session?.screen.focusEvents == true { session?.type(on ? "\u{1B}[I" : "\u{1B}[O") }
         blink()
