@@ -184,15 +184,6 @@ final class V4Tests: XCTestCase {
 
     // MARK: Terminal
 
-    func testTerminalFolderSticks() {
-        let wrapped = TerminalText.wrap("cd src", cwd: "C:\\it's here")
-        XCTAssertTrue(wrapped.hasPrefix("Set-Location -LiteralPath 'C:\\it''s here'\ncd src\n"))
-        let split = TerminalText.split("a.txt\r\n\(TerminalText.marker)C:\\src\r\n")
-        XCTAssertEqual(split.text, "a.txt\r\n")
-        XCTAssertEqual(split.cwd, "C:\\src")
-        XCTAssertNil(TerminalText.split("no marker").cwd)
-    }
-
     func testTerminalCleansOutput() {
         XCTAssertEqual(TerminalText.clean("\u{1B}[32mok\u{1B}[0m\r\n10%\r50%\r100%\nend"),
                        "ok\n100%\nend")

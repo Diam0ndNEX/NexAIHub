@@ -70,6 +70,10 @@ fn describe(event: &str, p: &J) -> Option<(String, String, &'static str)> {
         },
         "schedule_run" if flag(p, "ok") => ("schedule", format!("Scheduled: {} finished", name("command_name", "command_id")), "good"),
         "schedule_run" => ("schedule", format!("Scheduled: {} failed (exit {})", name("command_name", "command_id"), p["exit_code"]), "bad"),
+        "terminal_done" if p["watching"] == 0 => {
+            let ok = p["exit_code"] == 0;
+            ("command", format!("Terminal {}: {}", txt(p, "name"), if ok { "a command is done".into() } else { format!("a command failed (exit {})", p["exit_code"]) }), if ok { "good" } else { "bad" })
+        }
         "watchdog" => ("watchdog", txt(p, "message"), "warn"),
         "automation" => ("automation", txt(p, "message"), if flag(p, "ok") { "good" } else { "bad" }),
         "ram_low" => ("memory", format!("Only {:.1} GB of RAM left", p["ram_available_mb"].as_f64().unwrap_or(0.0) / 1024.0), "bad"),

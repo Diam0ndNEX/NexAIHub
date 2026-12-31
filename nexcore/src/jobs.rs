@@ -203,6 +203,11 @@ impl Job {
     }
 }
 pub fn sse(event: &str, data: &J) -> String {
+    let mut data = data.to_string();
+    // Signs that the phone takes for the end of a line would cut the event.
+    if data.contains(['\u{85}', '\u{2028}', '\u{2029}']) {
+        data = data.replace('\u{85}', "\\u0085").replace('\u{2028}', "\\u2028").replace('\u{2029}', "\\u2029");
+    }
     format!("event: {event}\ndata: {data}\n\n")
 }
 

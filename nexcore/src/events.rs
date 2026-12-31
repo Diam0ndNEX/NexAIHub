@@ -171,6 +171,11 @@ impl Ntfy {
             "watchdog" => self.send("NexCore watchdog", &message, "high", "dog,warning"),
             "alert" => self.send("NexCore alert", &message, "high", "warning"),
             "automation" => self.send("NexCore automation", &message, "default", "gear"),
+            // The command stays on the laptop: it can hold a password.
+            "terminal_done" if p["watching"].as_i64() == Some(0) => {
+                let how = if p["exit_code"] == 0 { "is done".into() } else { format!("failed (exit {})", p["exit_code"]) };
+                self.send("NexCore terminal", &format!("A command in {} {how} after {}.", txt(p, "name"), span(p["seconds"].as_f64().unwrap_or(0.0))), "default", "")
+            }
             "ram_low" => match p["ram_available_mb"].as_f64() {
                 Some(mb) => self.send("NexCore: RAM is low", &format!("Available RAM is {:.1} GB, under the {} MB limit.", mb / 1024.0, p["threshold_mb"]), "high", "hourglass"),
                 None => false,
@@ -178,6 +183,12 @@ impl Ntfy {
             _ => false,
         };
     }
+}
+
+/// 75.3 -> "1 min 15 s"
+fn span(seconds: f64) -> String {
+    let s = seconds as i64;
+    if s < 60 { format!("{s} s") } else if s < 3600 { format!("{} min {} s", s / 60, s % 60) } else { format!("{} h {} min", s / 3600, s / 60 % 60) }
 }
 
 #[cfg(test)]

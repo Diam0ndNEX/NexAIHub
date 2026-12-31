@@ -23,6 +23,7 @@ const HELP: &str = "NexCore, the laptop side
   nexcore status      what is running right now
   nexcore pin         address and PIN to connect a phone
   nexcore doctor      check the setup and repair the address for the phone
+  nexcore terminal    is the terminal on? (--on, --off)
   nexcore start       only the bridge, hidden, with its guard
   nexcore stop        stop the bridge
   nexcore restart     restart the bridge
@@ -39,6 +40,7 @@ struct Args {
     data_dir: Option<String>,
     fake: bool,
     new: bool,
+    on: Option<bool>,
     after: Option<u32>,
     wait: f64,
 }
@@ -61,6 +63,8 @@ fn parse(raw: impl Iterator<Item = String>) -> Result<Args, String> {
             "--wait" => a.wait = value()?.parse().map_err(|_| "--wait needs a number")?,
             "--fake-llm" => a.fake = true,
             "--new" => a.new = true,
+            "--on" => a.on = Some(true),
+            "--off" => a.on = Some(false),
             "--help" | "-h" => a.command = "help".into(),
             "--version" => a.command = "version".into(),
             _ => return Err(format!("unknown option {name}")),
@@ -431,6 +435,23 @@ pub fn main() -> i32 {
                     cfg.put("token", json!(token(32)));
                 }
                 println!("{}", cfg.text("token"));
+                0
+            }
+            Err(e) => {
+                eprintln!("{e}");
+                1
+            }
+        },
+        "terminal" => match Cfg::load(&l.places.config()) {
+            Ok(cfg) => {
+                if let Some(on) = l.args.on.filter(|on| *on != cfg.on("terminal_enabled")) {
+                    cfg.put("terminal_enabled", json!(on));
+                    if l.ping().is_some() {
+                        println!("Restarting the bridge ...");
+                        l.call("POST", "/v1/services/bridge/restart", 10.0);
+                    }
+                }
+                println!("The terminal is {}. A paired phone can{} run any command on this laptop.", if cfg.on("terminal_enabled") { "on" } else { "off" }, if cfg.on("terminal_enabled") { "" } else { "not" });
                 0
             }
             Err(e) => {

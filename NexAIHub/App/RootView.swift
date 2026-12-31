@@ -1,10 +1,12 @@
 import SwiftUI
+import UserNotifications
 
 /// Connect screen until a laptop is paired, then the app. Sheets that any
 /// screen can open live here.
 struct RootView: View {
     @EnvironmentObject private var connection: ConnectionManager
     @EnvironmentObject private var settings: SettingsStore
+    @EnvironmentObject private var terminal: TerminalStore
     @StateObject private var router = AppRouter()
     @Binding var pendingLink: PairLink?
 
@@ -50,6 +52,14 @@ struct RootView: View {
         }
         .onChange(of: scenePhase) { _, phase in
             if phase == .background { unlocked = false }
+        }
+        .onAppear {
+            UNUserNotificationCenter.current().delegate = NotificationTaps.shared
+            NotificationTaps.shared.openTerminal = { id in
+                terminal.selectedID = id
+                router.tab = .run
+                router.terminalDraft = ""
+            }
         }
         .environmentObject(router)
         .tint(settings.accentPreset.color)

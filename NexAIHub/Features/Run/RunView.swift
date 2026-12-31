@@ -9,29 +9,33 @@ struct RunView: View {
     }
 
     @EnvironmentObject private var router: AppRouter
-    @State private var part: Part = .commands
+    @AppStorage("run.part") private var part: Part = .commands
+    /// The terminal without the bars around it.
+    @State private var whole = false
 
     var body: some View {
         NavigationStack {
             Group {
                 switch part {
                 case .commands: CommandsPage()
-                case .terminal: TerminalPage()
+                case .terminal: TerminalPage(whole: $whole)
                 }
-            }
-            .safeAreaInset(edge: .top, spacing: 0) {
-                Picker("Show", selection: $part) {
-                    ForEach(Part.allCases) { Text($0.rawValue).tag($0) }
-                }
-                .pickerStyle(.segmented)
-                .frame(maxWidth: 420)
-                .padding(.horizontal, Spacing.md)
-                .padding(.vertical, Spacing.xs)
             }
             .nexCanvas()
             .navigationTitle("Run")
             .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                // In the bar itself: the terminal needs every line.
+                ToolbarItem(placement: .principal) {
+                    Picker("Show", selection: $part) {
+                        ForEach(Part.allCases) { Text($0.rawValue).tag($0) }
+                    }
+                    .pickerStyle(.segmented)
+                    .frame(width: 210)
+                }
+            }
             .modifier(RootToolbar())
+            .toolbar(whole && part == .terminal ? .hidden : .automatic, for: .navigationBar, .tabBar)
         }
         .onChange(of: router.terminalDraft, initial: true) { _, draft in
             if draft != nil { part = .terminal }
@@ -138,6 +142,7 @@ private struct CommandsPage: View {
     @EnvironmentObject private var settings: SettingsStore
     @EnvironmentObject private var router: AppRouter
     @EnvironmentObject private var toaster: Toaster
+    @EnvironmentObject private var terminal: TerminalStore
     @State private var draft: CommandDraft?
     @State private var deleting: CommandInfo?
     @State private var newSchedule = false
@@ -173,6 +178,7 @@ private struct CommandsPage: View {
         await commands.refresh()
         await commands.refreshSchedules()
         await commands.refreshHistory()
+        if !terminal.loaded { await terminal.refresh() }
     }
 
     private var commandsCard: some View {
@@ -238,7 +244,8 @@ private struct CommandsPage: View {
                 settings.togglePin(command.id)
             }
             if let text = command.command {
-                Button("Open in terminal", systemImage: "terminal") { router.terminalDraft = text }
+                Button("Type it in the terminal", systemImage: "terminal") { router.terminalDraft = text }
+                Button("Run in a new terminal", systemImage: "play.rectangle") { runInTerminal(command, text) }
             }
             if commands.canEdit {
                 Button("Edit", systemImage: "pencil") { edit(CommandDraft(existing: command)) }
@@ -250,6 +257,19 @@ private struct CommandsPage: View {
                 .contentShape(Rectangle())
         }
         .accessibilityLabel("Options for \(command.name)")
+    }
+
+    /// With a console of its own: it can ask questions and has no time limit.
+    private func runInTerminal(_ command: CommandInfo, _ text: String) {
+        Task {
+            guard await terminal.unlock() else { return }
+            do {
+                // Saved commands are written for cmd.
+                try await terminal.open(shell: terminal.shells.contains { $0.id == "cmd" } ? "cmd" : nil,
+                                        cwd: command.cwd, name: command.name, command: text)
+                router.terminalDraft = ""
+            } catch { toaster.show(error) }
+        }
     }
 
     private func edit(_ value: CommandDraft) {
@@ -374,7 +394,7 @@ enum ScheduleText {
     }
 }
 
-private struct CommandEditor: View {
+struct CommandEditor: View {
     @State var draft: CommandDraft
     @EnvironmentObject private var commands: CommandStore
     @Environment(\.dismiss) private var dismiss
@@ -507,218 +527,6 @@ private struct ScheduleEditor: View {
             } catch {
                 if !error.isCancelled { self.error = error.localizedDescription }
             }
-        }
-    }
-}
-
-// MARK: - Terminal
-
-private struct TerminalPage: View {
-    @EnvironmentObject private var connection: ConnectionManager
-    @EnvironmentObject private var terminal: TerminalStore
-    @EnvironmentObject private var router: AppRouter
-    @EnvironmentObject private var commands: CommandStore
-    @State private var input = ""
-    @State private var historyIndex: Int?
-    @State private var saving: CommandDraft?
-    @AppStorage("terminal.timeout") private var timeout = 60
-    @FocusState private var focused: Bool
-
-    var body: some View {
-        Group {
-            if terminal.enabled == false {
-                ScrollView { offCard.padding(Spacing.md) }
-            } else if !connection.linkState.isConnected && terminal.entries.isEmpty {
-                ScrollView { OfflineCard().padding(Spacing.md) }
-            } else {
-                session
-            }
-        }
-        .task(id: connection.linkState.isConnected) { await terminal.refreshEnabled() }
-        .onChange(of: router.terminalDraft, initial: true) { _, draft in
-            guard let draft else { return }
-            input = draft
-            router.terminalDraft = nil
-        }
-        .sheet(item: $saving) { CommandEditor(draft: $0).modifier(SheetLook()) }
-    }
-
-    private var offCard: some View {
-        VStack(alignment: .leading, spacing: Spacing.sm) {
-            CardHeader(title: "The terminal is off")
-            Text("With it on, a paired phone can run any command on your laptop. To allow that, set this in bridge/config.json on the laptop and restart the bridge:")
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-            Text("\"terminal_enabled\": true")
-                .font(NexFont.mono)
-                .textSelection(.enabled)
-        }
-        .nexCard()
-    }
-
-    private var session: some View {
-        ScrollViewReader { proxy in
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: Spacing.md) {
-                    if terminal.entries.isEmpty {
-                        Text("PowerShell on your laptop. “cd” sticks between commands.")
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
-                        suggestions
-                    }
-                    ForEach(terminal.entries) { entryView($0) }
-                    Color.clear.frame(height: 1).id("end")
-                }
-                .padding(Spacing.md)
-            }
-            .scrollDismissesKeyboard(.interactively)
-            .onChange(of: terminal.entries) { _, _ in
-                proxy.scrollTo("end", anchor: .bottom)
-            }
-        }
-        .safeAreaInset(edge: .bottom) { inputBar }
-    }
-
-    private var suggestions: some View {
-        let samples = ["nvidia-smi", "Get-ChildItem", "git status",
-                       "Get-Process | Sort-Object CPU -Descending | Select-Object -First 5"]
-        return VStack(alignment: .leading, spacing: Spacing.xs) {
-            ForEach(samples, id: \.self) { sample in
-                Button { input = sample } label: {
-                    Text(sample).font(NexFont.mono).lineLimit(1)
-                        .padding(.horizontal, Spacing.sm)
-                        .frame(minHeight: 40)
-                        .background(Theme.surface, in: Capsule())
-                }
-                .buttonStyle(.plain)
-            }
-        }
-    }
-
-    private func entryView(_ entry: TerminalStore.Entry) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            if let folder = entry.folder {
-                Text(folder)
-                    .font(.caption2.monospaced())
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .truncationMode(.head)
-            }
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Text("❯").foregroundStyle(entry.failed ? Theme.danger : Theme.accent)
-                Text(entry.command).fontWeight(.semibold)
-            }
-            .font(NexFont.mono)
-            if !entry.output.isEmpty {
-                Text(entry.output)
-                    .font(NexFont.mono)
-                    .textSelection(.enabled)
-            }
-            if let status = entry.status {
-                if status != "done" {
-                    Text(status).font(.caption).foregroundStyle(Theme.danger)
-                }
-            } else {
-                ProgressView().controlSize(.small)
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .contentShape(Rectangle())
-        .contextMenu {
-            Button("Copy output", systemImage: "doc.on.doc") {
-                UIPasteboard.general.string = entry.output
-            }
-            Button("Use again", systemImage: "arrow.uturn.left") { input = entry.command }
-            if commands.canEdit {
-                Button("Save as command", systemImage: "square.and.arrow.down") {
-                    var draft = CommandDraft()
-                    draft.name = String(entry.command.prefix(40))
-                    // Saved commands run in cmd, this one was PowerShell.
-                    draft.command = CommandText.forCmd(entry.command)
-                    draft.cwd = entry.folder ?? ""
-                    saving = draft
-                }
-            }
-        }
-    }
-
-    private var inputBar: some View {
-        HStack(alignment: .bottom, spacing: Spacing.xs) {
-            Menu {
-                Picker("Stop after", selection: $timeout) {
-                    Text("1 minute").tag(60)
-                    Text("10 minutes").tag(600)
-                    Text("1 hour").tag(3600)
-                }
-                if !terminal.history.isEmpty {
-                    Menu("History") {
-                        ForEach(terminal.history.prefix(15), id: \.self) { item in
-                            Button(item) { input = item }
-                        }
-                    }
-                }
-                Button("Clear", systemImage: "eraser") { terminal.clear() }
-            } label: {
-                Image(systemName: "ellipsis")
-                    .frame(width: 40, height: 40)
-                    .contentShape(Rectangle())
-            }
-            .accessibilityLabel("Terminal options")
-            TextField("Command", text: $input, axis: .vertical)
-                .font(NexFont.mono)
-                .lineLimit(1...6)
-                .autocorrectionDisabled()
-                .textInputAutocapitalization(.never)
-                .focused($focused)
-                .padding(.vertical, 10)
-                .onSubmit(submit)
-                .onKeyPress(.upArrow) { recall(1) }
-                .onKeyPress(.downArrow) { recall(-1) }
-                .onKeyPress(.return) {
-                    submit()
-                    return .handled
-                }
-            if terminal.running {
-                Button { Task { await terminal.stop() } } label: {
-                    Image(systemName: "stop.fill").modifier(RoundIcon(tint: Theme.danger))
-                }
-                .accessibilityLabel("Stop")
-            } else {
-                Button(action: submit) {
-                    Image(systemName: "return").modifier(RoundIcon(tint: Theme.accent))
-                }
-                .disabled(input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                .accessibilityLabel("Run")
-            }
-        }
-        .padding(6)
-        .nexFloating()
-        .padding(.horizontal, Spacing.sm)
-        .padding(.bottom, Spacing.xs)
-    }
-
-    /// Arrow keys on a hardware keyboard, newest command first.
-    private func recall(_ step: Int) -> KeyPress.Result {
-        guard !terminal.history.isEmpty, !input.contains("\n") else { return .ignored }
-        let next = (historyIndex ?? -1) + step
-        if next < 0 {
-            historyIndex = nil
-            input = ""
-        } else if next < terminal.history.count {
-            historyIndex = next
-            input = terminal.history[next]
-        }
-        return .handled
-    }
-
-    private func submit() {
-        let command = input.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !command.isEmpty, !terminal.running else { return }
-        Task {
-            guard await terminal.unlock() else { return }
-            input = ""
-            historyIndex = nil
-            await terminal.run(command, timeout: timeout)
         }
     }
 }

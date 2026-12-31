@@ -1,6 +1,6 @@
 [package]
 name = "nexcore"
-version = "5.0.0"
+version = "5.1.0"
 edition = "2021"
 description = "The laptop side of NexCore: bridge, guard and command line in one program"
 publish = false
@@ -28,7 +28,7 @@ windows-sys = { version = "0.101", features = [
   "Win32_Networking_WinSock", "Win32_Security", "Win32_Storage_FileSystem",
   "Win32_System_Console", "Win32_System_DataExchange", "Win32_System_Diagnostics_ToolHelp",
   "Win32_System_IO", "Win32_System_LibraryLoader", "Win32_System_Memory",
-  "Win32_System_Performance", "Win32_System_Power", "Win32_System_ProcessStatus",
+  "Win32_System_Performance", "Win32_System_Pipes", "Win32_System_Power", "Win32_System_ProcessStatus",
   "Win32_System_RemoteDesktop", "Win32_System_Shutdown", "Win32_System_SystemInformation",
   "Win32_System_Threading", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging",
 ] }

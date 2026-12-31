@@ -108,6 +108,86 @@ final class LiveBridgeTests: XCTestCase {
         XCTAssertTrue(output.contains("from-the-terminal"))
     }
 
+    /// 5.1: real consoles, several at once, that go on without the app.
+    func testTerminals() async throws {
+        let store = stores.terminal
+        for old in try await client.terminals().terminals { try await client.closeTerminal(old.id) }
+        await store.refresh()
+        XCTAssertEqual(store.enabled, true)
+        XCTAssertFalse(store.shells.isEmpty)
+        UserDefaults.standard.set("terminal", forKey: "run.part")
+        let router = AppRouter()
+        let phone = CGSize(width: 402, height: 874)
+        try await draw(AnyView(RunView()), named: "terminal-empty", size: phone, dark: true, router: router)
+
+        store.lastSize = (60, 20)
+        let first = try await store.open(name: "One")
+        store.show()
+        let one = try XCTUnwrap(store.session(first.id))
+        try await wait("prompt") { !one.screen.allText.isEmpty }
+        // The folder sticks, input is asked for, keys work.
+        one.type("cd /tmp && tty && read -p 'Name? ' x && echo \"Hi-$x\"\r")
+        try await wait("question") { one.screen.allText.contains("Name? ") && one.screen.allText.contains("/dev/") }
+        one.type("grün\r")
+        try await wait("answer") { one.screen.allText.contains("Hi-grün") }
+        try await wait("folder") { one.info.cwd.hasSuffix("/tmp") }
+
+        let second = try await store.open(name: "Two", color: "blue")
+        XCTAssertEqual(store.selectedID, second.id)
+        let two = try XCTUnwrap(store.session(second.id))
+        try await wait("prompt") { !two.screen.allText.isEmpty }
+        // The first one goes on while nobody looks at it.
+        try await client.typeInTerminal(first.id, "sleep 1; echo background-$((40+2))\r")
+        let art = """
+        clear; printf '\\033[1;31mred\\033[0m \\033[32mgreen\\033[0m \\033[44;97m blue \\033[0m \\033[38;5;208morange\\033[0m \\033[3;4mitalic\\033[0m\\n'; \
+        printf '┌────┬────┐\\n│ ab │ 日 │\\n├────┼────┤\\n│ 👍 │ ü  │\\n╰────┴────╯ ╔══╗ ▁▂▃▄▅▆▇█ ░▒▓\\n'; printf '\\033]9;4;1;60\\007'
+        """
+        two.type(art + "\r")
+        try await wait("picture") { two.screen.allText.contains("└") || two.screen.allText.contains("╰") }
+        try await wait("progress") { two.info.progress?.percent == 60 || two.info.lastCommand != nil }
+        try await draw(AnyView(RunView()), named: "terminal", size: phone, dark: true, router: router)
+        try await draw(AnyView(RunView()), named: "terminal-light", size: phone, dark: false, router: router)
+        store.prefs.columns = 100
+        store.prefs.inputLine = true
+        store.prefs.themeID = "paper"
+        try await draw(AnyView(RunView()), named: "terminal-100-columns", size: phone, dark: true, router: router)
+        store.prefs.columns = 0
+        store.prefs.inputLine = false
+        store.prefs.themeID = "basalt"
+        store.splitID = first.id
+        try await draw(AnyView(RunView()), named: "terminal-ipad", size: CGSize(width: 1210, height: 834), dark: true, router: router)
+        store.splitID = nil
+        XCTAssertGreaterThan(two.info.cols, 30)
+        for (name, view) in [("terminal-settings", AnyView(TerminalSettings(prefs: store.prefs))), ("terminal-all", AnyView(TerminalOverview())),
+                             ("terminal-saved", AnyView(TerminalSaved(cwd: "/tmp") { _, _ in }))] {
+            try await draw(view, named: name, size: phone, dark: true, router: router)
+        }
+
+        store.show()
+        store.selectedID = first.id
+        try await wait("what happened meanwhile") { one.screen.allText.contains("background-42") }
+        let copy = FileManager.default.temporaryDirectory.appendingPathComponent("from phone.txt")
+        try Data("abc".utf8).write(to: copy)
+        let sent = try await store.upload(copy, name: "from phone.txt", to: first.id)
+        let back = try await store.download(sent.name, from: first.id)
+        XCTAssertEqual(try String(contentsOf: back, encoding: .utf8), "abc")
+        store.shift(second.id, by: -1)
+        XCTAssertEqual(store.terminals.map(\.id), [second.id, first.id])
+        try await store.change(second.id, name: "Renamed")
+        await store.refresh()
+        XCTAssertEqual(store.info(second.id)?.label, "Renamed")
+        _ = try await client.terminalHistory()
+        try await store.close(second.id)
+        XCTAssertEqual(store.selectedID, first.id)
+        one.type("\u{3}")
+        one.type("exit 3\r")
+        try await wait("end") { store.info(first.id)?.running == false || one.info.exitCode == 3 }
+        try await store.closeEnded()
+        try await store.closeOthers(than: "")
+        XCTAssertTrue(store.terminals.isEmpty)
+        store.hide()
+    }
+
     func testStartAndStopEverything() async throws {
         let laptop = stores.laptop
         try await laptop.run("start")

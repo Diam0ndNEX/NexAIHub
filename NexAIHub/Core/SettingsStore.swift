@@ -92,6 +92,7 @@ final class SettingsStore: ObservableObject {
         static let alertsSchedules = "settings.alertsSchedules"
         // M21 phase 3: watchdog restarts + low-RAM alerts.
         static let alertsWatchdog = "settings.alertsWatchdog"
+        static let alertsTerminal = "settings.alertsTerminal"
         static let pinnedCommands = "settings.pinnedCommands"
         static let appLock = "settings.appLock"
     }
@@ -139,6 +140,11 @@ final class SettingsStore: ObservableObject {
         didSet { defaults.set(alertsWatchdog, forKey: Keys.alertsWatchdog) }
     }
 
+    /// 5.1: a long command in a terminal is done.
+    @Published var alertsTerminal: Bool {
+        didSet { defaults.set(alertsTerminal, forKey: Keys.alertsTerminal) }
+    }
+
     /// Saved commands shown on Home.
     @Published var pinnedCommands: [String] {
         didSet { defaults.set(pinnedCommands, forKey: Keys.pinnedCommands) }
@@ -169,6 +175,7 @@ final class SettingsStore: ObservableObject {
         alertsServiceState = defaults.object(forKey: Keys.alertsServiceState) as? Bool ?? true
         alertsBattery = defaults.object(forKey: Keys.alertsBattery) as? Bool ?? true
         alertsSchedules = defaults.object(forKey: Keys.alertsSchedules) as? Bool ?? true
+        alertsTerminal = defaults.object(forKey: Keys.alertsTerminal) as? Bool ?? true
         alertsWatchdog = defaults.object(forKey: Keys.alertsWatchdog) as? Bool ?? true
         Haptics.isEnabled = hapticsEnabled
         Theme.accent = accentPreset.color

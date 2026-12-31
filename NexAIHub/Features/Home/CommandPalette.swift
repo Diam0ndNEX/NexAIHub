@@ -17,6 +17,7 @@ struct CommandPalette: View {
     @EnvironmentObject private var commands: CommandStore
     @EnvironmentObject private var chat: ChatStore
     @EnvironmentObject private var laptop: LaptopStore
+    @EnvironmentObject private var terminal: TerminalStore
     @EnvironmentObject private var toaster: Toaster
     @Environment(\.dismiss) private var dismiss
     @State private var query = ""
@@ -64,6 +65,28 @@ struct CommandPalette: View {
                 }
             },
         ]
+        if terminal.enabled == true {
+            result.append(Item(id: "newterminal", title: "New terminal", group: "Go to", icon: "plus.rectangle", keywords: "powershell shell console") {
+                open {
+                    router.tab = .run
+                    router.terminalDraft = ""
+                }
+                Task {
+                    guard await terminal.unlock() else { return }
+                    _ = try? await terminal.open()
+                }
+            })
+        }
+        result += terminal.terminals.map { info in
+            Item(id: "terminal-" + info.id, title: info.label, group: "Terminals", icon: "terminal",
+                 keywords: "\(info.cwd) \(info.command ?? "") \(info.shellName)") {
+                open {
+                    terminal.selectedID = info.id
+                    router.tab = .run
+                    router.terminalDraft = ""
+                }
+            }
+        }
         result += services.services.map { service in
             Item(id: "service-" + service.id, title: service.name, group: "Services",
                  icon: ServiceIcon.name(for: service), keywords: "restart stop log") {

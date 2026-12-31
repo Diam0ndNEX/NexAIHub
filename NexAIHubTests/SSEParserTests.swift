@@ -62,4 +62,11 @@ final class SSEParserTests: XCTestCase {
         XCTAssertEqual(events[0], SSEEvent(event: "delta", data: "a"))
         XCTAssertEqual(events[1], SSEEvent(event: "done", data: "b"))
     }
+
+    func testAnEventIsThereWithItsData() {
+        var parser = SSEParser(oneLine: true)
+        XCTAssertNil(parser.feed("event: alert"))
+        XCTAssertEqual(parser.feed("data: {}"), SSEEvent(event: "alert", data: "{}"))
+        XCTAssertNil(parser.flush())
+    }
 }

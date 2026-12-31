@@ -223,6 +223,11 @@ struct CommandDraft: Identifiable {
         timeoutS = existing?.timeoutS ?? 30
         confirm = existing?.confirm ?? true
     }
+    init(command: String, cwd: String) {
+        self.command = command
+        self.cwd = cwd
+        name = command.split(separator: " ").prefix(3).joined(separator: " ")
+    }
 }
 
 // MARK: - ModelSpeedStore

@@ -660,6 +660,117 @@ enum BridgeEvent: Equatable {
     case ramLow(RamLowEvent)
     /// 4.0: the GPU is hot or the disk is nearly full.
     case alert(AlertEvent)
+    /// 5.1: a long command in a terminal has ended.
+    case terminalDone(TerminalDoneEvent)
+    /// 5.1: a terminal was opened, closed or has ended.
+    case terminals
+}
+
+// MARK: - 5.1 terminals
+
+struct TerminalShell: Codable, Hashable, Identifiable {
+    var id: String
+    var name: String
+}
+struct TerminalProgress: Codable, Hashable {
+    /// 1 = a percentage, 2 = an error, 3 = no end in sight, 4 = paused.
+    var state: Int
+    var percent: Int
+}
+struct TerminalRun: Codable, Hashable, Identifiable {
+    var command: String
+    var exitCode: Int
+    var seconds: Double
+    var at: Double?
+    var cwd: String?
+    var shell: String?
+    var id: String { "\(at ?? 0) \(command)" }
+}
+/// One terminal on the laptop.
+struct TerminalInfo: Codable, Hashable, Identifiable {
+    var id: String
+    var name: String
+    var color: String
+    var shell: String
+    var shellName: String
+    var title: String
+    var cwd: String
+    var running: Bool
+    var exitCode: Int?
+    var created: Double
+    var lastOutput: Double
+    var cols: Int
+    var rows: Int
+    var end: Int
+    var busy: Bool
+    var marks: Bool
+    var command: String?
+    var commandS: Double?
+    var lastCommand: TerminalRun?
+    var commands: Int
+    var progress: TerminalProgress?
+    var bells: Int
+    var notify: Bool
+    var watching: Int
+
+    /// The own name, else the folder, else the shell.
+    var label: String {
+        if !name.isEmpty { return name }
+        if busy, let command, let first = command.split(separator: " ").first { return String(first) }
+        let folder = cwd.split(whereSeparator: { $0 == "/" || $0 == "\\" }).last.map(String.init) ?? ""
+        return folder.isEmpty ? shellName : folder
+    }
+}
+struct TerminalList: Codable, Hashable {
+    var terminals: [TerminalInfo]
+    var shells: [TerminalShell]
+    var most: Int
+    var home: String
+}
+struct TerminalReply: Codable, Hashable {
+    var terminal: TerminalInfo
+}
+struct TerminalHistory: Codable, Hashable {
+    var commands: [TerminalRun]
+}
+struct TerminalUpload: Codable, Hashable {
+    var path: String
+    var name: String
+}
+struct TerminalOpenRequest: Encodable {
+    var shell: String?
+    var name: String?
+    var color: String?
+    var cwd: String?
+    var command: String?
+    var cols: Int
+    var rows: Int
+}
+struct TerminalChangeRequest: Encodable {
+    var name: String?
+    var color: String?
+    var notify: Bool?
+}
+struct TerminalDoneEvent: Codable, Hashable {
+    var id: String
+    var name: String
+    var command: String
+    var exitCode: Int
+    var seconds: Double
+    var watching: Int
+}
+/// What the stream of one terminal says.
+enum TerminalStreamEvent {
+    /// Forget everything; these switches were on already.
+    case reset(String, end: Int)
+    case text(String, end: Int)
+    case state(TerminalInfo)
+    /// The terminal has ended and everything was sent.
+    case over(TerminalInfo)
+}
+struct TerminalChunk: Codable, Hashable {
+    var d: String
+    var end: Int
 }
 
 // MARK: - M21 phase 2 (streaming terminal, log viewer, backup)

@@ -367,7 +367,7 @@ struct BridgeClient {
                                                level: "err")
                         throw BridgeError.httpStatus(http.statusCode)
                     }
-                    var parser = SSEParser()
+                    var parser = SSEParser(oneLine: true)
                     for try await line in bytes.lines {
                         if let event = parser.feed(line), let mapped = Self.mapStreamEvent(event) {
                             continuation.yield(mapped)
@@ -531,7 +531,7 @@ struct BridgeClient {
                                                level: "err")
                         throw BridgeError.httpStatus(http.statusCode)
                     }
-                    var parser = SSEParser()
+                    var parser = SSEParser(oneLine: true)
                     for try await line in bytes.lines {
                         if let event = parser.feed(line),
                            let mapped = Self.mapBridgeEvent(event) {
@@ -578,8 +578,120 @@ struct BridgeClient {
         case "alert":
             return (try? BridgeJSON.decoder.decode(AlertEvent.self, from: data))
                 .map(BridgeEvent.alert)
+        case "terminal_done":
+            return (try? BridgeJSON.decoder.decode(TerminalDoneEvent.self, from: data))
+                .map(BridgeEvent.terminalDone)
+        case "terminals":
+            return .terminals
         default:
             return nil // ": ping" comments and unknown events
+        }
+    }
+
+    // MARK: - 5.1 terminals
+
+    func terminals() async throws -> TerminalList {
+        try await send(TerminalList.self, method: "GET", path: "/v1/terminals")
+    }
+    func openTerminal(_ request: TerminalOpenRequest) async throws -> TerminalInfo {
+        try await send(TerminalReply.self, method: "POST", path: "/v1/terminals",
+                       requestBody: try body(request)).terminal
+    }
+    func changeTerminal(_ id: String, _ request: TerminalChangeRequest) async throws -> TerminalInfo {
+        try await send(TerminalReply.self, method: "PUT", path: "/v1/terminals/\(id)",
+                       requestBody: try body(request)).terminal
+    }
+    func closeTerminal(_ id: String) async throws {
+        _ = try await send(OkResponse.self, method: "DELETE", path: "/v1/terminals/\(id)")
+    }
+    func resizeTerminal(_ id: String, cols: Int, rows: Int) async throws {
+        _ = try await send(OkResponse.self, method: "POST", path: "/v1/terminals/\(id)/resize",
+                           requestBody: try body(["cols": cols, "rows": rows]))
+    }
+    func clearTerminal(_ id: String) async throws {
+        _ = try await send(OkResponse.self, method: "POST", path: "/v1/terminals/\(id)/clear",
+                           requestBody: try body(EmptyBody()))
+    }
+    func arrangeTerminals(_ ids: [String]) async throws {
+        _ = try await send(OkResponse.self, method: "POST", path: "/v1/terminals/order",
+                           requestBody: try body(["ids": ids]))
+    }
+    func terminalHistory() async throws -> [TerminalRun] {
+        try await send(TerminalHistory.self, method: "GET", path: "/v1/terminals/history").commands
+    }
+    func clearTerminalHistory() async throws {
+        _ = try await send(OkResponse.self, method: "DELETE", path: "/v1/terminals/history")
+    }
+    /// Not through `send`: every key would fill the activity log, and what is
+    /// typed can be a password.
+    func typeInTerminal(_ id: String, _ text: String) async throws {
+        guard let request = makeRequest(method: "POST", path: "/v1/terminals/\(id)/input",
+                                        body: try body(["data": text])) else { throw BridgeError.offline }
+        do {
+            let (data, response) = try await session.data(for: request)
+            try Self.check(response, data)
+        } catch {
+            throw mapError(error)
+        }
+    }
+    func uploadToTerminal(_ id: String, name: String, file: URL) async throws -> TerminalUpload {
+        guard var request = makeRequest(method: "POST",
+                                        path: "/v1/terminals/\(id)/file?name=\(Self.escape(name))",
+                                        timeoutOverride: 300) else { throw BridgeError.offline }
+        request.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
+        do {
+            let (data, response) = try await session.upload(for: request, fromFile: file)
+            try Self.check(response, data)
+            return try BridgeJSON.decoder.decode(TerminalUpload.self, from: data)
+        } catch {
+            throw mapError(error)
+        }
+    }
+    func downloadFromTerminal(_ id: String, path: String) async throws -> URL {
+        let name = path.split(whereSeparator: { $0 == "/" || $0 == "\\" }).last.map(String.init) ?? "file"
+        return try await download("/v1/terminals/\(id)/file?path=\(Self.escape(path))", name: name)
+    }
+    /// What a terminal prints from `from` on, live.
+    func streamTerminal(_ id: String, from: Int) -> AsyncThrowingStream<TerminalStreamEvent, Error> {
+        AsyncThrowingStream { continuation in
+            let task = Task {
+                do {
+                    guard let request = makeRequest(method: "GET", path: "/v1/terminals/\(id)/stream?from=\(from)",
+                                                    timeoutOverride: 40) else { throw BridgeError.offline }
+                    let (bytes, response) = try await session.bytes(for: request)
+                    guard let http = response as? HTTPURLResponse else { throw BridgeError.offline }
+                    if http.statusCode == 401 { throw BridgeError.unauthorized }
+                    guard (200..<300).contains(http.statusCode) else { throw BridgeError.httpStatus(http.statusCode) }
+                    // The bridge writes one "data:" line per event. Waiting for
+                    // the event after it would show every key one key late.
+                    var name = ""
+                    for try await line in bytes.lines {
+                        if line.hasPrefix("event: ") {
+                            name = String(line.dropFirst(7))
+                        } else if line.hasPrefix("data: ") {
+                            let data = Data(line.utf8.dropFirst(6))
+                            switch name {
+                            case "data":
+                                let chunk = try BridgeJSON.decoder.decode(TerminalChunk.self, from: data)
+                                continuation.yield(.text(chunk.d, end: chunk.end))
+                            case "reset":
+                                let chunk = try BridgeJSON.decoder.decode(TerminalChunk.self, from: data)
+                                continuation.yield(.reset(chunk.d, end: chunk.end))
+                            case "state":
+                                continuation.yield(.state(try BridgeJSON.decoder.decode(TerminalInfo.self, from: data)))
+                            case "over":
+                                continuation.yield(.over(try BridgeJSON.decoder.decode(TerminalInfo.self, from: data)))
+                            default: break
+                            }
+                        }
+                        if Task.isCancelled { break }
+                    }
+                    continuation.finish()
+                } catch {
+                    continuation.finish(throwing: mapError(error))
+                }
+            }
+            continuation.onTermination = { _ in task.cancel() }
         }
     }
 

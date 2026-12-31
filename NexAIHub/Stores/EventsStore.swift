@@ -34,6 +34,8 @@ final class EventsStore: ObservableObject {
     @Published private(set) var serviceStateVersion = 0
     /// Bumps on every event, so Home can reload the timeline.
     @Published private(set) var eventVersion = 0
+    /// Bumps when a terminal was opened, closed or got something done.
+    @Published private(set) var terminalVersion = 0
 
     private let connectionManager: ConnectionManager
     private let settings: SettingsStore
@@ -175,6 +177,21 @@ final class EventsStore: ObservableObject {
                 NotificationService.requestAuthorizationIfNeeded()
                 NotificationService.notify(title: "Watchdog restart",
                                            body: event.message)
+            }
+        case .terminals:
+            streamUp = true
+            terminalVersion += 1
+        case .terminalDone(let event):
+            streamUp = true
+            terminalVersion += 1
+            // Somebody who looks at it sees it anyway.
+            guard event.watching == 0 else { return }
+            let took = TerminalSaved.took(event.seconds)
+            let body = event.exitCode == 0 ? "Done after \(took): \(event.command)" : "Failed after \(took) (exit \(event.exitCode)): \(event.command)"
+            record("\(event.name): \(body)")
+            if settings.alertsTerminal {
+                NotificationService.requestAuthorizationIfNeeded()
+                NotificationService.notify(title: "Terminal \(event.name)", body: body, terminal: event.id)
             }
         case .alert(let event):
             streamUp = true

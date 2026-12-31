@@ -2,7 +2,7 @@
 
     python nexcore/tests/e2e_test.py
 """
-import gzip, json, os, shutil, signal, socket, subprocess, sys, tempfile, threading, time, urllib.error, urllib.request
+import gzip, json, os, shutil, signal, socket, subprocess, sys, tempfile, threading, time, urllib.error, urllib.parse, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -57,6 +57,122 @@ class Model(BaseHTTPRequestHandler):
 
     def log_message(self, *a):
         pass
+
+
+def consoles(call, raw, base, data):
+    """5.1: real consoles. On Windows this is ConPTY with PowerShell and cmd."""
+    class Console:
+        def __init__(self, **body):
+            code, answer = call("POST", "/v1/terminals", {"cols": 90, "rows": 25, **body})
+            self.code, self.info = code, answer.get("terminal", answer)
+            self.id, self.text, self.states, self.over = self.info.get("id"), "", [], False
+            threading.Thread(target=self.read, daemon=True).start()
+
+        def read(self):
+            request = urllib.request.Request(base + "/v1/terminals/%s/stream" % self.id, headers={"Authorization": "Bearer secret-token"})
+            name = ""
+            try:
+                for line in urllib.request.urlopen(request, timeout=60):
+                    line = line.decode("utf-8").rstrip("\n")
+                    if line.startswith("event: "):
+                        name = line[7:]
+                    elif line.startswith("data: "):
+                        value = json.loads(line[6:])
+                        if name == "data":
+                            self.text += value["d"]
+                        elif name == "state":
+                            self.states.append(value)
+                        elif name == "over":
+                            self.states.append(value)
+                            self.over = True
+            except OSError:
+                pass
+
+        def type(self, text):
+            return call("POST", "/v1/terminals/%s/input" % self.id, {"data": text})[0]
+
+        def wait(self, test, seconds=25):
+            end = time.time() + seconds
+            while time.time() < end:
+                if test(self):
+                    return True
+                time.sleep(0.05)
+            return False
+
+        def now(self):
+            return call("GET", "/v1/terminals/%s" % self.id)[1]["terminal"]
+
+        def tail(self):
+            return repr(self.text[-700:]) + " " + json.dumps(self.now())
+
+    listed = call("GET", "/v1/terminals")[1]
+    ids = [s["id"] for s in listed["shells"]]
+    print("shells:", ids, flush=True)
+    check("terminals: the shells of this laptop", ("cmd" in ids and ("pwsh" in ids or "powershell" in ids)) if NT else "bash" in ids, listed)
+    for shell in [i for i in ids if i in ("pwsh", "powershell")] or ["bash"]:
+        power = shell != "bash"
+        t = Console(shell=shell, name="Main")
+        check(shell + ": opens and shows a prompt", t.code == 201 and t.wait(lambda t: "133;B" in t.text if power else "133;A" in t.text, 40), t.tail())
+        t.type("$env:NEXA = 'kept'; cd $env:TEMP\r" if power else "NEXA=kept; cd /tmp\r")
+        check(shell + ": the folder is known", t.wait(lambda t: "temp" in t.now()["cwd"].lower() or "tmp" in t.now()["cwd"].lower()), t.tail())
+        t.type("echo \"is-$env:NEXA-$((Get-Location).Path.Length -gt 0)\"\r" if power else "echo is-$NEXA\r")
+        check(shell + ": what was set before is still there", t.wait(lambda t: "is-kept" in t.text), t.tail())
+        t.type("$a = Read-Host 'Your name'; echo \"Hi-$a\"\r" if power else "read -p 'Your name: ' a; echo Hi-$a\r")
+        t.wait(lambda t: t.text.count("Your name") >= 2, 10)
+        t.type("grün\r")
+        check(shell + ": a question can be answered, also with umlauts", t.wait(lambda t: "Hi-grün" in t.text), t.tail())
+        t.type("Write-Host 'colour' -ForegroundColor Red\r" if power else "printf '\\033[31mcolour\\033[0m\\n'\r")
+        check(shell + ": colours arrive", t.wait(lambda t: any(c + "colour" in t.text for c in ("\x1b[31m", "\x1b[91m", "\x1b[31;1m"))), t.tail())
+        t.type((sys.executable if not power else "& '%s'" % sys.executable) + " -c \"import sys,shutil;print('tty',sys.stdin.isatty(),sys.stdout.isatty(),shutil.get_terminal_size().columns)\"\r")
+        check(shell + ": programs see a real console", t.wait(lambda t: "tty True True 90" in t.text), t.tail())
+        call("POST", "/v1/terminals/%s/resize" % t.id, {"cols": 120, "rows": 30})
+        time.sleep(0.5)
+        t.type((sys.executable if not power else "& '%s'" % sys.executable) + " -c \"import shutil;print('now',shutil.get_terminal_size().columns)\"\r")
+        check(shell + ": another size reaches them", t.wait(lambda t: "now 120" in t.text), t.tail())
+        if power:
+            time.sleep(0.5)
+            t.type("ping -t 127.0.0.1\r")
+            check(shell + ": the running command is known", t.wait(lambda t: (t.now()["command"] or "").startswith("ping")), t.tail())
+        else:
+            t.type("sleep 60\r")
+            check(shell + ": it is known to be busy", t.wait(lambda t: t.now()["busy"]), t.tail())
+        time.sleep(1.5)
+        t.type("\x03")
+        check(shell + ": Ctrl+C ends a command", t.wait(lambda t: not t.now()["busy"]), t.tail())
+        t.type("cmd /c exit 7\r" if power else "(exit 7)\r")
+        check(shell + ": how a command ended", t.wait(lambda t: (t.now()["last_command"] or {}).get("exit_code") == 7), t.tail())
+        if power:
+            history = call("GET", "/v1/terminals/history")[1]["commands"]
+            check(shell + ": the history", any(h["command"].startswith("ping") for h in history), history[:3])
+        # Files in both directions.
+        request = urllib.request.Request(base + "/v1/terminals/%s/file?name=nex%%20t%%C3%%A4st.txt" % t.id, method="POST", data=b"hello", headers={"Authorization": "Bearer secret-token"})
+        sent = json.loads(urllib.request.urlopen(request, timeout=20).read())
+        check(shell + ": a file arrives in its folder", os.path.isfile(sent["path"]) and raw("GET", "/v1/terminals/%s/file?path=%s" % (t.id, urllib.parse.quote(sent["name"])))[1] == b"hello", sent)
+        os.remove(sent["path"])
+        other = Console(shell=shell, command="echo typed-$(40+2)" if power else "echo typed-$((40+2))")
+        check(shell + ": a second one, with a command", other.wait(lambda o: "typed-42" in o.text, 40), other.tail())
+        check(shell + ": both are listed", len(call("GET", "/v1/terminals")[1]["terminals"]) == 2)
+        call("DELETE", "/v1/terminals/" + other.id)
+        t.type("exit 3\r")
+        check(shell + ": its end", t.wait(lambda t: t.over and t.states[-1]["exit_code"] == 3), t.tail())
+        call("DELETE", "/v1/terminals/" + t.id)
+        check(shell + ": closed ones are gone", call("GET", "/v1/terminals")[1]["terminals"] == [])
+    if NT:
+        t = Console(shell="cmd")
+        t.wait(lambda t: "133;B" in t.text)
+        t.type("cd /d %TEMP%\r")
+        check("cmd: the folder is known", t.wait(lambda t: "temp" in t.now()["cwd"].lower()), t.tail())
+        t.type("set /p x=Question? \r")
+        t.wait(lambda t: t.text.count("Question?") >= 2, 10)
+        t.type("42\r")
+        t.type("echo got-%x%\r")
+        check("cmd: a question can be answered", t.wait(lambda t: "got-42" in t.text), t.tail())
+        pid = t.now()["pid"]
+        call("DELETE", "/v1/terminals/" + t.id)
+        time.sleep(1.5)
+        left = subprocess.run(["tasklist", "/FI", "PID eq %d" % pid], capture_output=True, text=True).stdout
+        check("cmd: closing the terminal ends the program", str(pid) not in left, left)
+    check("terminals: a missing one", call("GET", "/v1/terminals/nope")[0] == 404)
 
 
 def main():
@@ -189,6 +305,7 @@ def main():
         parts = []
         events("/v1/terminal/run/%s/stream" % job, lambda n, d: parts.append(d["output"].strip()) or n == "done", seconds=60)
         check("the terminal streams while it runs", parts[0] == "a" and "".join(parts) == "ab", parts)
+        consoles(call, raw, base, data)
         check("numbers about the bridge", call("GET", "/v1/bridge/stats")[1]["requests"] > 10)
         code, rule = call("POST", "/v1/automations", {"name": "Mark it", "when": "service_stopped", "service": "one", "then": "command", "command_id": "mark"})
         check("automation: created", code == 201, rule)

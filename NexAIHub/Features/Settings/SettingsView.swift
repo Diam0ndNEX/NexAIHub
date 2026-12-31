@@ -283,6 +283,7 @@ private struct AlertSettings: View {
                 Toggle("Services start or stop", isOn: $settings.alertsServiceState)
                 Toggle("Battery", isOn: $settings.alertsBattery)
                 Toggle("Schedules", isOn: $settings.alertsSchedules)
+                Toggle("Long commands in a terminal", isOn: $settings.alertsTerminal)
                 Toggle("Watchdog, heat, memory, disk", isOn: $settings.alertsWatchdog)
             } header: {
                 Text("While the app is open")

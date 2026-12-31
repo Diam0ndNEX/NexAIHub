@@ -14,8 +14,14 @@ struct SSEEvent: Equatable, Sendable {
 /// the bridge always sends `event:` followed by one `data:` line).
 /// Blank lines are still handled, and `: ping` comments are ignored.
 struct SSEParser {
+    /// The bridge sends every event with one `data:` line, so it is complete
+    /// with that line. Waiting for the next event would show each one late:
+    /// an alert only came through when something else happened.
+    var oneLine = false
     private var eventName: String?
     private var dataLines: [String] = []
+
+    init(oneLine: Bool = false) { self.oneLine = oneLine }
 
     /// Feed one raw line (without the trailing newline). Returns an event
     /// when a previous pending event became complete (or was superseded).
@@ -31,7 +37,7 @@ struct SSEParser {
             var value = String(line.dropFirst("data:".count))
             if value.hasPrefix(" ") { value.removeFirst() }
             dataLines.append(value)
-            return nil
+            return oneLine ? flush() : nil
         }
         if line.isEmpty { return flush() }
         return nil // other fields (id:, retry:) are ignored

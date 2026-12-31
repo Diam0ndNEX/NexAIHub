@@ -19,7 +19,8 @@ use crate::sampler::{Sampler, EVERY_S};
 use crate::scheduler::Scheduler;
 use crate::security::{Brake, Pin, PinAnswer, Store};
 use crate::services::{load_list, Problem, Services};
-use crate::shell::{self, Refused, Terminals};
+use crate::shell::{self, Refused};
+use crate::terminals::{self, Part, Terminals};
 use crate::speed::{parse_hhmm, SpeedMonitor, SpeedTest, MAX_TOKENS};
 use crate::updates::Updates;
 use crate::util::*;
@@ -71,7 +72,8 @@ pub struct Bridge {
     control: Arc<Control>,
     scheduler: Scheduler,
     automations: Automations,
-    terminals: Terminals,
+    terminal_jobs: shell::Terminals,
+    terminals: Arc<Terminals>,
     speed: SpeedMonitor,
     speedtest: Arc<SpeedTest>,
     ntfy: Arc<Ntfy>,
@@ -113,7 +115,7 @@ fn missing(what: &str) -> ApiError {
 fn file_problem(text: String) -> ApiError {
     err(400, "file", text)
 }
-const TERMINAL_OFF: &str = "The terminal is off. Set \"terminal_enabled\": true in bridge/config.json and restart the bridge.";
+const TERMINAL_OFF: &str = "The terminal is off. Run \"nexcore terminal --on\" on the laptop (in the folder bridge), or set \"terminal_enabled\": true in bridge/config.json and restart the bridge.";
 
 impl Bridge {
     pub fn new(options: Options, places: Places, cfg: Arc<Cfg>) -> std::io::Result<Arc<Bridge>> {
@@ -145,7 +147,8 @@ impl Bridge {
             addresses: Addresses::default(),
             scheduler: Scheduler::new(places.cfg_dir.clone(), hub.clone()),
             automations: Automations::new(places.cfg_dir.join("automations.json")),
-            terminals: Terminals::default(),
+            terminal_jobs: Default::default(),
+            terminals: Default::default(),
             speed: SpeedMonitor::new(data.join("speeds.json")),
             speedtest: Arc::new(SpeedTest::new(engine.clone(), cfg.clone(), ntfy.clone(), data.join("speedtests.json"))),
             processes: Processes::default(),
@@ -214,6 +217,15 @@ impl Bridge {
             }
         });
 
+        let hub = self.hub.clone();
+        let _ = self.terminals.tell.set(Box::new(move |event, data| hub.publish(event, data)));
+        if self.cfg.on("terminal_enabled") {
+            // Looking for WSL takes a moment, so it is done before anybody asks.
+            once("shells", || {
+                terminals::shells();
+            });
+        }
+
         every("sampler", EVERY_S, 0.0, |b| {
             let sample = b.sampler.take();
             b.usage.sample(&sample);
@@ -264,6 +276,7 @@ impl Bridge {
         once("exit", move || {
             sleep(0.4); // the answer goes out first
             b.awake.stop();
+            b.terminals.close_all();
             b.save();
             std::process::exit(code);
         });
@@ -357,7 +370,7 @@ impl Bridge {
         let bind = self.cfg.text("bind_host");
         json!({"version": VERSION, "name": self.cfg.get("device_name"), "uptime_s": self.uptime(), "fake": self.options.fake,
                "lmstudio": {"reachable": self.engine.reachable(), "url": self.engine.url(), "loaded": self.engine.loaded(), "engine": "llamacpp"},
-               "keep_awake": self.awake.public(), "jobs_running": self.jobs.running(), "public_url": self.cfg.text("public_url"),
+               "keep_awake": self.awake.public(), "jobs_running": self.jobs.running(), "terminals_open": self.terminals.list().len(), "terminals_busy": self.terminals.busy(), "public_url": self.cfg.text("public_url"),
                "bind_host": if bind.is_empty() { "127.0.0.1" } else { &bind }, "issues": self.issues(),
                "terminal_enabled": self.cfg.on("terminal_enabled"), "commands_editable": self.can_edit(), "startup": laptop::startup(),
                "guarded": self.guarded(), "desktop": os::has_desktop(), "engine": "rust"})
@@ -472,10 +485,116 @@ impl Bridge {
         h.truncate(50);
         Ok(r)
     }
-    fn terminal_command(&self, body: &J) -> Result<String, ApiError> {
-        if !self.cfg.on("terminal_enabled") {
-            return Err(err(403, "forbidden", TERMINAL_OFF));
+    fn need_terminal(&self) -> Result<(), ApiError> {
+        if self.cfg.on("terminal_enabled") { Ok(()) } else { Err(err(403, "forbidden", TERMINAL_OFF)) }
+    }
+    fn terminal_route(&self, req: &mut Req, rest: &[&str]) -> Reply {
+        self.need_terminal()?;
+        let method = req.method.clone();
+        match (method.as_str(), rest) {
+            ("GET", []) => ok(json!({"terminals": self.terminals.list(), "most": terminals::MOST, "home": crate::chatfiles::user_folder(),
+                "shells": terminals::shells().iter().map(|s| json!({"id": s.id, "name": s.name})).collect::<Vec<_>>()})),
+            ("POST", []) => {
+                let body = req.json()?;
+                let t = self.terminals.open(&body, &crate::chatfiles::user_folder()).map_err(bad)?;
+                say(&format!("[terminal] opened {}", t.id));
+                Ok(Out::Json(201, json!({"terminal": t.info()})))
+            }
+            ("GET", ["history"]) => ok(json!({"commands": self.terminals.history()})),
+            ("DELETE", ["history"]) => {
+                self.terminals.forget();
+                ok(json!({"ok": true}))
+            }
+            ("POST", ["order"]) => {
+                let ids: Vec<String> = list(&req.json()?, "ids").iter().map(text_of).collect();
+                self.terminals.arrange(&ids);
+                ok(json!({"ok": true}))
+            }
+            (_, [id, more @ ..]) => {
+                let t = self.terminals.get(id).ok_or_else(|| missing("terminal"))?;
+                match (method.as_str(), more) {
+                    ("GET", []) => ok(json!({"terminal": t.info()})),
+                    ("PUT", []) => {
+                        t.change(&req.json()?);
+                        ok(json!({"terminal": t.info()}))
+                    }
+                    ("DELETE", []) => ok(json!({"ok": self.terminals.close(id)})),
+                    ("POST", ["input"]) => {
+                        t.type_in(req.json()?["data"].as_str().unwrap_or("")).map_err(|e| err(409, "ended", e))?;
+                        ok(json!({"ok": true}))
+                    }
+                    ("POST", ["resize"]) => {
+                        let body = req.json()?;
+                        t.resize(int_of(&body["cols"]).unwrap_or(80), int_of(&body["rows"]).unwrap_or(24));
+                        ok(json!({"ok": true}))
+                    }
+                    ("POST", ["clear"]) => {
+                        req.json()?;
+                        t.clear();
+                        ok(json!({"ok": true}))
+                    }
+                    ("GET", ["stream"]) => {
+                        let from = req.number("from", 0, 0, i64::MAX) as u64;
+                        Ok(Out::Stream(Box::new(move |send: Send| {
+                            let _here = t.watch();
+                            let (mut from, mut version) = (from, 0);
+                            loop {
+                                let parts = t.next(&mut from, &mut version, Duration::from_secs(15));
+                                if parts.is_empty() {
+                                    send(": ping\n\n")?;
+                                }
+                                for part in &parts {
+                                    send(&match part {
+                                        Part::Reset(modes, end) => sse("reset", &json!({"d": modes, "end": end})),
+                                        Part::Text(text, end) => sse("data", &json!({"d": text, "end": end})),
+                                        Part::State(state) => sse("state", state),
+                                    })?;
+                                }
+                                if t.over(from) {
+                                    return send(&sse("over", &t.info()));
+                                }
+                                // A program that prints line by line comes in one
+                                // packet; one typed letter is not held up.
+                                if parts.iter().any(|p| matches!(p, Part::Text(d, _) if d.len() > 200)) {
+                                    sleep(0.012);
+                                }
+                            }
+                        })))
+                    }
+                    // Files: out of the terminal's folder and into it.
+                    ("GET", ["file"]) => {
+                        let path = t.place(req.text("path"));
+                        if !path.is_file() {
+                            return Err(err(404, "file", format!("There is no file {}", path.display())));
+                        }
+                        Ok(Out::File(path, "application/octet-stream"))
+                    }
+                    ("POST", ["file"]) => {
+                        let name = req.text("name").replace(['/', '\\', ':', '*', '?', '"', '<', '>', '|'], "_");
+                        if name.trim_matches(['.', ' ']).is_empty() {
+                            return Err(bad("name is required"));
+                        }
+                        let folder = t.place("");
+                        let (stem, end) = name.rsplit_once('.').filter(|p| !p.0.is_empty()).map_or((name.as_str(), String::new()), |(a, b)| (a, format!(".{b}")));
+                        // Never over something that is there.
+                        let path = std::iter::once(folder.join(&name)).chain((2..1000).map(|n| folder.join(format!("{stem} ({n}){end}")))).find(|p| !p.exists()).ok_or_else(|| bad("too many files with this name"))?;
+                        let (wanted, mut to) = (req.length, std::fs::File::create_new(&path).map_err(|e| file_problem(e.to_string()))?);
+                        let done = req.body().and_then(|mut b| std::io::copy(&mut b, &mut to));
+                        if !matches!(done, Ok(n) if n == wanted) {
+                            drop(to);
+                            let _ = std::fs::remove_file(&path);
+                            return Err(file_problem("the file did not arrive completely".into()));
+                        }
+                        Ok(Out::Json(201, json!({"path": path, "name": path.file_name().map(|n| n.to_string_lossy().into_owned())})))
+                    }
+                    _ => Err(missing("endpoint")),
+                }
+            }
+            _ => Err(missing("endpoint")),
         }
+    }
+    fn terminal_command(&self, body: &J) -> Result<String, ApiError> {
+        self.need_terminal()?;
         let line = txt(body, "command");
         if line.is_empty() {
             return Err(bad("command is required"));
@@ -857,11 +976,11 @@ impl Bridge {
             ("POST", ["terminal", "run"]) => {
                 let body = req.json()?;
                 let line = self.terminal_command(&body)?;
-                let job = self.terminals.submit(&line, int_of(&body["timeout_s"]).unwrap_or(30).clamp(1, 3600));
+                let job = self.terminal_jobs.submit(&line, int_of(&body["timeout_s"]).unwrap_or(30).clamp(1, 3600));
                 Ok(Out::Json(201, json!({"job_id": job.id, "state": "running"})))
             }
             (_, ["terminal", "run", id, more @ ..]) => {
-                let job = self.terminals.get(id).ok_or_else(|| missing("terminal job"))?;
+                let job = self.terminal_jobs.get(id).ok_or_else(|| missing("terminal job"))?;
                 let after = req.number("after", 0, 0, i64::MAX) as usize;
                 match (method.as_str(), more) {
                     // With wait=1 the answer comes as soon as there is news.
@@ -887,6 +1006,8 @@ impl Bridge {
                     _ => Err(missing("endpoint")),
                 }
             }
+
+            (_, ["terminals", more @ ..]) => self.terminal_route(req, more),
 
             // the laptop
             ("GET", ["power"]) => ok(json!({"system_uptime_s": os::uptime(), "supported": os::WINDOWS, "actions": ["sleep", "restart", "shutdown"], "sleep_note": laptop::sleep_note()})),
