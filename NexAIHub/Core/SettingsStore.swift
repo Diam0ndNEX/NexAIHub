@@ -74,6 +74,19 @@ enum AccentPreset: String, Codable, CaseIterable, Identifiable {
     }
 }
 
+enum HomeCard: String, CaseIterable, Identifiable {
+    case problems, terminals, pinned, recent
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .problems: "Needs a look"
+        case .terminals: "Terminals"
+        case .pinned: "Pinned commands"
+        case .recent: "Recently"
+        }
+    }
+}
+
 // MARK: - SettingsStore
 
 /// UserDefaults-backed @Published settings. Token lives in Keychain, NOT here.
@@ -93,6 +106,7 @@ final class SettingsStore: ObservableObject {
         // M21 phase 3: watchdog restarts + low-RAM alerts.
         static let alertsWatchdog = "settings.alertsWatchdog"
         static let alertsTerminal = "settings.alertsTerminal"
+        static let homeCards = "settings.homeCards"
         static let pinnedCommands = "settings.pinnedCommands"
         static let appLock = "settings.appLock"
     }
@@ -145,6 +159,11 @@ final class SettingsStore: ObservableObject {
         didSet { defaults.set(alertsTerminal, forKey: Keys.alertsTerminal) }
     }
 
+    /// The cards on Home, in the owner's order; hidden ones are left out.
+    @Published var homeCards: [HomeCard] {
+        didSet { defaults.set(homeCards.map(\.rawValue), forKey: Keys.homeCards) }
+    }
+
     /// Saved commands shown on Home.
     @Published var pinnedCommands: [String] {
         didSet { defaults.set(pinnedCommands, forKey: Keys.pinnedCommands) }
@@ -170,6 +189,7 @@ final class SettingsStore: ObservableObject {
         codeFontSize = defaults.object(forKey: Keys.codeFontSize) as? Double ?? 13
         sendWithReturn = defaults.object(forKey: Keys.sendWithReturn) as? Bool ?? false
         accentPreset = AccentPreset(rawValue: defaults.string(forKey: Keys.accent) ?? "") ?? .ember
+        homeCards = defaults.stringArray(forKey: Keys.homeCards)?.compactMap(HomeCard.init(rawValue:)) ?? HomeCard.allCases
         pinnedCommands = defaults.stringArray(forKey: Keys.pinnedCommands) ?? []
         appLock = defaults.bool(forKey: Keys.appLock)
         alertsServiceState = defaults.object(forKey: Keys.alertsServiceState) as? Bool ?? true

@@ -6,6 +6,7 @@ struct UpdatesView: View {
     @EnvironmentObject private var laptop: LaptopStore
     @EnvironmentObject private var connection: ConnectionManager
     @EnvironmentObject private var toaster: Toaster
+    @EnvironmentObject private var terminal: TerminalStore
     @State private var asking: Ask?
 
     /// What the confirmation is about: one component or all of them.
@@ -62,6 +63,7 @@ struct UpdatesView: View {
         .refreshable { await laptop.refreshUpdates() }
         .task {
             await laptop.refreshUpdates()
+            if laptop.status?.terminalEnabled == true { await terminal.refresh() }
             if laptop.updates?.checkedAt == nil { check() }
         }
         .confirmationDialog(asking?.title ?? "", isPresented: Binding(
@@ -69,8 +71,15 @@ struct UpdatesView: View {
             titleVisibility: .visible, presenting: asking) { ask in
                 Button("Update") { install(ask.components.map(\.id)) }
             } message: { ask in
-                Text(ask.components.map(Self.explain).joined(separator: "\n\n"))
+                Text((ask.components.map(Self.explain) + [terminals(ask)].compactMap { $0 }).joined(separator: "\n\n"))
             }
+    }
+
+    /// The terminals live in the bridge.
+    private func terminals(_ ask: Ask) -> String? {
+        guard ask.components.contains(where: { $0.id == "bridge" }), !terminal.terminals.isEmpty else { return nil }
+        let busy = terminal.terminals.filter(\.busy).count
+        return "Your open terminals end with it" + (busy == 0 ? "." : ", also the \(busy == 1 ? "command that is" : "\(busy) commands that are") running in them.")
     }
 
     static func explain(_ component: UpdateComponent) -> String {

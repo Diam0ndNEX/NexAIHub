@@ -44,6 +44,12 @@ struct RootView: View {
         .sheet(isPresented: $router.showLaptopFiles) {
             LaptopFilesView().modifier(SheetLook())
         }
+        .sheet(isPresented: $router.showAutomations) {
+            AutomationsView().modifier(SheetLook())
+        }
+        .sheet(isPresented: $router.showLogSearch) {
+            LogSearchView().modifier(SheetLook())
+        }
         .sheet(isPresented: $router.showCheckup) {
             CheckupView().modifier(SheetLook())
         }
@@ -134,6 +140,7 @@ struct AppShell: View {
         .tabViewStyle(.sidebarAdaptable)
         .background { shortcuts }
         .modifier(AskNexHandoff())
+        .modifier(QuickActionHandler())
         .onChange(of: router.tab) { _, tab in savedTab = tab.rawValue }
         .onAppear {
             if let tab = AppTab(rawValue: savedTab), AskNexRequestStore.shared.pending == nil {

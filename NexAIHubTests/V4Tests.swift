@@ -276,4 +276,20 @@ final class V4Tests: XCTestCase {
             }
         }
     }
+
+    func testNumbersAsATable() {
+        let text = ExportedTable.text([SystemSample(t: 0, cpuPct: 12.5), SystemSample(t: 60, cpuPct: nil)])
+        XCTAssertEqual(text, "Time,CPU\n1970-01-01T00:00:00Z,12.50\n1970-01-01T00:01:00Z,\n")
+        XCTAssertNil(ExportedTable([]))
+    }
+    func testTerminalNames() throws {
+        let json = #"{"id":"a","name":"","color":"","shell":"pwsh","shell_name":"PowerShell 7","title":"","cwd":"C:\\Users\\me","running":true,"exit_code":null,"created":1,"last_output":1,"cols":80,"rows":24,"end":5,"busy":false,"marks":true,"command":null,"command_s":null,"last_command":{"command":"dir","exit_code":0,"seconds":0.1},"commands":1,"progress":null,"bells":0,"notify":true,"watching":0,"pid":4}"#
+        var info = try BridgeJSON.decoder.decode(TerminalInfo.self, from: Data(json.utf8))
+        XCTAssertEqual(info.label, "me")
+        info.busy = true
+        info.command = "git push origin"
+        XCTAssertEqual(info.label, "git")
+        info.name = "Mine"
+        XCTAssertEqual(info.label, "Mine")
+    }
 }

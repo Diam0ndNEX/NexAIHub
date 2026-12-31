@@ -210,4 +210,9 @@ final class LaptopStore: ObservableObject {
             throw BridgeError.server(code: "clipboard", message: result.message)
         }
     }
+
+    func open(_ address: String) async throws {
+        let result = try await connection.call { try await $0.openOnLaptop(address) }
+        guard result.ok else { throw BridgeError.server(code: "open", message: result.message) }
+    }
 }

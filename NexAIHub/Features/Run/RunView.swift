@@ -146,6 +146,7 @@ private struct CommandsPage: View {
     @State private var draft: CommandDraft?
     @State private var deleting: CommandInfo?
     @State private var newSchedule = false
+    @State private var search = ""
 
     var body: some View {
         Page {
@@ -198,7 +199,17 @@ private struct CommandsPage: View {
                     .foregroundStyle(.secondary)
                     .frame(minHeight: 44)
             }
-            ForEach(commands.commands) { command in
+            if commands.commands.count > 6 {
+                HStack(spacing: Spacing.xs) {
+                    Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                    TextField("Search", text: $search).autocorrectionDisabled().textInputAutocapitalization(.never)
+                    if !search.isEmpty { Button { search = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) }.accessibilityLabel("Clear the search") }
+                }
+                .padding(.horizontal, Spacing.sm)
+                .frame(minHeight: 40)
+                .background(Theme.raised, in: RoundedRectangle(cornerRadius: Radii.chip, style: .continuous))
+            }
+            ForEach(commands.commands.filter { search.isEmpty || $0.name.localizedCaseInsensitiveContains(search) || ($0.command ?? "").localizedCaseInsensitiveContains(search) }) { command in
                 HStack(spacing: Spacing.xs) {
                     RunCommandButton(command: command) { running in
                         HStack(spacing: Spacing.sm) {
@@ -249,6 +260,12 @@ private struct CommandsPage: View {
             }
             if commands.canEdit {
                 Button("Edit", systemImage: "pencil") { edit(CommandDraft(existing: command)) }
+                Button("Duplicate", systemImage: "plus.square.on.square") {
+                    var copy = CommandDraft(existing: command)
+                    copy.existingID = nil
+                    copy.name += " (2)"
+                    edit(copy)
+                }
                 Button("Delete", systemImage: "trash", role: .destructive) { deleting = command }
             }
         } label: {
@@ -352,6 +369,16 @@ private struct ScheduleRow: View {
                 }
             }
             Menu {
+                Button("Run now", systemImage: "play") {
+                    Task {
+                        _ = await commands.run(id: schedule.commandId)
+                        if let error = commands.error { toaster.show(error, failed: true) } else {
+                            let good = commands.lastResult?.ok ?? true
+                            toaster.show("\(schedule.commandName ?? "It") \(good ? "is done" : "failed")", failed: !good)
+                        }
+                    }
+                }
+                .disabled(schedule.missingCommand == true)
                 Button("Delete", systemImage: "trash", role: .destructive) {
                     work { try await commands.removeSchedule(id: schedule.id) }
                 }

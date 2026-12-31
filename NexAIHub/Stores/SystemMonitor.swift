@@ -53,6 +53,20 @@ final class SystemMonitor: ObservableObject {
             guard let self else { return }
             await self.refresh()
             while !Task.isCancelled {
+                // The laptop sends every sample by itself; asking each time
+                // is only for a bridge that can't do that.
+                if let client = self.connectionManager.client {
+                    do {
+                        for try await sample in client.systemStream() {
+                            guard !Task.isCancelled else { return }
+                            // The first one repeats what was just loaded.
+                            guard sample.t == nil || sample.t != self.latest?.t else { continue }
+                            self.latest = sample
+                            self.error = nil
+                            self.appendToHistory(sample)
+                        }
+                    } catch {}
+                }
                 try? await Task.sleep(nanoseconds: 2_000_000_000)
                 guard !Task.isCancelled else { break }
                 await self.refresh()

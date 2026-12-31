@@ -56,6 +56,12 @@ targets:
         NSCameraUsageDescription: Lets you take a photo for a question to your model.
         UIFileSharingEnabled: true
         LSSupportsOpeningDocumentsInPlace: true
+        # Hold the app's icon; see App/QuickActions.swift.
+        UIApplicationShortcutItems:
+          - {UIApplicationShortcutItemType: terminal, UIApplicationShortcutItemTitle: New terminal, UIApplicationShortcutItemIconSymbolName: terminal}
+          - {UIApplicationShortcutItemType: start, UIApplicationShortcutItemTitle: Start everything, UIApplicationShortcutItemIconSymbolName: power}
+          - {UIApplicationShortcutItemType: chat, UIApplicationShortcutItemTitle: New chat, UIApplicationShortcutItemIconSymbolName: square.and.pencil}
+          - {UIApplicationShortcutItemType: monitor, UIApplicationShortcutItemTitle: Monitor, UIApplicationShortcutItemIconSymbolName: waveform.path.ecg}
         CFBundleURLTypes:
           - CFBundleURLName: com.diam0ndnex.nexaihub
             CFBundleURLSchemes: [nexai]

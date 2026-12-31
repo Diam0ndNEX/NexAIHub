@@ -71,13 +71,14 @@ struct MonitorView: View {
     @EnvironmentObject private var speed: ModelSpeedStore
     @EnvironmentObject private var laptop: LaptopStore
     @EnvironmentObject private var router: AppRouter
+    @State private var series: StatsChartSeries = .gpuLoad
 
     var body: some View {
         NavigationStack {
             Page {
                 if connection.linkState.isConnected {
-                    MetersCard()
-                    HistoryCard()
+                    MetersCard(show: { series = $0 })
+                    HistoryCard(series: $series)
                 } else {
                     OfflineCard()
                 }
@@ -113,7 +114,12 @@ struct MonitorView: View {
 }
 
 private struct MetersCard: View {
+    let show: (StatsChartSeries) -> Void
     @EnvironmentObject private var system: SystemMonitor
+
+    /// The graph that belongs to a number.
+    private static let graphs: [String: StatsChartSeries] = [
+        "GPU": .gpuLoad, "GPU clock": .gpuClock, "Video memory": .vramUsed, "RAM": .ram, "CPU": .cpu, "Power": .totalPower, "Battery": .battery]
 
     private struct Meter: Identifiable {
         var id: String
@@ -208,7 +214,14 @@ private struct MetersCard: View {
                             .font(.caption2)
                             .foregroundStyle(meter.level == "warn" ? Theme.warning : Color.secondary)
                     }
+                    .contentShape(Rectangle())
+                    .onTapGesture {
+                        guard let graph = Self.graphs[meter.id] else { return }
+                        Haptics.selection()
+                        show(graph)
+                    }
                     .accessibilityElement(children: .combine)
+                    .accessibilityHint(Self.graphs[meter.id] == nil ? "" : "Shows its graph")
                 }
             }
         }
@@ -218,9 +231,12 @@ private struct MetersCard: View {
 
 private struct HistoryCard: View {
     @EnvironmentObject private var system: SystemMonitor
-    @State private var series: StatsChartSeries = .gpuLoad
+    @Binding var series: StatsChartSeries
+    /// A second one, dashed, to see what belongs together.
+    @State private var second: StatsChartSeries?
     @State private var window = 1800
     @State private var selected: Date?
+    @State private var export: ExportedTable?
 
     private struct Point: Identifiable {
         var date: Date
@@ -229,7 +245,8 @@ private struct HistoryCard: View {
     }
 
     /// At most about 240 points: more can't be seen and slows the chart.
-    private var points: [Point] {
+    private var points: [Point] { points(of: series) }
+    private func points(of series: StatsChartSeries) -> [Point] {
         let all = system.history.compactMap { sample -> Point? in
             guard let t = sample.t, let value = series.value(for: sample) else { return nil }
             return Point(date: Date(timeIntervalSince1970: t), value: value)
@@ -259,6 +276,16 @@ private struct HistoryCard: View {
                     }
                     .foregroundStyle(Color.primary)
                 }
+                Menu {
+                    Picker("Compare with", selection: $second) {
+                        Text("Nothing").tag(StatsChartSeries?.none)
+                        ForEach(StatsChartSeries.allCases.filter { item in
+                            item != series && system.latest.map { item.value(for: $0) != nil } ?? true
+                        }) { Text($0.label).tag(StatsChartSeries?.some($0)) }
+                    }
+                    Button("Export as a table", systemImage: "tablecells") { export = ExportedTable(system.history) }
+                } label: { Image(systemName: "ellipsis.circle").frame(minWidth: 40, minHeight: 40) }
+                    .accessibilityLabel("Compare or export")
                 Spacer()
                 if let shown = marked ?? points.last {
                     VStack(alignment: .trailing, spacing: 0) {
@@ -280,6 +307,15 @@ private struct HistoryCard: View {
                     .frame(maxWidth: .infinity, minHeight: 180)
             } else {
                 chart(points, marked: marked)
+                if let second {
+                    let other = self.points(of: second)
+                    HStack(spacing: 6) {
+                        Capsule().fill(Color.secondary).frame(width: 14, height: 2)
+                        Text("\(second.label), \((selected.flatMap { date in other.min { abs($0.date.timeIntervalSince(date)) < abs($1.date.timeIntervalSince(date)) } } ?? other.last).map { second.text($0.value) } ?? "no numbers"). It has its own scale.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
                 let values = points.map(\.value)
                 HStack(alignment: .top) {
                     fact("Lowest", values.min() ?? 0)
@@ -289,6 +325,7 @@ private struct HistoryCard: View {
             }
             Picker("Time", selection: $window) {
                 Text("30 min").tag(1800)
+                Text("2 h").tag(7200)
                 Text("6 h").tag(21_600)
                 Text("24 h").tag(86_400)
             }
@@ -296,6 +333,8 @@ private struct HistoryCard: View {
         }
         .nexCard()
         .task(id: window) { await system.loadHistory(seconds: window) }
+        .onChange(of: series) { _, new in if second == new { second = nil } }
+        .sheet(item: $export) { ShareSheet(items: [$0.url]).presentationDetents([.medium, .large]) }
     }
 
     private func fact(_ title: String, _ value: Double) -> some View {
@@ -321,9 +360,22 @@ private struct HistoryCard: View {
                     .foregroundStyle(LinearGradient(
                         colors: [Theme.accent.opacity(0.28), Theme.accent.opacity(0.02)],
                         startPoint: .top, endPoint: .bottom))
-                LineMark(x: .value("Time", point.date), y: .value(series.label, point.value))
+                LineMark(x: .value("Time", point.date), y: .value(series.label, point.value), series: .value("Line", "first"))
                     .foregroundStyle(Theme.accent)
                     .lineStyle(StrokeStyle(lineWidth: 2, lineJoin: .round))
+            }
+            if let second {
+                // Scaled into the same picture: only the shape is compared.
+                let other = self.points(of: second)
+                let from = second.fixedRange?.lowerBound ?? other.map(\.value).min() ?? 0
+                let to = second.fixedRange?.upperBound ?? other.map(\.value).max() ?? 1
+                ForEach(other) { point in
+                    LineMark(x: .value("Time", point.date),
+                             y: .value(series.label, range.lowerBound + (point.value - from) / max(to - from, 0.001) * (range.upperBound - range.lowerBound)),
+                             series: .value("Line", "second"))
+                        .foregroundStyle(Color.secondary)
+                        .lineStyle(StrokeStyle(lineWidth: 1.5, dash: [4, 3]))
+                }
             }
             if let marked {
                 RuleMark(x: .value("Time", marked.date))
@@ -343,6 +395,29 @@ private struct HistoryCard: View {
         }
         .frame(height: 200)
         .accessibilityLabel("\(series.label), between \(series.text(low)) and \(series.text(high))")
+    }
+}
+
+/// The numbers of the graph as a CSV file, for Numbers or Excel.
+struct ExportedTable: Identifiable {
+    let url: URL
+    var id: String { url.path }
+
+    init?(_ samples: [SystemSample]) {
+        guard !samples.isEmpty else { return nil }
+        url = FileManager.default.temporaryDirectory.appendingPathComponent("laptop-numbers.csv")
+        guard (try? Self.text(samples).write(to: url, atomically: true, encoding: .utf8)) != nil else { return nil }
+    }
+    static func text(_ samples: [SystemSample]) -> String {
+        let columns = StatsChartSeries.allCases.filter { item in samples.contains { item.value(for: $0) != nil } }
+        let clock = ISO8601DateFormatter()
+        var lines = [(["Time"] + columns.map(\.label)).joined(separator: ",")]
+        for sample in samples {
+            guard let t = sample.t else { continue }
+            let values = columns.map { item in item.value(for: sample).map { String(format: "%.2f", $0) } ?? "" }
+            lines.append(([clock.string(from: Date(timeIntervalSince1970: t))] + values).joined(separator: ","))
+        }
+        return lines.joined(separator: "\n") + "\n"
     }
 }
 

@@ -583,8 +583,56 @@ struct BridgeClient {
                 .map(BridgeEvent.terminalDone)
         case "terminals":
             return .terminals
+        case "automation":
+            return (try? BridgeJSON.decoder.decode(AutomationEvent.self, from: data))
+                .map(BridgeEvent.automation)
         default:
             return nil // ": ping" comments and unknown events
+        }
+    }
+
+    // MARK: - 5.1
+
+    func automations() async throws -> AutomationList {
+        try await send(AutomationList.self, method: "GET", path: "/v1/automations")
+    }
+    func addAutomation(_ rule: AutomationRequest) async throws {
+        _ = try await send(AutomationReply.self, method: "POST", path: "/v1/automations", requestBody: try body(rule))
+    }
+    func setAutomation(_ id: String, enabled: Bool) async throws {
+        _ = try await send(AutomationReply.self, method: "POST", path: "/v1/automations/\(id)/toggle",
+                           requestBody: try body(["enabled": enabled]))
+    }
+    func runAutomation(_ id: String) async throws -> QuickResult {
+        try await send(QuickResult.self, method: "POST", path: "/v1/automations/\(id)/run",
+                       requestBody: try body(EmptyBody()), timeoutOverride: 120)
+    }
+    func deleteAutomation(_ id: String) async throws {
+        _ = try await send(OkResponse.self, method: "DELETE", path: "/v1/automations/\(id)")
+    }
+    func searchLogs(_ text: String) async throws -> LogSearchResult {
+        try await send(LogSearchResult.self, method: "GET", path: "/v1/logs/search?limit=300&q=\(Self.escape(text))")
+    }
+    func openOnLaptop(_ address: String) async throws -> QuickResult {
+        try await send(QuickResult.self, method: "POST", path: "/v1/open", requestBody: try body(["url": address]))
+    }
+    /// A sample every two seconds, without asking each time.
+    func systemStream() -> AsyncThrowingStream<SystemSample, Error> {
+        AsyncThrowingStream { continuation in
+            let task = Task {
+                do {
+                    guard let request = makeRequest(method: "GET", path: "/v1/system/stream", timeoutOverride: 40) else { throw BridgeError.offline }
+                    let (bytes, response) = try await session.bytes(for: request)
+                    guard let http = response as? HTTPURLResponse else { throw BridgeError.offline }
+                    if http.statusCode == 401 { throw BridgeError.unauthorized }
+                    guard (200..<300).contains(http.statusCode) else { throw BridgeError.httpStatus(http.statusCode) }
+                    for try await line in bytes.lines where line.hasPrefix("data: ") {
+                        continuation.yield(try BridgeJSON.decoder.decode(SystemSample.self, from: Data(line.utf8.dropFirst(6))))
+                    }
+                    continuation.finish()
+                } catch { continuation.finish(throwing: mapError(error)) }
+            }
+            continuation.onTermination = { _ in task.cancel() }
         }
     }
 

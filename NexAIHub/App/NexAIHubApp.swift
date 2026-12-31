@@ -2,6 +2,7 @@ import SwiftUI
 
 @main
 struct NexAIHubApp: App {
+    @UIApplicationDelegateAdaptor(AppDelegate.self) private var delegate
     @StateObject private var stores = AppStores()
     /// A `nexai://pair?url=&pin=` link waiting for the connect screen.
     @State private var pendingLink: PairLink?

@@ -10,6 +10,8 @@ struct ControlView: View {
     @EnvironmentObject private var router: AppRouter
     @State private var path: [String] = []
     @State private var editStack = false
+    @State private var asking: ServiceQuickMenu.Ask?
+    @EnvironmentObject private var toaster: Toaster
 
     var body: some View {
         NavigationStack(path: $path) {
@@ -32,6 +34,15 @@ struct ControlView: View {
                     }
                     .nexCard()
                     ClipboardCard()
+                    VStack(alignment: .leading, spacing: Spacing.sm) {
+                        CardHeader(title: "By itself")
+                        Text("When something happens on the laptop, it can react without you.")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                        Button("Automations") { router.showAutomations = true }
+                            .buttonStyle(.nexSecondary)
+                    }
+                    .nexCard()
                     PowerCard()
                     VersionsCard()
                 }
@@ -51,8 +62,25 @@ struct ControlView: View {
         .onChange(of: events.serviceStateVersion) { _, _ in
             Task { await services.refresh() }
         }
+        .confirmationDialog(asking.map { "\($0.action == "stop" ? "Stop" : "Restart") \(Format.shortName($0.service.name))?" } ?? "",
+                            isPresented: Binding(get: { asking != nil }, set: { if !$0 { asking = nil } }),
+                            titleVisibility: .visible, presenting: asking) { ask in
+            Button(ask.action == "stop" ? "Stop" : "Restart", role: .destructive) { act(ask) }
+        } message: { ask in
+            Text((ask.action == "stop" ? ask.service.stopWarning : ask.service.restartWarning) ?? "Anything using it right now is interrupted.")
+        }
         .sheet(isPresented: $editStack) {
             StackEditor().modifier(SheetLook())
+        }
+    }
+
+    private func act(_ ask: ServiceQuickMenu.Ask) {
+        Task {
+            if ask.action == "stop" {
+                guard await BiometricGate.allow("Stop \(Format.shortName(ask.service.name))") else { return }
+            }
+            let good = await services.perform(id: ask.service.id, action: ask.action)
+            if !good { toaster.show(services.failure(of: ask.service.id), failed: true) }
         }
     }
 
@@ -65,6 +93,8 @@ struct ControlView: View {
     private var servicesCard: some View {
         VStack(alignment: .leading, spacing: Spacing.xs) {
             CardHeader(title: "Services") {
+                Button { router.showLogSearch = true } label: { Image(systemName: "doc.text.magnifyingglass").frame(minWidth: 36, minHeight: 36) }
+                    .accessibilityLabel("Search all logs")
                 Button("Edit start list") { editStack = true }
                     .font(.subheadline)
             }
@@ -78,10 +108,41 @@ struct ControlView: View {
             ForEach(services.services) { service in
                 NavigationLink(value: service.id) { ServiceRow(service: service) }
                     .buttonStyle(.plain)
+                    .contextMenu { ServiceQuickMenu(service: service, confirm: { asking = $0 }) }
                 if service.id != services.services.last?.id { Divider() }
             }
         }
         .nexCard()
+    }
+}
+
+/// Start, stop and restart right from the list, by holding a service.
+private struct ServiceQuickMenu: View {
+    struct Ask { var service: ServiceInfo; var action: String }
+    let service: ServiceInfo
+    let confirm: (Ask) -> Void
+    @EnvironmentObject private var services: ServiceStore
+    @EnvironmentObject private var toaster: Toaster
+
+    var body: some View {
+        let actions = service.actions ?? []
+        if actions.contains("start"), !service.running {
+            Button("Start", systemImage: "play") {
+                Task {
+                    let good = await services.perform(id: service.id, action: "start")
+                    if !good { toaster.show(services.failure(of: service.id), failed: true) }
+                }
+            }
+        }
+        if service.running, actions.contains("restart") {
+            Button("Restart", systemImage: "arrow.clockwise") { confirm(Ask(service: service, action: "restart")) }
+        }
+        if service.running, actions.contains("stop") {
+            Button("Stop", systemImage: "stop", role: .destructive) { confirm(Ask(service: service, action: "stop")) }
+        }
+        if let port = service.port {
+            Button("Copy the address", systemImage: "link") { UIPasteboard.general.string = "http://127.0.0.1:\(port)" }
+        }
     }
 }
 
@@ -134,6 +195,7 @@ struct ServiceScreen: View {
     let serviceID: String
     @EnvironmentObject private var services: ServiceStore
     @EnvironmentObject private var toaster: Toaster
+    @EnvironmentObject private var terminal: TerminalStore
     @State private var confirming: String?
 
     private var service: ServiceInfo? {
@@ -185,6 +247,9 @@ struct ServiceScreen: View {
     private var name: String { service.map { Format.shortName($0.name) } ?? "it" }
 
     private func warning(_ action: String) -> String {
+        if serviceID == "bridge", !terminal.terminals.isEmpty {
+            return "Your \(terminal.terminals.count == 1 ? "open terminal ends" : "\(terminal.terminals.count) open terminals end") with it, and what is running in them."
+        }
         let own = action == "stop" ? service?.stopWarning : service?.restartWarning
         if let own, !own.isEmpty { return own }
         return "Anything using it right now is interrupted."
@@ -307,22 +372,27 @@ struct LogScreen: View {
     @State private var search = ""
     @State private var live = true
     @State private var error: String?
+    @State private var onlyErrors = false
+    @AppStorage("log.size") private var size = 11.0
+    @AppStorage("log.wrap") private var wrap = true
+    @EnvironmentObject private var router: AppRouter
 
     private var shown: [String] {
         let needle = search.trimmingCharacters(in: .whitespaces)
-        return needle.isEmpty ? lines
-            : lines.filter { $0.localizedCaseInsensitiveContains(needle) }
+        return lines.filter { (needle.isEmpty || $0.localizedCaseInsensitiveContains(needle)) && (!onlyErrors || isError($0)) }
     }
 
     var body: some View {
         ScrollViewReader { proxy in
-            ScrollView {
+            ScrollView(wrap ? .vertical : [.vertical, .horizontal]) {
                 LazyVStack(alignment: .leading, spacing: 2) {
                     ForEach(Array(shown.enumerated()), id: \.offset) { _, line in
                         Text(line.isEmpty ? " " : line)
-                            .font(.caption2.monospaced())
+                            .font(.system(size: size, design: .monospaced))
                             .foregroundStyle(isError(line) ? Theme.danger : Color.primary)
-                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .lineLimit(wrap ? nil : 1)
+                            .fixedSize(horizontal: !wrap, vertical: false)
+                            .frame(maxWidth: wrap ? .infinity : nil, alignment: .leading)
                             .textSelection(.enabled)
                     }
                     Color.clear.frame(height: 1).id("end")
@@ -355,7 +425,14 @@ struct LogScreen: View {
                 Button { live.toggle() } label: {
                     Label(live ? "Pause" : "Follow", systemImage: live ? "pause" : "play")
                 }
-                ShareLink(item: shown.joined(separator: "\n"))
+                Menu {
+                    Toggle("Only errors", systemImage: "exclamationmark.triangle", isOn: $onlyErrors)
+                    Toggle("Break long lines", systemImage: "text.justify.left", isOn: $wrap)
+                    Button("Larger", systemImage: "plus.magnifyingglass") { size = min(size + 1, 20) }
+                    Button("Smaller", systemImage: "minus.magnifyingglass") { size = max(size - 1, 7) }
+                    Button("Explain with the model", systemImage: "bubble.left.and.text.bubble.right", action: explain).disabled(shown.isEmpty)
+                    ShareLink(item: shown.joined(separator: "\n"))
+                } label: { Label("More", systemImage: "ellipsis.circle") }
             }
         }
         .task(id: live) {
@@ -364,6 +441,15 @@ struct LogScreen: View {
                 try? await Task.sleep(nanoseconds: 2_000_000_000)
             } while live && !Task.isCancelled
         }
+    }
+
+    /// The lines around the errors, or the end of the log.
+    private func explain() {
+        let wrong = lines.indices.filter { isError(lines[$0]) }
+        let picked = wrong.isEmpty ? Array(lines.suffix(80))
+            : Set(wrong.suffix(12).flatMap { max(0, $0 - 3)...min(lines.count - 1, $0 + 3) }).sorted().map { lines[$0] }
+        AskNexRequestStore.shared.submit(prompt: "This is from the log of \(serviceName) on my laptop:\n\n```\n\(String(picked.joined(separator: "\n").suffix(12_000)))\n```\n\nIs something wrong, and what should I do?", sendNow: false)
+        router.tab = .chat
     }
 
     private func isError(_ line: String) -> Bool {
@@ -471,6 +557,8 @@ private struct QuickControlsCard: View {
     ]
 
     private var available: Bool { laptop.status?.desktop ?? true }
+    @State private var askLink = false
+    @State private var link = ""
 
     var body: some View {
         VStack(alignment: .leading, spacing: Spacing.sm) {
@@ -489,11 +577,28 @@ private struct QuickControlsCard: View {
                 }
             }
             .disabled(!available)
+            HStack(spacing: Spacing.xs) {
+                Button { run("ring") } label: { Label("Let it ring", systemImage: "bell.and.waves.left.and.right") }.buttonStyle(.nexSecondary)
+                Button {
+                    link = UIPasteboard.general.hasURLs ? UIPasteboard.general.url?.absoluteString ?? "" : ""
+                    askLink = true
+                } label: { Label("Open a link", systemImage: "safari") }.buttonStyle(.nexSecondary)
+            }
+            .disabled(!available)
             if !available {
                 Notice(level: "info", text: "The bridge was started before you logged in, so it can't reach the desktop. Log in and double-click Start Everything.bat to use these.")
             }
         }
         .nexCard()
+        .alert("Open on the laptop", isPresented: $askLink) {
+            TextField("https://", text: $link).keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
+            Button("Open") {
+                let typed = link.trimmingCharacters(in: .whitespaces)
+                let address = typed.contains("://") ? typed : "https://" + typed
+                Task { do { try await laptop.open(address); toaster.show("Opened on the laptop") } catch { toaster.show(error) } }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: { Text("It opens in the laptop's own browser.") }
     }
 
     private func run(_ action: String) {
@@ -502,6 +607,7 @@ private struct QuickControlsCard: View {
             do {
                 try await laptop.quick(action)
                 if action == "lock" { toaster.show("Laptop locked") }
+                if action == "ring" { toaster.show("It is ringing") }
             } catch {
                 toaster.show(error)
             }
@@ -572,10 +678,15 @@ private struct PowerCard: View {
     @EnvironmentObject private var toaster: Toaster
     @State private var info: PowerInfo?
     @State private var confirming: String?
-    /// When a restart or shutdown goes off; the card offers to stop it.
-    @State private var pending: Date?
+    /// 0 = now (restart and shutdown wait 20 seconds even then).
+    @State private var minutes = 0
 
-    private let delay = 20
+    private let grace = 20
+    private var delay: Int { minutes == 0 ? grace : minutes * 60 }
+    /// What the laptop itself says is planned, also from another device.
+    private var pending: PendingPower? {
+        info?.pending.flatMap { $0.at > Date().timeIntervalSince1970 ? $0 : nil }
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: Spacing.sm) {
@@ -590,9 +701,19 @@ private struct PowerCard: View {
                                  set: { value in Task { await keepAwake.set(enabled: value) } })) {
                 Text("Stay awake while I'm connected")
             }
-            if pending != nil {
+            if let pending {
+                HStack {
+                    Text("\(planned(pending.action)) in ").font(.subheadline)
+                        + Text(Date(timeIntervalSince1970: pending.at), style: .timer).font(.subheadline.monospacedDigit())
+                    Spacer()
+                }
                 Button("Cancel it", action: cancel).buttonStyle(.nexPrimary)
             }
+            Picker("When", selection: $minutes) {
+                Text("Now").tag(0)
+                ForEach([10, 30, 60, 120, 240, 480], id: \.self) { Text($0 < 60 ? "In \($0) minutes" : "In \($0 / 60) \($0 == 60 ? "hour" : "hours")").tag($0) }
+            }
+            .font(.subheadline)
             HStack(spacing: Spacing.sm) {
                 Button("Sleep") { confirming = "sleep" }.buttonStyle(.nexSecondary)
                 Button("Restart") { confirming = "restart" }.buttonStyle(.nexSecondary)
@@ -603,7 +724,10 @@ private struct PowerCard: View {
         .nexCard()
         .task {
             await keepAwake.refresh()
-            info = try? await connection.call { try await $0.power() }
+            while !Task.isCancelled {
+                if let fresh = try? await connection.call({ try await $0.power() }) { info = fresh }
+                try? await Task.sleep(nanoseconds: 15_000_000_000)
+            }
         }
         .confirmationDialog(title, isPresented: Binding(
             get: { confirming != nil }, set: { if !$0 { confirming = nil } }),
@@ -612,6 +736,17 @@ private struct PowerCard: View {
             } message: { action in
                 Text(explain(action))
             }
+    }
+
+    private func planned(_ action: String) -> String {
+        switch action {
+        case "sleep": "Sleeps"
+        case "restart": "Restarts"
+        default: "Shuts down"
+        }
+    }
+    private var wait: String {
+        minutes == 0 ? "\(grace) seconds" : minutes < 60 ? "\(minutes) minutes" : minutes == 60 ? "an hour" : "\(minutes / 60) hours"
     }
 
     private var title: String { confirming.map { "\(verb($0)) the laptop?" } ?? "" }
@@ -627,14 +762,14 @@ private struct PowerCard: View {
     private func explain(_ action: String) -> String {
         switch action {
         case "sleep":
-            return (info?.sleepNote ?? "You can't wake the laptop from the phone.")
+            return (minutes == 0 ? "" : "It goes to sleep in \(wait). ") + (info?.sleepNote ?? "You can't wake the laptop from the phone.")
         case "restart":
             let early = laptop.status?.startup?.taskInstalled == true
-            return "It restarts in \(delay) seconds. " + (early
+            return "It restarts in \(wait). " + (early
                 ? "The bridge comes back before login, so you can start everything from here."
                 : "It then waits at the login screen, and you can't reach it until someone logs in.")
         default:
-            return "It shuts down in \(delay) seconds and needs its power button to come back."
+            return "It shuts down in \(wait) and needs its power button to come back."
         }
     }
 
@@ -642,17 +777,10 @@ private struct PowerCard: View {
         Task {
             guard await BiometricGate.allow("\(verb(action)) the laptop") else { return }
             do {
-                let seconds = delay
-                let result = try await connection.call {
-                    try await $0.powerAction(action: action,
-                                             delayS: action == "sleep" ? nil : seconds)
-                }
+                let seconds = action == "sleep" && minutes == 0 ? nil : delay
+                let result = try await connection.call { try await $0.powerAction(action: action, delayS: seconds) }
                 toaster.show(result.message ?? verb(action), failed: !result.ok)
-                guard result.ok, action != "sleep" else { return }
-                let when = Date().addingTimeInterval(Double(seconds))
-                pending = when
-                try? await Task.sleep(nanoseconds: UInt64(seconds) * 1_000_000_000)
-                if pending == when { pending = nil }
+                info = try? await connection.call { try await $0.power() }
             } catch {
                 toaster.show(error)
             }
@@ -663,7 +791,7 @@ private struct PowerCard: View {
         Task {
             do {
                 let result = try await connection.call { try await $0.powerCancel() }
-                pending = nil
+                info = try? await connection.call { try await $0.power() }
                 toaster.show(result.message ?? "Cancelled", failed: !result.ok)
             } catch {
                 toaster.show(error)

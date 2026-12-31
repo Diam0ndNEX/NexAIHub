@@ -178,6 +178,13 @@ final class EventsStore: ObservableObject {
                 NotificationService.notify(title: "Watchdog restart",
                                            body: event.message)
             }
+        case .automation(let event):
+            streamUp = true
+            record(event.message)
+            if settings.alertsWatchdog {
+                NotificationService.requestAuthorizationIfNeeded()
+                NotificationService.notify(title: event.ok ? "Automation" : "Automation failed", body: event.message)
+            }
         case .terminals:
             streamUp = true
             terminalVersion += 1

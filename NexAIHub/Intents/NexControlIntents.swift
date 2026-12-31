@@ -298,3 +298,39 @@ struct LockLaptopIntent: AppIntent {
 
 // The App Shortcuts themselves live in NexShortcuts (AskNexIntent.swift):
 // only one AppShortcutsProvider conformance is allowed per app.
+// MARK: - Terminals (5.1)
+
+/// Opens the app with a fresh terminal.
+struct OpenTerminalIntent: AppIntent {
+    static var title: LocalizedStringResource = "New terminal"
+    static var description = IntentDescription("Opens NexCore with a new terminal on your laptop.")
+    static var openAppWhenRun = true
+
+    @MainActor
+    func perform() async throws -> some IntentResult {
+        QuickActions.shared.pending = "terminal"
+        return .result()
+    }
+}
+
+/// Starts a command in a terminal of its own. It goes on without the phone,
+/// and NexCore tells when it is done.
+struct RunInTerminalIntent: AppIntent {
+    static var title: LocalizedStringResource = "Run in a terminal"
+    static var description = IntentDescription("Starts a command in a new terminal on your laptop. It keeps running there.")
+
+    @Parameter(title: "Command") var command: String
+    @Parameter(title: "Folder") var folder: String?
+
+    func perform() async throws -> some IntentResult & ProvidesDialog {
+        guard let client = await NexBridgeAccess.makeClient() else {
+            return .result(dialog: "The laptop did not answer. Check that the bridge is running.")
+        }
+        do {
+            let terminal = try await client.openTerminal(TerminalOpenRequest(cwd: folder, command: command, cols: 100, rows: 30))
+            return .result(dialog: intentDialog("It runs in \(terminal.shellName)."))
+        } catch {
+            return .result(dialog: intentDialog(error.localizedDescription))
+        }
+    }
+}

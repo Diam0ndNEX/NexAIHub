@@ -171,10 +171,11 @@ struct ProcessesView: View {
     @State private var response: ProcessesResponse?
     @State private var error: String?
     @State private var byCPU = false
+    @State private var search = ""
     @State private var target: ProcessEntry?
 
     private var processes: [ProcessEntry] {
-        let all = response?.processes ?? []
+        let all = (response?.processes ?? []).filter { search.isEmpty || $0.name.localizedCaseInsensitiveContains(search) || "\($0.pid)" == search }
         return byCPU ? all.sorted { $0.cpuPct > $1.cpuPct } : all
     }
 
@@ -233,6 +234,8 @@ struct ProcessesView: View {
             .overlay {
                 if response == nil && error == nil { ProgressView("Asking Windows") }
             }
+            .searchable(text: $search, prompt: "Name or number")
+            .autocorrectionDisabled()
             .navigationTitle("Processes")
             .navigationBarTitleDisplayMode(.inline)
             .refreshable { await load() }
@@ -259,7 +262,7 @@ struct ProcessesView: View {
 
     private func load() async {
         do {
-            response = try await connection.call { try await $0.processes(limit: 30) }
+            response = try await connection.call { try await $0.processes(limit: 50) }
             error = nil
         } catch is CancellationError {
         } catch {

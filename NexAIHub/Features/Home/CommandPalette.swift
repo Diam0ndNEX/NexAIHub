@@ -51,6 +51,10 @@ struct CommandPalette: View {
                  keywords: "task manager kill memory") { open { router.showProcesses = true } },
             Item(id: "files", title: "Files on the laptop", group: "Laptop", icon: "folder",
                  keywords: "download documents hermes projects") { open { router.showLaptopFiles = true } },
+            Item(id: "automations", title: "Automations", group: "Laptop", icon: "bolt.badge.clock",
+                 keywords: "when then rule push shutdown") { open { router.showAutomations = true } },
+            Item(id: "logs", title: "Search all logs", group: "Laptop", icon: "doc.text.magnifyingglass",
+                 keywords: "error find") { open { router.showLogSearch = true } },
             Item(id: "newchat", title: "New chat", group: "Go to", icon: "square.and.pencil") {
                 open {
                     router.tab = .chat

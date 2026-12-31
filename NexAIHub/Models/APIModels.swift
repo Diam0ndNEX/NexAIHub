@@ -84,6 +84,8 @@ struct StatusInfo: Codable, Hashable {
     var issues: [String]?
     // M19: the free terminal is off unless the owner turned it on.
     var terminalEnabled: Bool?
+    /// 5.1: how many terminals have a command running.
+    var terminalsBusy: Int?
     // M21 bug 1: creating/editing saved commands needs the terminal
     // switch or commands_editable (both laptop-side, default off).
     var commandsEditable: Bool?
@@ -528,6 +530,12 @@ struct PowerInfo: Codable, Hashable {
     /// the phone cannot wake it, and whether Windows might hibernate
     /// instead. Shown in the confirmation before it happens.
     var sleepNote: String?
+    /// 5.1: what waits for its time.
+    var pending: PendingPower?
+}
+struct PendingPower: Codable, Hashable {
+    var action: String
+    var at: Double
 }
 
 struct PowerRequest: Encodable {
@@ -664,6 +672,8 @@ enum BridgeEvent: Equatable {
     case terminalDone(TerminalDoneEvent)
     /// 5.1: a terminal was opened, closed or has ended.
     case terminals
+    /// 5.1: an automation ran.
+    case automation(AutomationEvent)
 }
 
 // MARK: - 5.1 terminals
@@ -750,6 +760,11 @@ struct TerminalChangeRequest: Encodable {
     var name: String?
     var color: String?
     var notify: Bool?
+}
+struct AutomationEvent: Codable, Hashable {
+    var id: String?
+    var ok: Bool
+    var message: String
 }
 struct TerminalDoneEvent: Codable, Hashable {
     var id: String

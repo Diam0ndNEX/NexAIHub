@@ -202,7 +202,37 @@ private struct LookSettings: View {
                 Toggle("Vibration", isOn: $settings.hapticsEnabled)
             }
             .listRowBackground(Theme.surface)
+            Section {
+                NavigationLink("Cards on Home") { HomeCardsEditor() }
+            }
+            .listRowBackground(Theme.surface)
         }
+    }
+}
+
+private struct HomeCardsEditor: View {
+    @EnvironmentObject private var settings: SettingsStore
+
+    var body: some View {
+        List {
+            Section("Shown, in this order") {
+                ForEach(settings.homeCards) { Text($0.title) }
+                    .onMove { settings.homeCards.move(fromOffsets: $0, toOffset: $1) }
+                    .onDelete { settings.homeCards.remove(atOffsets: $0) }
+            }
+            .listRowBackground(Theme.surface)
+            let hidden = HomeCard.allCases.filter { !settings.homeCards.contains($0) }
+            if !hidden.isEmpty {
+                Section("Hidden") {
+                    ForEach(hidden) { card in
+                        Button { settings.homeCards.append(card) } label: { Label(card.title, systemImage: "plus.circle.fill") }
+                    }
+                }
+                .listRowBackground(Theme.surface)
+            }
+        }
+        .environment(\.editMode, .constant(.active))
+        .modifier(SettingsLook(title: "Cards on Home"))
     }
 }
 

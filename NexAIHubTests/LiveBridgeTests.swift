@@ -58,6 +58,12 @@ final class LiveBridgeTests: XCTestCase {
         _ = try await client.jobs()
         _ = try await client.stack()
         _ = try await client.timeline()
+        XCTAssertGreaterThan(try await client.automations().when.count, 5)
+        _ = try await client.searchLogs("a")
+        for try await sample in client.systemStream() {
+            XCTAssertNotNil(sample.t)
+            break
+        }
         let usage = try await client.usage()
         XCTAssertEqual(usage.days.count, 14)
         let checkup = try await client.checkup()
@@ -188,6 +194,18 @@ final class LiveBridgeTests: XCTestCase {
         store.hide()
     }
 
+    func testAutomations() async throws {
+        let rule = AutomationRequest(name: "Test", when: "terminal_done", then: "notify", message: "Done")
+        try await client.addAutomation(rule)
+        let made = try XCTUnwrap(try await client.automations().automations.last)
+        XCTAssertEqual(made.when, "terminal_done")
+        try await client.setAutomation(made.id, enabled: false)
+        XCTAssertEqual(try await client.automations().automations.last?.enabled, false)
+        try await draw(AnyView(AutomationsView()), named: "automations-one", size: CGSize(width: 402, height: 874), dark: true, router: AppRouter())
+        try await client.deleteAutomation(made.id)
+        XCTAssertTrue(try await client.automations().automations.isEmpty)
+    }
+
     func testStartAndStopEverything() async throws {
         let laptop = stores.laptop
         try await laptop.run("start")
@@ -238,6 +256,7 @@ final class LiveBridgeTests: XCTestCase {
             ("chat", AnyView(ChatListView())), ("settings", AnyView(SettingsView())),
             ("search", AnyView(CommandPalette())), ("checkup", AnyView(CheckupView())),
             ("laptop-files", AnyView(LaptopFilesView())),
+            ("automations", AnyView(AutomationsView())), ("log-search", AnyView(LogSearchView())),
             ("speedtest", AnyView(SpeedTestView())), ("processes", AnyView(ProcessesView())),
             ("timeline", AnyView(NavigationStack { TimelineScreen() })),
             ("connect", AnyView(ConnectView(prefill: nil, onDone: nil))),

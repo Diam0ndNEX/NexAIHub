@@ -118,6 +118,14 @@ struct NexShortcuts: AppShortcutsProvider {
                 "\(.applicationName) run command"
             ],
             shortTitle: "Run command",
-            systemImageName: "terminal")
+            systemImageName: "terminal"),
+        AppShortcut(
+            intent: OpenTerminalIntent(),
+            phrases: [
+                "New terminal in \(.applicationName)",
+                "Open a terminal with \(.applicationName)"
+            ],
+            shortTitle: "New terminal",
+            systemImageName: "plus.rectangle")
     ]
 }

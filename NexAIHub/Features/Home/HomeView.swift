@@ -10,6 +10,7 @@ struct HomeView: View {
     @EnvironmentObject private var commands: CommandStore
     @EnvironmentObject private var events: EventsStore
     @EnvironmentObject private var settings: SettingsStore
+    @EnvironmentObject private var terminal: TerminalStore
 
     var body: some View {
         NavigationStack {
@@ -24,10 +25,15 @@ struct HomeView: View {
                 if connection.linkState.isConnected {
                     if laptop.bridgeTooOld { oldBridge }
                     UpdatesHomeCard()
-                    if !laptop.problems.isEmpty { ProblemsCard() }
-                    if !settings.pinnedCommands.isEmpty { PinnedCommandsCard() }
                 }
-                RecentCard()
+                ForEach(settings.homeCards) { card in
+                    switch card {
+                    case .problems: if connection.linkState.isConnected, !laptop.problems.isEmpty { ProblemsCard() }
+                    case .terminals: if connection.linkState.isConnected { TerminalsCard() }
+                    case .pinned: if connection.linkState.isConnected, !settings.pinnedCommands.isEmpty { PinnedCommandsCard() }
+                    case .recent: RecentCard()
+                    }
+                }
             }
             .navigationTitle(connection.activeConnection?.name ?? "NexCore")
             .modifier(RootToolbar())
@@ -44,6 +50,7 @@ struct HomeView: View {
             Task {
                 await laptop.refreshStack()
                 if commands.commands.isEmpty { await commands.refresh() }
+                if laptop.status?.terminalEnabled == true { await terminal.refresh() }
             }
         }
         .onDisappear {
@@ -458,6 +465,46 @@ private struct ProblemsCard: View {
     }
 }
 
+/// What runs in the terminals right now, one tap away.
+private struct TerminalsCard: View {
+    @EnvironmentObject private var terminal: TerminalStore
+    @EnvironmentObject private var events: EventsStore
+    @EnvironmentObject private var router: AppRouter
+
+    var body: some View {
+        if !terminal.terminals.isEmpty {
+            VStack(alignment: .leading, spacing: Spacing.sm) {
+                CardHeader(title: "Terminals")
+                ForEach(terminal.terminals.prefix(4)) { info in
+                    Button {
+                        terminal.selectedID = info.id
+                        router.tab = .run
+                        router.terminalDraft = ""
+                    } label: {
+                        HStack(spacing: Spacing.xs) {
+                            TerminalStateIcon(info: info, news: terminal.hasNews(info)).frame(width: 16)
+                            Text(info.label).font(.subheadline.weight(.medium)).lineLimit(1)
+                            Spacer(minLength: Spacing.xs)
+                            Text(detail(info)).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                        }
+                        .frame(minHeight: 32)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .nexCard()
+            .onChange(of: events.terminalVersion) { _, _ in Task { await terminal.refresh() } }
+        }
+    }
+    private func detail(_ info: TerminalInfo) -> String {
+        if !info.running { return "ended" }
+        if let progress = info.progress, progress.state == 1 { return "\(progress.percent) %" }
+        if info.busy { return "running for \(TerminalSaved.took(info.commandS ?? 0))" }
+        return "ready"
+    }
+}
+
 private struct PinnedCommandsCard: View {
     @EnvironmentObject private var commands: CommandStore
     @EnvironmentObject private var settings: SettingsStore
@@ -529,9 +576,12 @@ struct TimelineScreen: View {
     @EnvironmentObject private var toaster: Toaster
     @State private var onlyProblems = false
     @State private var confirmClear = false
+    @State private var search = ""
 
     private var days: [(day: Date, events: [TimelineEvent])] {
-        let shown = laptop.timeline.filter { !onlyProblems || ["warn", "bad"].contains($0.level) }
+        let shown = laptop.timeline.filter {
+            (!onlyProblems || ["warn", "bad"].contains($0.level)) && (search.isEmpty || $0.text.localizedCaseInsensitiveContains(search))
+        }
         let groups = Dictionary(grouping: shown) {
             Calendar.current.startOfDay(for: Date(timeIntervalSince1970: $0.t))
         }
@@ -568,8 +618,11 @@ struct TimelineScreen: View {
             }
         }
         .navigationTitle("Timeline")
+        .searchable(text: $search)
         .refreshable { await laptop.refreshTimeline() }
         .toolbar {
+            ShareLink(item: days.flatMap(\.events).map { "\(Date(timeIntervalSince1970: $0.t).formatted(date: .numeric, time: .shortened))  \($0.text)" }.joined(separator: "\n"))
+                .disabled(days.isEmpty)
             Button("Clear") { confirmClear = true }
                 .disabled(laptop.timeline.isEmpty)
         }
@@ -644,6 +697,10 @@ struct CheckupView: View {
             .refreshable { await laptop.refreshChecks() }
             .task { await laptop.refreshChecks() }
             .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    ShareLink(item: (laptop.checks ?? []).map { "[\($0.level)] \($0.title)\($0.detail.isEmpty ? "" : ": \($0.detail)")" }.joined(separator: "\n"))
+                        .disabled(laptop.checks == nil)
+                }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done") { dismiss() }
                 }
