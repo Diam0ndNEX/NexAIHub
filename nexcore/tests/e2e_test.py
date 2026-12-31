@@ -2,7 +2,7 @@
 
     python nexcore/tests/e2e_test.py
 """
-import gzip, json, os, shutil, signal, socket, subprocess, sys, tempfile, threading, time, urllib.error, urllib.parse, urllib.request
+import gzip, json, os, re, shutil, signal, socket, subprocess, sys, tempfile, threading, time, urllib.error, urllib.parse, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -122,7 +122,9 @@ def consoles(call, raw, base, data):
         t.type("grün\r")
         check(shell + ": a question can be answered, also with umlauts", t.wait(lambda t: "Hi-grün" in t.text), t.tail())
         t.type("Write-Host 'colour' -ForegroundColor Red\r" if power else "printf '\\033[31mcolour\\033[0m\\n'\r")
-        check(shell + ": colours arrive", t.wait(lambda t: any(c + "colour" in t.text for c in ("\x1b[31m", "\x1b[91m", "\x1b[31;1m"))), t.tail())
+        # The word itself in red, not the line one typed with its own colours.
+        red = lambda t: re.search(r"\x1b\[(?:\d+;)*[39]1(?:;\d+)*m(?:\x1b\[[\d;?]*[A-Za-z])*colour", t.text)
+        check(shell + ": colours arrive", t.wait(red), [repr(t.text[max(0, m.start() - 40):m.end() + 10]) for m in re.finditer("colour", t.text)])
         t.type((sys.executable if not power else "& '%s'" % sys.executable) + " -c \"import sys,shutil;print('tty',sys.stdin.isatty(),sys.stdout.isatty(),shutil.get_terminal_size().columns)\"\r")
         check(shell + ": programs see a real console", t.wait(lambda t: "tty True True 90" in t.text), t.tail())
         call("POST", "/v1/terminals/%s/resize" % t.id, {"cols": 120, "rows": 30})

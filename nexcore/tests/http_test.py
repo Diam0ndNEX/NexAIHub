@@ -897,6 +897,9 @@ def main() -> int:
                   status_code == 200 and dry.get("dry_run") is True
                   and dry.get("command") == "shutdown /r /t 5"),
               str(dry)[:200])
+        check("power: nothing is planned", "pending" in pwr and pwr["pending"] is None and pwr["longest_delay_s"] == 86400, str(pwr)[:200])
+        check("power: a delay of hours", os.name != "nt" or call("POST", "/v1/power", token, {"action": "shutdown", "delay_s": 7200, "dry_run": True})[1].get("command") == "shutdown /s /t 7200")
+        check("open: only web pages", [call("POST", "/v1/open", token, {"url": u})[0] for u in ("file:///C:/x.exe", "calc.exe", "https://a b", "")] == [400] * 4)
         status_code, badp = call("POST", "/v1/power", token,
                                  {"action": "explode"})
         check("unknown power action -> 400", status_code == 400)

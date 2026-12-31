@@ -195,6 +195,7 @@ mod imp {
     }
     pub fn screen_off() {}
     pub fn press(_key: u8, _times: u32) {}
+    pub fn beep(_tone: u32, _ms: u32) {}
     pub fn clipboard() -> Option<String> {
         None
     }
@@ -471,6 +472,9 @@ mod imp {
         // Broadcast, WM_SYSCOMMAND, SC_MONITORPOWER, 2 = off. Posted, so a
         // hung window can't block the bridge.
         unsafe { PostMessageW(0xFFFF as HWND, 0x0112, 0xF170, 2) };
+    }
+    pub fn beep(tone: u32, ms: u32) {
+        unsafe { windows_sys::Win32::System::Diagnostics::Debug::Beep(tone, ms) };
     }
     pub fn press(key: u8, times: u32) {
         for _ in 0..times {

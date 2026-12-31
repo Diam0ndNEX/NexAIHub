@@ -306,9 +306,10 @@ impl Bridge {
                     if flag(&r, "ok") { Ok(format!("{action} {id}")) } else { Err(format!("{action} {id} did not work")) }
                 }
                 Some("stop_everything") => self.control.everything(false).map(|_| "stopping everything".into()),
-                Some("sleep") => {
-                    let r = laptop::power("sleep", 0, false);
-                    if flag(&r, "ok") { Ok("going to sleep".into()) } else { Err(txt(&r, "message")) }
+                Some(what @ ("sleep" | "shutdown")) => {
+                    // A minute to say no to it.
+                    let r = laptop::power(what, if what == "sleep" { 0 } else { 60 }, false);
+                    if flag(&r, "ok") { Ok(if what == "sleep" { "going to sleep" } else { "shutting down in a minute" }.into()) } else { Err(txt(&r, "message")) }
                 }
                 _ => Ok(Some(txt(rule, "message")).filter(|m| !m.is_empty()).unwrap_or("it happened".into())),
             }
@@ -1010,7 +1011,7 @@ impl Bridge {
             (_, ["terminals", more @ ..]) => self.terminal_route(req, more),
 
             // the laptop
-            ("GET", ["power"]) => ok(json!({"system_uptime_s": os::uptime(), "supported": os::WINDOWS, "actions": ["sleep", "restart", "shutdown"], "sleep_note": laptop::sleep_note()})),
+            ("GET", ["power"]) => ok(json!({"system_uptime_s": os::uptime(), "supported": os::WINDOWS, "actions": ["sleep", "restart", "shutdown"], "sleep_note": laptop::sleep_note(), "pending": laptop::pending(), "longest_delay_s": laptop::LONGEST_S})),
             ("POST", ["power"]) => {
                 let body = req.json()?;
                 let action = txt(&body, "action").to_lowercase();
@@ -1033,6 +1034,7 @@ impl Bridge {
                 let body = req.json()?;
                 laptop::quick(&txt(&body, "action"), flag(&body, "dry_run")).map_err(bad).and_then(ok)
             }
+            ("POST", ["open"]) => laptop::open_link(&txt(&req.json()?, "url")).map_err(bad).and_then(ok),
             ("GET", ["clipboard"]) => ok(laptop::clipboard()),
             ("POST", ["clipboard"]) => {
                 let body = req.json()?;

@@ -21,6 +21,8 @@ pub const WHEN: &[(&str, &str, bool)] = &[
     ("gpu_hot", "the GPU is hot", false),
     ("ram_low", "RAM is low", false),
     ("disk_low", "the disk is nearly full", false),
+    ("terminal_done", "a long command in a terminal is done", false),
+    ("terminal_failed", "a long command in a terminal fails", false),
 ];
 pub const THEN: &[(&str, &str)] = &[
     ("command", "run a saved command"),
@@ -28,6 +30,7 @@ pub const THEN: &[(&str, &str)] = &[
     ("stop_everything", "stop everything"),
     ("notify", "send a push"),
     ("sleep", "put the laptop to sleep"),
+    ("shutdown", "shut the laptop down (after a minute)"),
 ];
 /// Which rule names fit a live event, and the service it is about.
 pub fn meaning(event: &str, p: &J) -> Option<(&'static str, String)> {
@@ -42,6 +45,8 @@ pub fn meaning(event: &str, p: &J) -> Option<(&'static str, String)> {
         ("alert", _, Some("temperature")) => ("gpu_hot", id),
         ("alert", _, Some("disk")) => ("disk_low", id),
         ("ram_low", ..) => ("ram_low", id),
+        // Not the id of the terminal: a rule is for all of them.
+        ("terminal_done", ..) => (if p["exit_code"] == 0 { "terminal_done" } else { "terminal_failed" }, String::new()),
         _ => return None,
     })
 }

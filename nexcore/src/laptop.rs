@@ -33,8 +33,21 @@ pub fn sleep_note() -> String {
         parts.join(" ")
     }).clone()
 }
+/// What waits for its time: (action, when, number of this order).
+static PENDING: Mutex<(Option<(String, f64)>, u64)> = Mutex::new((None, 0));
+pub const LONGEST_S: i64 = 24 * 3600;
+pub fn pending() -> J {
+    match &PENDING.lck().0 {
+        Some((action, at)) if *at > now() - 5.0 => json!({"action": action, "at": at}),
+        _ => J::Null,
+    }
+}
+fn span(seconds: i64) -> String {
+    if seconds < 120 { format!("{seconds} s") } else if seconds < 7200 { format!("{} min", seconds / 60) } else { format!("{} h {} min", seconds / 3600, seconds / 60 % 60) }
+}
 pub fn power(action: &str, delay: i64, dry: bool) -> J {
-    let delay = delay.clamp(0, 600).to_string();
+    let seconds = delay.clamp(0, LONGEST_S);
+    let delay = seconds.to_string();
     let line: Vec<&str> = match action {
         "sleep" => vec!["rundll32.exe", "powrprof.dll,SetSuspendState", "0,1,0"],
         "restart" => vec!["shutdown", "/r", "/t", &delay],
@@ -48,38 +61,68 @@ pub fn power(action: &str, delay: i64, dry: bool) -> J {
     };
     if !os::WINDOWS {
         say(false, "power actions are Windows-only".into());
-    } else if dry {
+        return result;
+    }
+    if dry {
         say(true, "dry run — nothing was executed".into());
         result["dry_run"] = json!(true);
         result["command"] = json!(line.join(" "));
-    } else if action == "sleep" {
-        say(true, format!("going to sleep — {}", sleep_note()));
+        return result;
+    }
+    // Whatever was ordered before does not count any more.
+    let (before, order) = {
+        let mut p = PENDING.lck();
+        p.1 += 1;
+        (p.0.take(), p.1)
+    };
+    let plan = || PENDING.lck().0 = Some((action.to_string(), now() + seconds as f64));
+    let windows_waits = before.as_ref().is_some_and(|b| b.0 != "sleep" && b.1 > now());
+    if windows_waits && action != "cancel" {
+        let _ = capture(Command::new("shutdown").arg("/a"), 20.0);
+    }
+    if action == "sleep" {
+        say(true, if seconds > 0 { format!("going to sleep in {}", span(seconds)) } else { format!("going to sleep — {}", sleep_note()) });
+        plan();
         // Comes back when the laptop wakes, so not on this thread. The short
         // wait lets the answer get out first.
-        once("sleep", || {
-            sleep(0.5);
-            os::suspend();
-        });
-    } else {
-        match capture(Command::new(line[0]).args(&line[1..]), 20.0) {
-            Ok((Some(0), _)) => say(true, match action {
-                "restart" => format!("restarting in {delay} s"),
-                "shutdown" => format!("shutting down in {delay} s"),
-                _ => "pending restart/shutdown cancelled".into(),
-            }),
-            Ok((code, text)) => {
-                let what = if action == "cancel" { "nothing to cancel" } else { "power action failed" };
-                say(false, format!("{what} (exit {}) — {}", code.unwrap_or(-1), cut(text.trim(), 200)));
+        once("sleep", move || {
+            sleep(0.5 + seconds as f64);
+            let mut p = PENDING.lck();
+            if p.1 == order {
+                p.0 = None;
+                drop(p);
+                os::suspend();
             }
-            Err(e) => say(false, format!("could not run the power command: {e}")),
+        });
+        return result;
+    }
+    if action == "cancel" && before.as_ref().is_some_and(|b| b.0 == "sleep") {
+        say(true, "it stays awake".into());
+        return result;
+    }
+    match capture(Command::new(line[0]).args(&line[1..]), 20.0) {
+        Ok((Some(0), _)) => {
+            if action != "cancel" {
+                plan();
+            }
+            say(true, match action {
+                "restart" => format!("restarting in {}", span(seconds)),
+                "shutdown" => format!("shutting down in {}", span(seconds)),
+                _ => "pending restart/shutdown cancelled".into(),
+            })
         }
+        Ok((code, text)) => {
+            let what = if action == "cancel" { "nothing to cancel" } else { "power action failed" };
+            say(false, format!("{what} (exit {}) — {}", code.unwrap_or(-1), cut(text.trim(), 200)));
+        }
+        Err(e) => say(false, format!("could not run the power command: {e}")),
     }
     result
 }
 
 // ----------------------------------------------------- lock, volume, clipboard
 
-const QUICK: [(&str, u8); 8] = [("lock", 0), ("display_off", 0), ("mute", 0xAD), ("volume_down", 0xAE), ("volume_up", 0xAF), ("next", 0xB0), ("previous", 0xB1), ("play_pause", 0xB3)];
+const QUICK: [(&str, u8); 9] = [("lock", 0), ("ring", 0), ("display_off", 0), ("mute", 0xAD), ("volume_down", 0xAE), ("volume_up", 0xAF), ("next", 0xB0), ("previous", 0xB1), ("play_pause", 0xB3)];
 fn blocked() -> Option<J> {
     if !os::WINDOWS {
         return Some(failed("this works on Windows only"));
@@ -100,6 +143,16 @@ pub fn quick(action: &str, dry: bool) -> Result<J, String> {
     let (ok, text) = match action {
         "lock" if os::lock_screen() => (true, "Locked"),
         "lock" => (false, "Windows refused to lock"),
+        // Loud enough to find it under a pile of paper.
+        "ring" => {
+            os::press(0xAF, 15);
+            once("ring", || for _ in 0..6 {
+                os::beep(1800, 250);
+                os::beep(2400, 250);
+                sleep(0.25);
+            });
+            (true, "It is ringing")
+        }
         "display_off" => {
             os::screen_off();
             (true, "Screen off")
@@ -110,6 +163,19 @@ pub fn quick(action: &str, dry: bool) -> Result<J, String> {
         }
     };
     Ok(json!({"ok": ok, "action": action, "message": text}))
+}
+/// Shows a web page in the laptop's own browser.
+pub fn open_link(url: &str) -> Result<J, String> {
+    let url = url.trim();
+    // Only web pages: other addresses can start programs.
+    if !(url.starts_with("https://") || url.starts_with("http://")) || url.len() > 2000 || url.contains(|c: char| c.is_whitespace() || c.is_control() || c == '"') {
+        return Err("only addresses with http:// or https://".into());
+    }
+    if let Some(no) = blocked() {
+        return Ok(no);
+    }
+    let done = quiet(Command::new("rundll32.exe").args(["url.dll,FileProtocolHandler", url])).spawn();
+    Ok(json!({"ok": done.is_ok(), "message": if done.is_ok() { "Opened on the laptop" } else { "Windows did not open it" }}))
 }
 const CLIPBOARD: usize = 200_000;
 pub fn clipboard() -> J {
