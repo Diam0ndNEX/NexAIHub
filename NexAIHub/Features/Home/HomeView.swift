@@ -62,7 +62,7 @@ struct HomeView: View {
     private var oldBridge: some View {
         VStack(alignment: .leading, spacing: Spacing.sm) {
             CardHeader(title: "Update the laptop side")
-            Text("The bridge on your laptop is older than this app, so the new buttons can't work yet. On the laptop, run git pull in the project folder, then double-click Start Everything.bat.")
+            Text("The bridge on your laptop is older than this app, so the new buttons can't work yet. Open Settings > Updates and update Nex Bridge.")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
         }

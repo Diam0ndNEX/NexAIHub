@@ -15,19 +15,20 @@ iPhone/iPad ──(Tailscale or Wi-Fi)──> bridge :8765 ──> Basalt :8080
                                                    └─> commands, terminal, stats
 ```
 
-The app talks only to the bridge (`bridge/`, plain Python, nothing to install).
+The app talks only to the bridge (`nexcore.exe`, written in Rust, nothing to install).
 The model server stays on the laptop and is never exposed.
 
 ## On the laptop
 
-1. Install Python 3.12 or newer and tick *Add Python to PATH*.
-2. Copy `bridge/services.example.json` to `bridge/services.json` and check the
+1. Copy `bridge/services.example.json` to `bridge/services.json` and check the
    paths in it.
-3. Double-click **Start Everything.bat**. It starts the bridge, Basalt and the
+2. Double-click **Start Everything.bat**. It downloads `nexcore.exe` the first
+   time, starts the bridge, Basalt and the
    Hermes services, and shows when each one is ready. Running it twice does no
    harm.
-4. For access away from home, install Tailscale and run `ops\doctor.ps1` once.
-5. Optional: `ops\install-startup-task.ps1` (as admin) starts the bridge before
+3. For access away from home, install Tailscale and run `bridge\nexcore.exe doctor`
+   once.
+4. Optional: `ops\install-startup-task.ps1` (as admin) starts the bridge before
    login, so a restart from the phone doesn't lock you out.
 
 Two switches in `bridge/config.json` are off on purpose: `terminal_enabled` and
@@ -35,15 +36,15 @@ Two switches in `bridge/config.json` are off on purpose: `terminal_enabled` and
 
 ## On the phone
 
-1. Get the newest IPA: GitHub > Actions > Build > the latest green run >
-   `NexAIHub-ipa`. Sign and install it as usual.
-2. Run `ops\pin.ps1` on the laptop, then enter the address and the PIN.
+1. Get the newest IPA: the FlareStore source above, or GitHub > Releases. Sign and install it as usual.
+2. Double-click **Connect Phone.bat** on the laptop, then enter the address and the PIN.
 3. More devices: Settings > Security > Add a device with a QR code.
 
 Later updates of the bridge, Basalt and Hermes: Settings > Updates.
 
 ## Working on it
 
-`python bridge/test_bridge.py` tests the bridge. The app is built and tested by
+The laptop side is `nexcore/`: `cargo test`, then `cargo build --release` and
+`python nexcore/tests/http_test.py` and `e2e_test.py`. The app is built and tested by
 GitHub Actions; put `[test]` in the commit message for the full test run. Rules
 and folder map: `AGENTS.md`. The API: `docs/BRIDGE_API.md`.

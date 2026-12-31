@@ -55,7 +55,7 @@ jobs:
             last=$(gh api "repos/$R/actions/workflows/build.yml/runs?branch=main&status=success&per_page=1" -q '.workflow_runs[0].head_sha' || true)
             if [ -n "$last" ] && files=$(gh api "repos/$R/compare/$last...$GITHUB_SHA" -q '.files[].filename'); then
               # The API lists 300 files at most: beyond that, test everything.
-              if [ "$(wc -l <<< "$files")" -lt 300 ] && ! grep -qE '^(bridge/|ops/|[^/]*\.bat$|\.github/)' <<< "$files"; then
+              if [ "$(wc -l <<< "$files")" -lt 300 ] && ! grep -qE '^(nexcore/|bridge/|ops/|[^/]*\.bat$|\.github/)' <<< "$files"; then
                 windows=false
               fi
             fi
@@ -74,24 +74,63 @@ jobs:
       matrix:
         os: ${{ fromJSON(needs.changes.outputs.os) }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
-      - name: Bridge tests
-        run: python bridge/test_bridge.py
+      - name: Cargo cache
+        uses: actions/cache@v4
+        with:
+          key: nexcore-rust-${{ runner.os }}-${{ hashFiles('nexcore/Cargo.lock') }}-${{ github.run_id }}
+          restore-keys: |
+            nexcore-rust-${{ runner.os }}-${{ hashFiles('nexcore/Cargo.lock') }}-
+            nexcore-rust-${{ runner.os }}-
+          path: |
+            ~/.cargo/registry
+            nexcore/target
+      - name: Build
+        run: cargo build --release --locked --manifest-path nexcore/Cargo.toml
+        env:
+          # No extra runtime to install on the laptop.
+          RUSTFLAGS: ${{ runner.os == 'Windows' && '-C target-feature=+crt-static' || '' }}
+      - name: Unit tests
+        run: cargo test --release --locked --manifest-path nexcore/Cargo.toml
+        env:
+          RUSTFLAGS: ${{ runner.os == 'Windows' && '-C target-feature=+crt-static' || '' }}
+      # Full only: download the Python packages, make a file of every type.
+      - name: Chat scripts with the real packages
+        if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[test]')
+        run: cargo test --release --locked --manifest-path nexcore/Cargo.toml -- --ignored
+        env:
+          RUSTFLAGS: ${{ runner.os == 'Windows' && '-C target-feature=+crt-static' || '' }}
+      - name: Every route over HTTP
+        run: python nexcore/tests/http_test.py
         env:
           PYTHONUTF8: "1"
-          # Full only: download the Python packages, make a file of every type.
-          NEX_TEST_PACKAGES: ${{ (github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[test]')) && '1' || '' }}
+      - name: Guard, command line, new features
+        run: python nexcore/tests/e2e_test.py
+        env:
+          PYTHONUTF8: "1"
       # The part only Windows can test: the scripts the owner double-clicks.
       - name: Start Everything.bat and Stop Everything.bat
         if: runner.os == 'Windows'
         shell: pwsh
         timeout-minutes: 8
         run: ./ops/test-windows.ps1
+      - name: Name the program after its version
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $v = (& nexcore/target/release/nexcore.exe version).Trim()
+          Copy-Item nexcore/target/release/nexcore.exe "nexcore-$v-windows-x64.exe"
+      - uses: actions/upload-artifact@v5
+        if: runner.os == 'Windows'
+        with:
+          name: nexcore-windows
+          path: nexcore-*-windows-x64.exe
+          retention-days: 7
 
   swift-syntax:
     name: Swift syntax
@@ -110,9 +149,19 @@ jobs:
   core:
     name: Core tests
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v5
+      - name: Cargo cache
+        uses: actions/cache@v4
+        with:
+          key: nexcore-core-${{ runner.os }}-${{ hashFiles('nexcore/Cargo.lock') }}-${{ github.run_id }}
+          restore-keys: |
+            nexcore-core-${{ runner.os }}-${{ hashFiles('nexcore/Cargo.lock') }}-
+            nexcore-core-${{ runner.os }}-
+          path: |
+            ~/.cargo/registry
+            nexcore/target
       - name: The app's logic against a real bridge, without a simulator
         run: ci/core/run.sh
 
@@ -268,7 +317,7 @@ jobs:
           python3 - "$D" <<'PY'
           import json, os, sys
           d, root = sys.argv[1], os.getcwd()
-          run = 'python3 "%s/bridge/fake_service.py" --port %d --tag %s'
+          run = 'python3 "%s/nexcore/tests/fake_service.py" --port %d --tag %s'
           json.dump({"token": "ci-only-token", "terminal_enabled": True,
                      "device_name": "Test laptop", "engine": "llamacpp"},
                     open(d + "/config.json", "w"))
@@ -289,7 +338,8 @@ jobs:
                       "request_id": "ci%d" % n} for n in range(40)],
                     open(d + "/speeds.json", "w"))
           PY
-          nohup python3 bridge/nex_bridge.py --port 8799 --data-dir "$D" --fake-llm > "$D/out.log" 2>&1 &
+          cargo build --release --locked --manifest-path nexcore/Cargo.toml
+          nohup nexcore/target/release/nexcore run --port 8799 --data-dir "$D" --fake-llm > "$D/out.log" 2>&1 &
           for i in $(seq 20); do curl -sf http://127.0.0.1:8799/ping && break; sleep 1; done
       - name: Build for testing
         run: |
@@ -363,6 +413,12 @@ jobs:
       - uses: actions/download-artifact@v5
         with:
           name: NexAIHub-ipa
+      # Only there when the laptop side changed. Without it the laptop finds
+      # no update, which is right.
+      - uses: actions/download-artifact@v5
+        with:
+          pattern: nexcore-windows
+          merge-multiple: true
       - name: Release notes
         run: python3 ci/release/release_notes.py "$RUNNER_TEMP/notes.md"
       - name: Release
@@ -370,11 +426,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: build-${{ github.run_number }}
         run: |
+          shopt -s nullglob
+          FILES=(NexAIHub.ipa nexcore-*-windows-x64.exe)
           VERSION=$(grep -m1 'MARKETING_VERSION:' project.yml | cut -d'"' -f2)
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" NexAIHub.ipa --clobber
+            gh release upload "$TAG" "${FILES[@]}" --clobber
           else
-            gh release create "$TAG" NexAIHub.ipa --target "$GITHUB_SHA" \
+            gh release create "$TAG" "${FILES[@]}" --target "$GITHUB_SHA" \
               --title "NexCore $VERSION (build ${{ github.run_number }})" --notes-file "$RUNNER_TEMP/notes.md"
           fi
       - name: Add this build to the FlareStore source

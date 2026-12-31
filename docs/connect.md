@@ -5,7 +5,7 @@ laptop and from anywhere on the tailnet. (M17, "connect me".)
 
 ## Quick start (4.0)
 
-Double-click `Start Everything.bat`, then run `ops\pin.ps1` for the address and
+Double-click `Start Everything.bat`, then `Connect Phone.bat` for the address and
 the PIN. A second device: Settings > Security > Add a device with a QR code.
 
 ## The addresses
@@ -30,13 +30,8 @@ almost identical — the wrong one once sent the phone to the dashboard.
 ## config.json (`bridge/config.json` — git-ignored, holds the token)
 
 - `"public_url"` — the address the phone should use (default `""`).
-  `ops\doctor.ps1` fills it from `tailscale serve status` when it can
+  `nexcore doctor` fills it from `tailscale serve status` when it can
   detect the 8443 entry. `/v1/status` reports it (plus `bind_host`).
-- `"engine"` — `"llamacpp"` (llama-server on 8080) or `"lmstudio"`
-  (1234). Pre-M12 configs can still say `"lmstudio"` while
-  llama-server is the engine that actually answers;
-  `ops\start-bridge.ps1` fixes just that key (UTF-8 without BOM,
-  everything else exactly as it is — `nexbridge\fixconfig.py`).
 - `"token"` — never printed, never logged, never committed.
 
 ## The pairing PIN
@@ -46,8 +41,8 @@ almost identical — the wrong one once sent the phone to the dashboard.
   goes in).
 - Rotates every 10 minutes (the bridge's pin loop) and after 5 wrong
   tries — `/v1/pair` then answers 429 for ~60 s.
-- `ops\pin.ps1` reads the **newest** box from the log and prints the
-  public address + the current PIN.
+- `Connect Phone.bat` (`nexcore pin`) shows the public address + the
+  current PIN.
 - The app's manual connect takes **address + PIN** (host, port, HTTPS),
   pairs through `/v1/pair` and stores the received token in the
   Keychain — the 43-character token is typed never again (the token
@@ -58,24 +53,15 @@ almost identical — the wrong one once sent the phone to the dashboard.
 
 ## The ops scripts (run from the repo root)
 
-- `ops\doctor.ps1` — checks config (token masked), ports
-  8765/8443/8080/1234/9119, the local `/ping`, `tailscale serve status`
-  and the bridge's status issues. May create the 8443 serve entry (with
-  the exact command above, **never funnel**) and fill an empty
-  `public_url`.
-- `ops\start-bridge.ps1` — starts the **real** bridge hidden and
-  detached (survives agent restarts); never a second copy (probes
-  `/ping` first), through its guard `bridge\nex_guard.py`, which starts
-  it again after a crash (4.8; what it did is in `bridge\data\guard.log`);
-  console output including the PIN boxes is added to
-  `bridge\data\bridge.log`; fixes a stale/missing `"engine"` key.
-  M21: takes optional `-Port <n>`, `-DataDir <path>` and
-  `-ExtraArgs <s>` parameters — the bridge's own "Restart bridge"
-  action relaunches through this script (bug 7).
-- `ops\stop-bridge.ps1` — stops only the bridge and its guard. Ending just
-  `nex_bridge.py` does not stop it: the guard starts it again.
-- `ops\pin.ps1` — prints the public address + the current PIN; says so
-  when the bridge isn't running.
+- `bridge\nexcore.exe doctor` — checks config (token masked), ports, `tailscale
+  serve status` and the bridge's status issues. May create the 8443 serve entry
+  (with the exact command above, **never funnel**) and fill an empty `public_url`.
+- `bridge\nexcore.exe start` (or `ops\start-bridge.ps1`, which also downloads the
+  program when it is missing) — starts the **real** bridge hidden, never a second
+  copy, through its guard, which starts it again after a crash (what it did is in
+  `bridge\data\guard.log`). Output goes to `bridge\data\bridge.log`.
+- `bridge\nexcore.exe stop` — stops only the bridge and its guard.
+- `bridge\nexcore.exe pin` — address and PIN.
 - `bridge\install_autostart.bat` — puts a hidden-startup shortcut in
   the Startup folder (no administrator rights). Run it once; the bridge
   then starts at sign-in.
@@ -108,7 +94,7 @@ What you do (once, yourself):
 
 1. Open an **elevated** PowerShell (Start → type PowerShell → right
    click → Run as administrator).
-2. `cd C:\Users\dimon\Documents\Projects\NexAIHub`
+2. `cd C:\AI\Projects\NexAIHub`
 3. `powershell -NoProfile -ExecutionPolicy Bypass -File ops\install-startup-task.ps1`
 4. Enter your Windows password when asked. Windows stores it inside
    the task definition; nothing else keeps a copy.
@@ -153,5 +139,5 @@ yourself the same way.
 | App: "Can't reach your laptop" after pasting the full address | the host field held `https://…`, so the URL became `https://https://host…` | host without the scheme; pasting a full URL works from the build with the normalize fix |
 | pin.ps1 shows the same PIN a long time; pairing: 403 wrong PIN | rotating PIN boxes were block-buffered and never reached bridge.log | printers flush now; restart the bridge if the log ends at an old box |
 | `pin.ps1` prints no PIN | `bridge.log` has no box (bridge started outside the scripts) | restart via `ops\start-bridge.ps1` |
-| Status issue: loopback bind, no `public_url` | `public_url` never filled | `ops\doctor.ps1` fills it from `tailscale serve status` |
+| Status issue: loopback bind, no `public_url` | `public_url` never filled | `nexcore doctor` fills it from `tailscale serve status` |
 | Two bridge processes after a start | a venv launcher trampoline (parent + real python) | harmless — `stop-bridge.ps1` stops both |

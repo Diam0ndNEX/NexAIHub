@@ -702,6 +702,15 @@ up, llamaserver down).
   those pushes, runner-capacity note; milestone status lives only in
   PROGRESS.md so AGENTS.md stops going stale.
 
+## 5.0.0: the laptop side in Rust (2026-12-30)
+- `nexcore/` replaces `bridge/nexbridge/`, the guard and most of `ops/`. Same API,
+  same files; http_test.py passed against both bridges before the old one went.
+- Decisions: threads instead of async (a handful of devices); the finished program
+  comes from GitHub releases, no git and no compiler on the laptop; the app stays
+  Swift. New routes have a page in the browser first, the app has no screens for
+  automations and the searches yet.
+- Python on the laptop is only needed for chat scripts and Basalt's `uv sync`.
+
 ## M10 final checklist (TASK.md section 6)
 - [x] Every button/menu item does something real -
       `grep -rn "TODO\|FIXME\|fatalError(" NexAIHub` returns nothing; the only

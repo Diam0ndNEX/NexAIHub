@@ -4,6 +4,27 @@ Plain lines for you as the user — newest version first. This same file
 is bundled into the app: Settings > What's new shows it, and after an
 update the newest entry is shown once on first launch.
 
+## 5.0.0 - 2026-12-31
+
+- The laptop side is written anew, in Rust: one program, nexcore.exe. It
+  answers faster, needs less memory and no longer needs Python (only scripts in
+  the chat still do). Pairing, settings, chats and services stay as they are.
+- Updates of the bridge are a finished, checked program from GitHub. If a new
+  one does not run properly, the old one comes back by itself.
+- New: NexCore in the browser. Open the bridge's address on any device, with
+  the PIN: control, logs, terminal and the timeline.
+- New: automations. For example: when a service crashes, send a push. When the
+  GPU is hot, stop the model. In the browser: Automations.
+- New: search in the logs of all services at once. In the browser: Logs.
+- New on the laptop: Connect Phone.bat shows the address and the PIN. In a
+  terminal: nexcore status, up, down, pin, doctor.
+- Fixed: umlauts in the output of saved commands.
+- Fixed: a mistake in config.json no longer throws your settings away. A copy
+  is kept.
+- Fixed: a mistake in commands.json is no longer overwritten.
+- Fixed: a schedule with a time of day ran an hour off on the day after the
+  clocks change.
+
 ## 4.8.1 - 2026-12-27
 
 - After a Basalt update that works, only the new version and the one before it

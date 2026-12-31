@@ -17,7 +17,7 @@ stats, logs, saved commands, an optional terminal) plus a full chat that can mak
 for when Hermes is down.
 
 ```
-iPhone/iPad ──(Tailscale / LAN)──> nex_bridge.py :8765 ──> Basalt :8080 (the model)
+iPhone/iPad ──(Tailscale / LAN)──> nexcore.exe :8765 ──> Basalt :8080 (the model)
                                                          ├─> Hermes gateway / dashboard :9119
                                                          └─> services, stats, commands
 ```
@@ -29,7 +29,8 @@ model server is **Basalt** serving Qwen4-35B-A3B on `127.0.0.1:8080`
 time. LM Studio is no longer used.
 
 Two parts in one repo:
-1. `bridge/` — Python 3.10+ **stdlib only** server (port 8765).
+1. `nexcore/` — the laptop side in Rust, one program: bridge (port 8765), guard and
+   command line. `bridge/` only holds its config, data and `nexcore.exe`.
 2. `NexAIHub/` — the SwiftUI app. Zero dependencies (Apple frameworks only).
 
 The app only talks to the bridge (one port, one bearer token). The model server
@@ -46,23 +47,27 @@ up automatically; edit `project.yml` only to add things).
 
 ```
 NexAIHub/                    repo root
-  Start Everything.bat       the owner's double-click start (ops/start-all.ps1)
-  Stop Everything.bat
+  Start Everything.bat       the owner's double-click start (nexcore.exe up)
+  Stop Everything.bat, Connect Phone.bat
   AGENTS.md, PROGRESS.md, CHANGELOG.md, project.yml
   .github/workflows/         build.yml (test + release), retry.yml, cleanup.yml
   docs/                      BRIDGE_API.md (the contract), DESIGN.md,
                              SWIFT_PITFALLS.md, connect.md, ARCHITECTURE.md (old)
-  ops/                       start-all, start-bridge, stop-bridge, pin, doctor,
-                             install/uninstall-startup-task (.ps1, ASCII only)
-  bridge/nexbridge/          server (routes), services, stack (start/stop all),
-                             watchdog, insights (timeline, usage, checkup),
-                             updates + update (Basalt, Hermes, git), quick (lock, volume, clipboard),
-                             jobs + upstream (chat), termjobs, commands,
-                             scheduler, speedtest, modelspeed, store, config ...
-  bridge/nex_guard.py        starts the bridge, restarts it after a crash, takes
-                             back a bad update. Stands alone: it must not import
-                             nexbridge. Stop both with ops/stop-bridge.ps1
-  bridge/test_bridge.py      runs on Windows, macOS and Linux
+  ops/                       get-nexcore (first download), start-bridge (called by the
+                             Startup folder and the task), install/uninstall-
+                             startup-task, test-windows (CI). .ps1, ASCII only
+  nexcore/src/               main, cli (what one can type), bridge (all routes), http
+                             (server), guard, services, control (actions, start/stop
+                             all), watchdog, automations, updates, scheduler, shell
+                             (commands, terminal), jobs + engine (chat), chattools,
+                             chatfiles, chats, insights (timeline, usage, checkup),
+                             sampler, speed, events (live stream, ntfy), security,
+                             laptop, os (everything Windows), panel.html (the browser)
+  nexcore/tests/             http_test.py (every route), e2e_test.py (guard, command
+                             line, new features), bench.py (speed of two bridges)
+  bridge/                    config.json, services.json, data/, nexcore.exe: only on the
+                             laptop. nex_bridge.py + nexbridge/ are the step from 4.x to
+                             5.0; delete them when no laptop runs 4.x any more
   NexAIHub/
     App/                     NexAIHubApp + AppStores (all stores), RootView, AppShell
     Core/                    BridgeClient, ConnectionManager, DeviceInvite + Pairing, ...
@@ -83,10 +88,15 @@ is the intent.
 No Xcode on this Windows laptop — **iOS builds/tests run in GitHub Actions**;
 the bridge runs locally.
 
-- Bridge (fast, seconds): `python bridge/test_bridge.py` → must end with
-  `ALL BRIDGE TESTS PASSED`. Run after every bridge change.
-- Bridge manually: `python bridge/nex_bridge.py --fake-llm` (only with
-  `--fake-llm`; see safety rules).
+- Bridge: `cargo test` and `cargo build --release` in `nexcore/`, then
+  `python nexcore/tests/http_test.py` (must end with `ALL BRIDGE TESTS PASSED`)
+  and `python nexcore/tests/e2e_test.py`. Run after every bridge change. Without
+  Rust on the laptop, CI does it.
+- Bridge manually: `nexcore run --fake-llm --port 8899 --data-dir <a temp
+  folder>` (only with `--fake-llm`; see safety rules).
+- Rust rules: threads, no async; no `unwrap` on anything from outside; lock with
+  `.lck()`; never hold a lock while running a program or asking a server; start
+  programs through `quiet()`, so no window opens; new crates only for a reason.
 - CI on **push to `main`** is one workflow, `build.yml`, in two sizes. **Quick**
   (every push, 7 to 8 minutes): the IPA (artifact `NexAIHub-ipa`), bridge tests
   on Linux and Windows with the `.bat` files, and `ci/core/run.sh` (the app's
@@ -162,7 +172,9 @@ Quality bar (this is what makes the app good, keep it):
   1. Bump the version: middle number for each milestone, last number for fixes
      (`MARKETING_VERSION` in `project.yml` — never the generated `.xcodeproj`;
      the build number rides the CI run number automatically). If the bridge
-     contract changed, bump `VERSION` in `bridge/nexbridge/__init__.py` too.
+     contract changed, bump `version` in `nexcore/Cargo.toml` too: a laptop only
+     sees an update when that number went up. So bump it for EVERY change in
+     `nexcore/`, and commit `Cargo.lock` with it.
   2. Add a `CHANGELOG.md` entry (newest version first, date, a few plain
      user-facing lines — not code details). The file is bundled into the app,
      so this is also what Settings > What's new shows.
@@ -184,7 +196,7 @@ Quality bar (this is what makes the app good, keep it):
   it (like `C:\Ai Model\...` or `C:\llama\...`) may appear in config files
   and example configs; you don't need to open them.
 - Run the bridge with `--fake-llm` for testing. The real bridge is started
-  only through the `ops\` scripts (see §8); one copy already runs hidden at
+  only through `nexcore.exe` (see §8); one copy already runs hidden at
   login.
 - **Nothing is exposed to the internet.** Access goes through Tailscale (or
   the LAN). Never use `tailscale funnel` or open router ports. Any remote
@@ -212,15 +224,13 @@ Quality bar (this is what makes the app good, keep it):
 
 When the user asks to be connected (pair the phone):
 
-1. Run `ops\doctor.ps1` — it checks config (token masked), ports, the
-   local `/ping`, the Tailscale serve entries and the bridge's status
-   issues; it may create the 8443 serve entry (never funnel) and fill
-   an empty `public_url`.
-2. Fix what the scripts allow: if the bridge is off, run
-   `ops\start-bridge.ps1` (hidden, detached, never a second copy; it
-   also fixes a stale/missing `engine` key). These scripts may run the
-   REAL bridge — the exception to §6's `--fake-llm` rule.
-3. Run `ops\pin.ps1` and answer with the public address
+1. Run `bridge\nexcore.exe doctor` — it checks config (token masked), ports, the
+   Tailscale serve entries and the bridge's status issues; it may create the
+   8443 serve entry (never funnel) and fill an empty `public_url`.
+2. If the bridge is off, run `bridge\nexcore.exe start` (hidden, detached, never
+   a second copy). This may run the REAL bridge — the exception to §6's
+   `--fake-llm` rule.
+3. Run `bridge\nexcore.exe pin` and answer with the public address
    (`https://legion15ahp10.tail625cd0.ts.net:8443`), the 6-digit PIN,
    and the note that the PIN is valid for about 10 minutes.
 

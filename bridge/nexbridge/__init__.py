@@ -1,3 +1,1 @@
-"""Nex Bridge package - the laptop-side server for NexCore."""
-
-VERSION = "4.8.1"
+VERSION = "5.0.0"   # the last thing 4.x looks at; the program is in nexcore/

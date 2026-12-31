@@ -29,7 +29,8 @@ P
 
 echo '{"token": "ci-only-token", "terminal_enabled": true, "engine": "llamacpp"}' > "$WORK/data/config.json"
 echo '{"services": []}' > "$WORK/data/services.json"
-python3 "$ROOT/bridge/nex_bridge.py" --port 8798 --data-dir "$WORK/data" --fake-llm > "$WORK/bridge.log" 2>&1 &
+cargo build --release --locked --manifest-path "$ROOT/nexcore/Cargo.toml"
+"$ROOT/nexcore/target/release/nexcore" run --port 8798 --data-dir "$WORK/data" --fake-llm > "$WORK/bridge.log" 2>&1 &
 URL=http://127.0.0.1:8798
 for _ in $(seq 40); do curl -sf $URL/ping > "$WORK/answers/ping.json" && break; sleep 0.5; done
 ask() { curl -sSf -H "Authorization: Bearer ci-only-token" "$@"; }

@@ -125,7 +125,7 @@ struct ConnectView: View {
     private var help: some View {
         VStack(alignment: .leading, spacing: Spacing.xs) {
             Text("Where do I find these?").font(.subheadline.weight(.semibold))
-            Text("Double-click Start Everything.bat on the laptop, then run ops\\pin.ps1. It prints both. A PIN works for about 10 minutes. Away from home, turn on Tailscale on this device first.")
+            Text("Double-click Start Everything.bat on the laptop, then Connect Phone.bat. It shows both. A PIN works for about 10 minutes. Away from home, turn on Tailscale on this device first.")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
         }

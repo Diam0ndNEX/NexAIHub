@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>NexCore</title>
+<style>
+:root{color-scheme:light dark;--bg:#f4f2ee;--card:#fff;--ink:#1d1b18;--dim:#6f6a62;--line:#e2ded6;--hot:#b4541a;--ok:#2f7d4f;--bad:#b3261e;--on:#fff}
+@media(prefers-color-scheme:dark){:root{--bg:#141311;--card:#1f1d1a;--ink:#f0ede7;--dim:#a39d92;--line:#35312b;--hot:#f0935a;--ok:#6cc48f;--bad:#ff8a80;--on:#1d1208}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif;padding:env(safe-area-inset-top) 16px calc(24px + env(safe-area-inset-bottom))}
+main,header{max-width:1100px;margin:auto}
+header{display:flex;align-items:center;gap:12px;padding:18px 0 10px;flex-wrap:wrap}
+h1{font-size:22px;margin:0;letter-spacing:-.01em}h2{font-size:16px;margin:0 0 10px}
+#link{color:var(--dim);margin-right:auto}
+nav{display:flex;gap:4px;overflow-x:auto;border-bottom:1px solid var(--line);margin-bottom:16px}
+nav button{border:0;background:none;border-bottom:3px solid transparent;border-radius:0;color:var(--dim);white-space:nowrap}
+nav button[aria-selected=true]{color:var(--ink);border-color:var(--hot)}
+button,input,select{font:inherit;color:inherit;min-height:44px;border-radius:10px;border:1px solid var(--line);background:var(--card);padding:8px 14px}
+button{cursor:pointer}button.main{background:var(--hot);border-color:var(--hot);color:var(--on);font-weight:600}
+button:disabled{opacity:.45;cursor:default}:focus-visible{outline:2px solid var(--hot);outline-offset:2px}
+.grid{display:grid;gap:12px;grid-template-columns:repeat(auto-fill,minmax(290px,1fr))}
+.small{grid-template-columns:repeat(auto-fill,minmax(150px,1fr))}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px;min-width:0}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}.row>input,.row>select{flex:1 1 150px;min-width:0}
+.dim{color:var(--dim);font-size:14px}.big{font-size:26px;font-weight:650;font-variant-numeric:tabular-nums}
+.ok{color:var(--ok)}.bad{color:var(--bad)}.warn{color:var(--hot)}
+pre{margin:10px 0 0;font:13px/1.5 ui-monospace,Consolas,monospace;white-space:pre-wrap;overflow-wrap:anywhere;max-height:55vh;overflow:auto}
+ul{list-style:none;margin:0;padding:0}li{padding:10px 0;border-top:1px solid var(--line);overflow-wrap:anywhere}li:first-child{border:0}
+.top{display:flex;justify-content:space-between;gap:10px;align-items:baseline}
+#note{position:fixed;left:50%;bottom:calc(20px + env(safe-area-inset-bottom));transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:10px;max-width:90vw}
+[hidden]{display:none!important}label{display:block;font-size:14px;color:var(--dim)}
+</style>
+<header><h1>NexCore</h1><span id="link" role="status">Connecting</span><button id="out" hidden>Sign out</button></header>
+<main>
+<form id="pair" class="card" hidden style="max-width:420px">
+<h2>Connect this browser</h2>
+<p class="dim">Run <b>nexcore pin</b> on the laptop. It shows a six-digit PIN.</p>
+<div class="row"><input id="pin" inputmode="numeric" autocomplete="one-time-code" maxlength="6" aria-label="PIN" placeholder="PIN" required><button class="main">Connect</button></div>
+</form>
+<div id="app" hidden>
+<nav role="tablist"></nav>
+<section id="t-control"><div class="grid small" id="numbers"></div><div class="row" style="margin:16px 0"><button class="main" id="up">Start everything</button><button id="down">Stop everything</button><span class="dim" id="stack"></span></div><div class="grid" id="cards"></div></section>
+<section id="t-logs" hidden><form class="row" id="search"><input id="q" placeholder="Search in all logs, e.g. error" aria-label="Search in all logs" required><select id="which" aria-label="Service"></select><button class="main">Search</button></form><pre id="hits" class="card" hidden></pre></section>
+<section id="t-auto" hidden><div class="card"><h2>New automation</h2><form id="rule"><div class="row">
+<select id="when" aria-label="When"></select><select id="of" aria-label="Which service"></select><select id="then" aria-label="Do"></select>
+<select id="act" aria-label="Action"><option value="start">start</option><option value="stop">stop</option><option value="restart">restart</option></select><select id="target" aria-label="Service"></select><select id="cmd" aria-label="Command"></select>
+<input id="msg" placeholder="Text of the push" aria-label="Text of the push"><button class="main">Add</button></div></form></div><ul id="rules" class="card" style="margin-top:12px"></ul></section>
+<section id="t-term" hidden><form class="row" id="term"><input id="line" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="A command for the laptop" aria-label="Command" required><button class="main">Run</button><button type="button" id="halt" disabled>Stop</button></form><pre id="screen" class="card" hidden></pre></section>
+<section id="t-past" hidden><ul id="past" class="card"></ul></section>
+</div></main><div id="note" role="alert" hidden></div>
+<script>
+const $=i=>document.getElementById(i),el=(t,c,x)=>{const e=document.createElement(t);if(c)e.className=c;if(x!=null)e.textContent=x;return e}
+let token='';try{token=localStorage.getItem('nexcore')||''}catch(e){}
+const keep=t=>{token=t;try{t?localStorage.setItem('nexcore',t):localStorage.removeItem('nexcore')}catch(e){}}
+let hide;const note=t=>{$('note').textContent=t;$('note').hidden=false;clearTimeout(hide);hide=setTimeout(()=>$('note').hidden=true,5000)}
+async function api(method,path,body){
+ const r=await fetch(path,{method,headers:{Authorization:'Bearer '+token},body:body===undefined?undefined:JSON.stringify(body)})
+ const v=await r.json();if(r.status===401){keep('');show(false)}
+ if(!r.ok)throw Object.assign(new Error(v.message||v.error),{status:r.status,data:v});return v}
+const safe=f=>async(...a)=>{try{return await f(...a)}catch(e){note(e.message==='Failed to fetch'?'The laptop does not answer.':e.message)}}
+let round=0
+async function stream(path,on){ // a live stream, with the token in the header
+ const r=await fetch(path,{headers:{Authorization:'Bearer '+token}});if(!r.ok)throw new Error((await r.json()).message)
+ const rd=r.body.getReader(),d=new TextDecoder();let b=''
+ for(;;){const{done,value}=await rd.read();if(done)return;b+=d.decode(value,{stream:true});let i
+  while((i=b.indexOf('\n\n'))>=0){const p=b.slice(0,i).split('\n');b=b.slice(i+2);const e=p.find(l=>l.startsWith('event: ')),x=p.find(l=>l.startsWith('data: '));if(e&&x)on(e.slice(7),JSON.parse(x.slice(6)))}}}
+const n=(v,u,d=0)=>v==null?'–':v.toFixed(d)+u,gb=v=>v==null?'–':(v/1024).toFixed(1)+' GB'
+function numbers(s){const g=s.gpu||{},b=s.battery||{},all=[['GPU',n(g.util_pct,' %'),[g.temp_c!=null&&n(g.temp_c,' °C'),g.vram_used_mb!=null&&gb(g.vram_used_mb)+' of '+gb(g.vram_total_mb)]],['CPU',n(s.cpu_pct,' %'),[s.cpu_power_w!=null&&n(s.cpu_power_w,' W')]],['RAM free',gb(s.ram_available_mb),[s.ram_total_mb!=null&&'of '+gb(s.ram_total_mb)]],['Battery',b.percent==null?'–':b.percent+' %',[b.on_ac===true?'plugged in':b.on_ac===false?'on battery':'']],['Disk free',s.disk?n(s.disk.free_gb,' GB'):'–',[]]]
+ $('numbers').replaceChildren(...all.map(([a,v,m])=>{const c=el('div','card');c.append(el('div','dim',a),el('div','big',v),el('div','dim',m.filter(Boolean).join(', ')||'\u00a0'));return c}))}
+let services=[]
+const tone={ready:'ok',crashed:'bad',stopped:'dim'}
+const load=safe(async()=>{const v=await api('GET','/v1/services');services=v.services
+ $('cards').replaceChildren(...services.map(s=>{const c=el('div','card'),t=el('div','top');t.append(el('b','',s.name),el('span',tone[s.state]||'warn',s.state+(s.state_elapsed_s?' '+Math.round(s.state_elapsed_s)+' s':'')))
+  const r=el('div','row');r.style.marginTop='12px'
+  for(const a of s.actions){if(a==='start'&&s.running||a!=='start'&&!s.running)continue
+   const b=el('button','',a[0].toUpperCase()+a.slice(1));b.onclick=safe(async()=>{const w=a==='stop'?s.stop_warning:a==='restart'?s.restart_warning:'';if(w&&!confirm(w+'\n\n'+a+' '+s.name+'?'))return
+    b.disabled=true;setTimeout(load,300);try{const x=await api('POST','/v1/services/'+encodeURIComponent(s.id)+'/'+a,{});note(x.message||(x.service&&x.service.note)||s.name+': '+(x.ok?'done':'did not work'))}
+    catch(e){if(e.status!==409||!confirm(e.message+'\n\nStop it and go on?'))throw e;await api('POST','/v1/services/'+encodeURIComponent(s.id)+'/'+a,{stop_conflicts:true})}finally{load()}});r.append(b)}
+  if(s.has_log){const b=el('button','','Log');b.onclick=()=>{tab('logs');$('which').value=s.id;log(s.id)};r.append(b)}
+  c.append(t,el('div','dim',s.uptime_s!=null?'for '+(s.uptime_s>=3600?Math.floor(s.uptime_s/3600)+' h ':'')+Math.floor(s.uptime_s%3600/60)+' min':'\u00a0'),r);return c}))
+ const o=()=>services.map(s=>new Option(s.name,s.id)),w=$('which').value;$('which').replaceChildren(new Option('All services',''),...o());$('which').value=w})
+const everything=a=>safe(async()=>{if(a==='stop'&&!confirm('Stop the model and the Hermes services? Running work is lost.'))return
+ let s=await api('POST','/v1/stack/'+a,{});while(s.running){$('stack').textContent=s.steps.filter(x=>x.state==='working').map(x=>x.name+' '+x.message).join('');load();await new Promise(r=>setTimeout(r,1000));s=await api('GET','/v1/stack')}
+ $('stack').textContent=s.ok===false?s.steps.filter(x=>x.state==='failed').map(x=>x.name+': '+x.message).join(', '):'';load()})
+$('up').onclick=everything('start');$('down').onclick=everything('stop')
+const text=t=>{const p=$('hits');p.hidden=false;p.textContent=t;p.scrollTop=p.scrollHeight}
+const log=safe(async id=>{const v=await api('GET','/v1/services/'+encodeURIComponent(id)+'/log?lines=500');text(v.lines.join('\n')||'This log is empty.')})
+$('which').onchange=()=>{if($('which').value&&!$('q').value)log($('which').value)}
+$('search').onsubmit=e=>{e.preventDefault();safe(async()=>{const v=await api('GET','/v1/logs/search?limit=300&q='+encodeURIComponent($('q').value)+'&service='+encodeURIComponent($('which').value))
+ text(v.results.map(r=>r.name+'  '+r.line).join('\n')||'Not found in any log.');$('hits').scrollTop=0})()}
+let rules={when:[],then:[],automations:[]},commands=[]
+function fields(){const w=rules.when.find(x=>x.id===$('when').value)||{},t=$('then').value;$('of').hidden=!w.needs_service;$('act').hidden=$('target').hidden=t!=='service';$('cmd').hidden=t!=='command';$('msg').hidden=t!=='notify'}
+const name=(l,i)=>(l.find(x=>x.id===i)||{name:i}).name
+const auto=safe(async()=>{[rules,commands]=await Promise.all([api('GET','/v1/automations'),api('GET','/v1/commands').then(v=>v.commands)])
+ const own=services.filter(s=>s.id!=='bridge'),o=(i,l,f=x=>x.name)=>{const v=$(i).value;$(i).replaceChildren(...l.map(x=>new Option(f(x),x.id)));if(v)$(i).value=v}
+ o('when',rules.when,x=>'When '+x.name);o('then',rules.then);o('of',own);o('target',own.filter(s=>s.actions.length));o('cmd',commands);fields()
+ $('rules').replaceChildren(...(rules.automations.length?rules.automations.map(r=>{const l=el('li'),t=r.then==='command'?'run '+name(commands,r.command_id):r.then==='service'?r.action+' '+name(services,r.target):r.then==='notify'?'push: '+(r.message||'it happened'):name(rules.then,r.then)
+  const top=el('div','top');top.append(el('b',r.enabled?'':'dim','When '+name(rules.when,r.when)+(r.service?' ('+name(services,r.service)+')':'')+': '+t));l.append(top,el('div','dim',r.last_run?'last on '+new Date(r.last_run*1000).toLocaleString()+(r.last_ok===false?', it failed':''):'has not run yet'))
+  const row=el('div','row');row.style.marginTop='8px';for(const[x,f]of[[r.enabled?'Pause':'Resume',()=>api('POST','/v1/automations/'+r.id+'/toggle',{enabled:!r.enabled})],['Delete',()=>confirm('Delete this automation?')&&api('DELETE','/v1/automations/'+r.id)]]){const b=el('button','',x);b.onclick=safe(async()=>{await f();auto()});row.append(b)}
+  l.append(row);return l}):[el('li','dim','No automations yet. Example: when a service crashes, send a push.')]))})
+$('when').onchange=$('then').onchange=fields
+$('rule').onsubmit=e=>{e.preventDefault();safe(async()=>{const w=rules.when.find(x=>x.id===$('when').value);await api('POST','/v1/automations',{when:w.id,service:w.needs_service?$('of').value:undefined,then:$('then').value,action:$('act').value,target:$('target').value,command_id:$('cmd').value,message:$('msg').value});note('Added');auto()})()}
+let job
+$('term').onsubmit=e=>{e.preventDefault();const c=$('line').value;if(!confirm('Run this on the laptop?\n\n'+c))return;safe(async()=>{const p=$('screen');p.hidden=false;p.textContent='> '+c+'\n';$('line').value=''
+ job=(await api('POST','/v1/terminal/run',{command:c,timeout_s:3600})).job_id;$('halt').disabled=false
+ try{await stream('/v1/terminal/run/'+job+'/stream',(k,d)=>{p.textContent+=d.output;if(k==='done')p.textContent+='\n['+(d.cancelled?'stopped':d.timed_out?'took too long':'exit '+d.exit_code)+', '+d.seconds+' s]';p.scrollTop=p.scrollHeight})}finally{$('halt').disabled=true}})()}
+$('halt').onclick=safe(()=>api('POST','/v1/terminal/run/'+job+'/cancel',{}))
+const past=safe(async()=>{const v=await api('GET','/v1/timeline?limit=200');$('past').replaceChildren(...(v.events.length?v.events.map(e=>{const l=el('li');l.append(el('div',{bad:'bad',warn:'warn',good:'ok'}[e.level]||'',e.text),el('div','dim',new Date(e.t*1000).toLocaleString()));return l}):[el('li','dim','Nothing has happened yet.')]))})
+const tabs={control:['Control',load],logs:['Logs',()=>{}],auto:['Automations',auto],term:['Terminal',()=>{}],past:['Timeline',past]}
+function tab(id){for(const k in tabs){$('t-'+k).hidden=k!==id;document.querySelector('[data-t='+k+']').setAttribute('aria-selected',k===id)}tabs[id][1]()}
+for(const k in tabs){const b=el('button','',tabs[k][0]);b.dataset.t=k;b.setAttribute('role','tab');b.onclick=()=>tab(k);document.querySelector('nav').append(b)}
+function show(on){$('pair').hidden=on;$('app').hidden=$('out').hidden=!on;if(!on){round++;$('link').textContent='Not connected'}}
+async function live(){const me=++round;while(me===round&&token){try{$('link').textContent='Connected'
+ await Promise.race([stream('/v1/system/stream',(k,d)=>me===round&&numbers(d)),stream('/v1/events',k=>me===round&&k!=='snapshot'&&(load(),!$('t-past').hidden&&past()))])}catch(e){}
+ if(me!==round)return;$('link').textContent='Laptop not reachable, trying again';await new Promise(r=>setTimeout(r,2000))}}
+async function begin(){if(!token)return show(false);try{const s=await api('GET','/v1/status');show(true);tab('control');live();document.title='NexCore on '+s.name}catch(e){if(token){$('link').textContent='Laptop not reachable, trying again';setTimeout(begin,2000)}}}
+$('pair').onsubmit=e=>{e.preventDefault();safe(async()=>{const v=await api('POST','/v1/pair',{pin:$('pin').value,device:'Browser'});$('pin').value='';keep(v.token);begin()})()}
+$('out').onclick=()=>{if(confirm('Sign this browser out?')){keep('');show(false)}}
+begin()
+</script>
+</html>

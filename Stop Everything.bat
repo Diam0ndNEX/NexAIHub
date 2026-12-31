@@ -5,7 +5,8 @@ title NexCore - Stop everything
 echo This stops the model and the Hermes services. Running work is lost.
 choice /c YN /n /m "Stop everything? [Y/N] "
 if errorlevel 2 exit /b 0
-powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0ops\start-all.ps1" -Stop
+if not exist "%~dp0bridge\nexcore.exe" powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0ops\get-nexcore.ps1"
+"%~dp0bridge\nexcore.exe" down
 if errorlevel 1 (
     echo.
     pause

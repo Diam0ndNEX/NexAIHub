@@ -10,6 +10,11 @@ bridge/config.json
 bridge/services.json
 bridge/commands.json
 bridge/schedules.json
+bridge/automations.json
+bridge/*.bak
+bridge/config.broken-*.json
+bridge/nexcore*
+nexcore/target/
 .DS_Store
 
 # scratch CI query files

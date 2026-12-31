@@ -54,7 +54,7 @@ enum Versioning {
 
     /// nil when app and bridge fit together; otherwise one plain sentence
     /// saying WHICH side to update. The bridge is the laptop side: update
-    /// it with git pull + ops/start-bridge.ps1.
+    /// it in Settings > Updates.
     static func compatibilityMessage(appVersion: String,
                                      bridgeVersion: String?) -> String? {
         guard let bridgeVersion, !bridgeVersion.isEmpty else { return nil }
@@ -64,7 +64,7 @@ enum Versioning {
         case .orderedAscending:
             return "This app is \(appVersion) but the bridge is \(bridgeVersion) — the bridge is newer. Update the app: install a newer IPA."
         case .orderedDescending:
-            return "The bridge is \(bridgeVersion) but this app is \(appVersion), so the bridge is older. Update the bridge: Settings > Updates, or git pull and Start Everything.bat."
+            return "The bridge is \(bridgeVersion) but this app is \(appVersion), so the bridge is older. Update the bridge: Settings > Updates."
         }
     }
 }

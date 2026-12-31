@@ -1,6 +1,6 @@
 # Nex Bridge API contract (v2 — M19)
 
-Both the bridge (`bridge/nexbridge/`) and the app (`BridgeClient`) follow this
+Both the bridge (`nexcore/`) and the app (`BridgeClient`) follow this
 exactly. If you must change something, change this file first, then both sides.
 
 M19 redefined the bridge: NexCore is now the **control panel for the laptop**.
@@ -19,7 +19,7 @@ fewer routes, less that can reach into the laptop.
 - All bodies are JSON UTF-8 (`Content-Type: application/json`), except SSE streams.
 - Auth: every endpoint except `GET /ping` and `POST /v1/pair` requires
   `Authorization: Bearer *** Missing/wrong token -> `401 {"error":"unauthorized"}`.
-  Compare tokens with `hmac.compare_digest`.
+  Tokens are compared in constant time.
 - Errors: non-2xx with body `{"error": "<code>", "message": "<human text>"}`
   plus any endpoint-specific extra fields. Codes: `unauthorized`, `not_found`,
   `bad_request`, `forbidden`, `conflict`, `rate_limited`, `internal`.
@@ -27,11 +27,11 @@ fewer routes, less that can reach into the laptop.
   client (IP) with growing cooldowns (1 s, 2 s, 4 s, ... capped at 60 s).
   While cooling down the client gets `429 {"error":"rate_limited"}` plus a
   `retry_after` field (seconds); any successful request resets the counter.
-- Every response carries header `X-Nex-Bridge: 2.0.0` (the bridge VERSION).
-- Server: `http.server.ThreadingHTTPServer`, `daemon_threads = True`, bind
-  `127.0.0.1` by default (config key `bind_host`; `"0.0.0.0"` = whole LAN).
-  JSON responses use `Content-Length` and keep-alive (HTTP/1.1). SSE responses
-  send `Connection: close`, no Content-Length, flush after every event.
+- Every response carries header `X-Nex-Bridge` with the bridge's version.
+- Server: HTTP/1.1 with keep-alive, bind `127.0.0.1` by default (config key
+  `bind_host`; `"0.0.0.0"` = whole LAN). SSE responses send `Connection: close`,
+  no Content-Length. Requests need a Content-Length (chunked -> 411). JSON over
+  1.4 KB is sent with gzip when the client accepts it (5.0).
 - Times are Unix seconds (float) unless the name ends in `_ms`.
 - Every client request updates `last_client_seen` (used by keep-awake).
 
@@ -72,12 +72,12 @@ fewer routes, less that can reach into the laptop.
   primary model-speed source (works whether the bridge or the owner's .bat
   started Basalt). Empty = derived from `llamacpp_url`
   (`<url-without-/v1>/metrics`); the log-tail parsing stays the fallback.
-- `public_url` (M17): the address the phone should use; `ops/doctor.ps1` fills
+- `public_url` (M17): the address the phone should use; `nexcore doctor` fills
   it from `tailscale serve status`.
 
-CLI flags: `--port N`, `--data-dir PATH` (default `bridge/data`, config lives
-there too when given), `--fake-llm`, `--print-token`, `--new-token`.
-Windows console: call `sys.stdout.reconfigure(encoding="utf-8")` at start.
+Command line: `nexcore run|guard|start|stop|restart|up|down|status|pin|doctor|token`,
+options `--port N`, `--data-dir PATH` (config lives there too when given) and for
+tests `--fake-llm`.
 
 ## 3. Laptop config files (M19)
 
@@ -159,7 +159,7 @@ Wrong PIN -> 403. After 5 wrong PINs the PIN is replaced (new PIN printed) and
 - `version`: the bridge's own version (M19). The app shows it in Settings and
   compares it with the app version: on a milestone mismatch it says in plain
   words which side to update (app newer -> install a newer IPA; bridge newer ->
-  git pull + `ops/start-bridge.ps1`).
+  Settings > Updates).
 - `lmstudio` key kept for compatibility; `engine` says what is behind it.
 - `issues` (M17): plain-word diagnostics, empty list = nothing wrong
   (`nexbridge/health.py`).
@@ -794,15 +794,15 @@ without `tools`.
 
 ## 4.8: the guard
 
-`bridge/nex_guard.py` starts the bridge and starts it again after a crash or
-when `/ping` stays silent for about 4 minutes; its header describes how the two
-talk. `/v1/status` has `guarded`: false = nobody would restart this copy.
+`nexcore guard` starts the bridge and starts it again after a crash or when
+`/ping` stays silent for about 4 minutes; `nexcore/src/guard.rs` describes how
+the two talk. `/v1/status` has `guarded`: false = nobody would restart this copy.
 A restart from the app ends the bridge with code 75 and the guard starts it.
 
-A bridge update stays "running" (step `bridge-start`) until the guard has seen
-`/ping`, `/v1/status` and `/v1/services` work for 15 s. If the new version
-crashes twice or does not answer in 150 s, the guard goes back with `git reset
---keep` and the job ends with `ok: false`.
+A bridge update (5.0: steps `bridge-download`, `bridge-install`, `bridge-start`)
+stays "running" until the guard has seen `/ping`, `/v1/status` and
+`/v1/services` work for 15 s. If the new version crashes twice or does not answer
+in 90 s, the guard puts the old program back and the job ends with `ok: false`.
 
 A pairing token is valid for 365 days after its last use.
 
@@ -811,3 +811,42 @@ A pairing token is valid for 365 days after its last use.
 `POST /v1/model/page` -> `{"url": "http://100.x.y.z:8444/"}`. Sets up
 `tailscale serve --tcp=8444` to 127.0.0.1:8080 the first time. 502 with
 `model_page` and a plain message when Tailscale can't do it.
+
+## 5.0: new
+
+- `GET /` (no auth): NexCore in the browser. The page holds nothing; it pairs with
+  the PIN like the app.
+- `GET /v1/system/stream` -> SSE, event `system` with a sample every 2 s.
+- `GET /v1/logs/search?q=&service=&limit=1..1000` -> `{"results": [{"service",
+  "name", "line"}], "more": bool}`, newest first for each service. Without
+  `service`: all logs, the bridge's own too.
+- `GET /v1/chats/search?q=&limit=1..200` -> `{"results": [{"id", "title",
+  "updated", "text"}]}`.
+- `GET /v1/terminal/run/<id>/stream?after=` -> SSE, `output` events and one `done`,
+  each in the shape of `GET /v1/terminal/run/<id>`. That route also takes `wait=1`:
+  it answers as soon as there is news, after 20 s at the latest.
+- `GET /v1/bridge/stats` -> `{"requests", "average_ms", "slowest": [{"path",
+  "count", "longest_ms"}], "ram_mb", "live_streams", "uptime_s"}`.
+- `GET /v1/pin` -> `{"pin", "seconds_left"}`, only with the laptop's own token.
+- `/v1/status` has `"engine": "rust"`; a backup also holds `automations`.
+
+### Automations
+
+`GET /v1/automations` -> `{"automations": [...], "when": [{"id", "name",
+"needs_service"}], "then": [{"id", "name"}]}`. The lists are there to build a form.
+
+`POST /v1/automations` -> 201 `{"automation": {...}}`:
+```json
+{"name": "optional", "when": "service_crashed", "service": "basalt",
+ "then": "notify", "message": "Basalt crashed", "wait_minutes": 5}
+```
+- `when`: `service_stopped`, `service_crashed`, `service_started` (need `service`),
+  `battery_low`, `on_battery`, `plugged_in`, `gpu_hot`, `ram_low`, `disk_low`. The
+  last three use the watchdog's limits and need the watchdog switched on.
+- `then`: `command` (`command_id`), `service` (`target`, `action` start, stop or
+  restart), `stop_everything`, `notify` (`message`; needs ntfy), `sleep`.
+- A rule rests for `wait_minutes` (1..1440, default 5) after it ran. One that would
+  set itself off again is refused with 400.
+- `POST /v1/automations/<id>/toggle` `{"enabled": bool}`, `POST .../run` (now, to try
+  it), `DELETE /v1/automations/<id>`. New event on `/v1/events`: `automation`
+  `{"id", "ok", "message"}`.
