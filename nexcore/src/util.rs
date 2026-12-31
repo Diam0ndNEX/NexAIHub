@@ -374,3 +374,18 @@ pub fn sleep(seconds: f64) {
 pub fn failed(message: impl Into<String>) -> J {
     json!({"ok": false, "message": message.into()})
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+    #[test]
+    fn numbers_survive_the_disk() {
+        // Times are compared after a restart: the last digit counts.
+        for i in 0..20_000 {
+            let t = 1_798_686_600.0 + i as f64 * 0.012_345_678_9;
+            let text = json!({"t": t}).to_string();
+            assert_eq!(parse_json(text.as_bytes()).unwrap()["t"].as_f64(), Some(t));
+        }
+    }
+}
