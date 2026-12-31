@@ -999,6 +999,9 @@ struct ProcessEntry: Codable, Hashable, Identifiable {
     var name: String
     var ramMb: Double
     var cpuPct: Double
+    /// 5.1: what a Python or a console is there for, and whose it is.
+    var what: String?
+    var service: String?
 
     var id: Int { pid }
 }

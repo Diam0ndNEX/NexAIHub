@@ -26,9 +26,11 @@ update the newest entry is shown once on first launch.
 - Logs: only errors, letter size, explain with the model.
 - Home: your terminals, and you choose the cards and their order.
 - Hold the app's icon for a new terminal. Shortcuts can run a command in one.
+- Processes show what each Python is there for. NexCore itself no longer starts
+  one every few seconds to ask Hermes how it is.
 - Fixed: alerts from the laptop came through only when something else happened.
 - Fixed: text in the chat ran one piece behind.
-- The whole list, 109 points, is in docs/IMPROVEMENTS-5.1.md on GitHub.
+- The whole list, 111 points, is in docs/IMPROVEMENTS-5.1.md on GitHub.
 
 ## 5.0.0 - 2026-12-31
 

@@ -32,6 +32,7 @@ pub struct Usage {
     pub name: String,
     pub ram: u64,
     pub cpu_s: f64,
+    pub parent: u32,
 }
 
 /// The open, locked file; None when somebody else holds it. The system lets
@@ -183,6 +184,9 @@ mod imp {
     pub fn usage() -> Vec<Usage> {
         vec![]
     }
+    pub fn command_line(_pid: u32) -> Option<String> {
+        None
+    }
     pub fn has_desktop() -> bool {
         false
     }
@@ -274,7 +278,33 @@ mod imp {
         let mut place: OVERLAPPED = unsafe { zeroed() };
         unsafe { LockFileEx(file.as_raw_handle() as HANDLE, LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY, 0, 1, 0, &mut place) != 0 }
     }
+    #[link(name = "ntdll")]
+    extern "system" {
+        fn NtQueryInformationProcess(process: HANDLE, what: i32, to: *mut c_void, size: u32, needed: *mut u32) -> i32;
+    }
+    /// How a program was started, with everything behind its name.
+    pub fn command_line(pid: u32) -> Option<String> {
+        const COMMAND_LINE: i32 = 60;
+        let h = open(pid, PROCESS_QUERY_LIMITED_INFORMATION)?;
+        // A UNICODE_STRING (length in bytes, room, pointer) and its text.
+        let mut room = vec![0u64; 9000];
+        let mut needed = 0;
+        if unsafe { NtQueryInformationProcess(h.0, COMMAND_LINE, room.as_mut_ptr().cast(), (room.len() * 8) as u32, &mut needed) } < 0 {
+            return None;
+        }
+        let bytes = (room[0] & 0xFFFF) as usize;
+        let text = room[1] as *const u16;
+        let start = room.as_ptr() as usize;
+        // The pointer has to lie inside what was just filled.
+        if (text as usize) < start || text as usize + bytes > start + room.len() * 8 {
+            return None;
+        }
+        Some(String::from_utf16_lossy(unsafe { std::slice::from_raw_parts(text, bytes / 2) }))
+    }
     fn each_process(mut f: impl FnMut(u32, String)) {
+        each_with_parent(|pid, name, _| f(pid, name));
+    }
+    fn each_with_parent(mut f: impl FnMut(u32, String, u32)) {
         unsafe {
             let snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
             if snap == INVALID_HANDLE_VALUE {
@@ -285,7 +315,7 @@ mod imp {
             entry.dwSize = size_of::<PROCESSENTRY32W>() as u32;
             let mut more = Process32FirstW(snap.0, &mut entry);
             while more != 0 {
-                f(entry.th32ProcessID, narrow(&entry.szExeFile));
+                f(entry.th32ProcessID, narrow(&entry.szExeFile), entry.th32ParentProcessID);
                 more = Process32NextW(snap.0, &mut entry);
             }
         }
@@ -440,7 +470,7 @@ mod imp {
     }
     pub fn usage() -> Vec<Usage> {
         let mut found = vec![];
-        each_process(|pid, name| {
+        each_with_parent(|pid, name, parent| {
             let Some(h) = (pid != 0).then(|| open(pid, PROCESS_QUERY_LIMITED_INFORMATION)).flatten() else { return };
             let mut m: PROCESS_MEMORY_COUNTERS = unsafe { zeroed() };
             let size = size_of::<PROCESS_MEMORY_COUNTERS>() as u32;
@@ -449,7 +479,7 @@ mod imp {
             }
             let cpu_s = times(&h).map_or(0.0, |t| (time_of(t[2]) + time_of(t[3])) as f64 / 1e7);
             let name = name.strip_suffix(".exe").unwrap_or(&name).to_string();
-            found.push(Usage { pid, name, ram: m.WorkingSetSize as u64, cpu_s });
+            found.push(Usage { pid, name, ram: m.WorkingSetSize as u64, cpu_s, parent });
         });
         found
     }

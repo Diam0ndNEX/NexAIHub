@@ -175,7 +175,8 @@ struct ProcessesView: View {
     @State private var target: ProcessEntry?
 
     private var processes: [ProcessEntry] {
-        let all = (response?.processes ?? []).filter { search.isEmpty || $0.name.localizedCaseInsensitiveContains(search) || "\($0.pid)" == search }
+        let all = (response?.processes ?? []).filter { search.isEmpty || $0.name.localizedCaseInsensitiveContains(search) || "\($0.pid)" == search
+            || ($0.what ?? "").localizedCaseInsensitiveContains(search) || ($0.service ?? "").localizedCaseInsensitiveContains(search) }
         return byCPU ? all.sorted { $0.cpuPct > $1.cpuPct } : all
     }
 
@@ -198,7 +199,10 @@ struct ProcessesView: View {
                             HStack {
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(process.name).font(.body.weight(.medium)).lineLimit(1)
-                                    Text("\(process.pid)").font(.caption).foregroundStyle(.secondary)
+                                    Text([process.service.map(Format.shortName), process.what, "\(process.pid)"].compactMap { $0 }.joined(separator: ", "))
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                        .lineLimit(2)
                                 }
                                 Spacer()
                                 VStack(alignment: .trailing, spacing: 2) {

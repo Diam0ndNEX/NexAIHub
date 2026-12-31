@@ -113,8 +113,10 @@
 104. Schedules: "Run now".
 105. Choose the cards on Home and their order.
 106. Updating or restarting the bridge warns when terminals are open.
+107. Processes say what each Python is there for, and which service it belongs to.
+108. NexCore no longer starts a Python every few seconds to ask Hermes how it is.
 
 ## Fixed
-107. Live events showed one event late: an alert only came through when something else happened.
-108. Text in the chat ran one piece behind.
-109. Rare characters could cut off a live event or a piece of a reply.
+109. Live events showed one event late: an alert only came through when something else happened.
+110. Text in the chat ran one piece behind.
+111. Rare characters could cut off a live event or a piece of a reply.

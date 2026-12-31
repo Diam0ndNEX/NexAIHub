@@ -1041,7 +1041,21 @@ impl Bridge {
                 let text = body["text"].as_str().filter(|t| !t.is_empty()).ok_or_else(|| bad("text is required"))?;
                 ok(laptop::set_clipboard(text))
             }
-            ("GET", ["processes"]) => ok(self.processes.top(req.number("limit", 15, 1, 50) as usize)),
+            ("GET", ["processes"]) => {
+                let mut found = self.processes.top(req.number("limit", 15, 1, 50) as usize);
+                // Which service it belongs to, itself or through its parents.
+                let mut owners: HashMap<i64, String> = self.control.cards().iter().filter_map(|c| Some((int_of(&c["pid"])?, txt(c, "name")))).collect();
+                owners.insert(std::process::id() as i64, "NexCore".into());
+                for p in found["processes"].as_array_mut().into_iter().flatten() {
+                    let above = p.as_object_mut().and_then(|o| o.shift_remove("above")).unwrap_or(J::Null);
+                    let own = int_of(&p["pid"]).and_then(|pid| owners.get(&pid));
+                    // Everything NexCore started hangs below it; only a real
+                    // service says something there.
+                    let owner = own.or_else(|| above.as_array().into_iter().flatten().filter_map(int_of).find_map(|pid| owners.get(&pid)).filter(|n| *n != "NexCore"));
+                    p["service"] = json!(owner);
+                }
+                ok(found)
+            }
             ("POST", ["processes", "end"]) => {
                 let pid = req.json()?["pid"].clone();
                 // Ending a watched service from the list is the owner's doing.

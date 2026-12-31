@@ -240,11 +240,23 @@ impl Processes {
         if gpu.is_empty() {
             gpu = parse_gpu(&output("nvidia-smi", &["--query-compute-apps=pid,process_name,used_memory", "--format=csv,noheader,nounits"], 8.0));
         }
+        let parents: HashMap<u32, u32> = all.iter().map(|u| (u.pid, u.parent)).collect();
+        // The programs that started it, the nearest first.
+        let above = |pid: u32| -> Vec<u32> {
+            let mut found = vec![];
+            let mut at = pid;
+            while let Some(p) = parents.get(&at).filter(|p| **p != 0 && !found.contains(*p) && found.len() < 12) {
+                found.push(*p);
+                at = *p;
+            }
+            found
+        };
         let mut top: Vec<&os::Usage> = all.iter().collect();
         top.sort_by_key(|u| std::cmp::Reverse(u.ram));
         let rows: Vec<J> = top.iter().take(50).map(|u| {
             let used = old.get(&u.pid).map_or(0.0, |b| (u.cpu_s - b).max(0.0));
-            json!({"pid": u.pid, "name": cut(&u.name, 80), "ram_mb": mb(u.ram), "cpu_pct": r1(used / span * 100.0)})
+            json!({"pid": u.pid, "name": cut(&u.name, 80), "ram_mb": mb(u.ram), "cpu_pct": r1(used / span * 100.0),
+                   "what": os::command_line(u.pid).and_then(|l| purpose(&u.name, &l)), "above": above(u.pid)})
         }).collect();
         json!({"processes": rows, "gpu": gpu, "supported": true})
     }
@@ -269,6 +281,45 @@ impl Processes {
         say(&format!("[processes] end pid {pid} -> {}", if ok { "ok" } else { "failed" }));
         json!({"ok": ok, "pid": pid, "message": text})
     }
+}
+/// What a program that can be anything (Python, Node, a shell) is there for:
+/// the script or module and the words after it. Never options, because they
+/// can hold a password.
+fn purpose(name: &str, line: &str) -> Option<String> {
+    let name = name.to_lowercase();
+    if !["python", "node", "cmd", "powershell", "pwsh", "bash", "java", "uv", "hermes"].iter().any(|p| name.starts_with(p)) {
+        return None;
+    }
+    let mut words: Vec<String> = vec![String::new()];
+    let mut quoted = false;
+    for c in line.chars() {
+        match c {
+            '"' => quoted = !quoted,
+            c if c.is_whitespace() && !quoted => words.push(String::new()),
+            c => words.last_mut().unwrap().push(c),
+        }
+    }
+    let base = |w: &str| w.rsplit(['/', '\\']).next().unwrap_or("").trim_end_matches(".py").trim_end_matches(".exe").trim_end_matches("-script").to_string();
+    let mut rest = words.into_iter().filter(|w| !w.is_empty()).skip(1).peekable();
+    let mut found: Vec<String> = vec![];
+    while let Some(w) = rest.next() {
+        if found.is_empty() {
+            if w == "-m" {
+                found.push(rest.next()?);
+            } else if w == "-c" {
+                return Some("a short script".into());
+            } else if w.starts_with('-') || (w.starts_with('/') && w.len() < 4) {
+                continue;
+            } else {
+                found.push(base(&w));
+            }
+        } else if w.starts_with('-') || w.starts_with('/') || w.contains(['=', ':']) || found.len() == 3 {
+            break;
+        } else {
+            found.push(cut(&w, 40));
+        }
+    }
+    Some(cut(&found.join(" "), 80)).filter(|t| !t.is_empty())
 }
 fn parse_gpu(text: &str) -> Vec<J> {
     text.lines().filter_map(|l| {
@@ -430,6 +481,15 @@ pub fn startup() -> J {
 mod tests {
     use super::*;
     use std::cell::RefCell;
+    #[test]
+    fn what_a_python_is_there_for() {
+        assert_eq!(purpose("python", r#""C:\Program Files\Python312\python.exe" "C:\h\Scripts\hermes.exe" dashboard --port 9119"#).as_deref(), Some("hermes dashboard"));
+        assert_eq!(purpose("pythonw", "pythonw.exe -m hermes_cli.main gateway run --replace").as_deref(), Some("hermes_cli.main gateway run"));
+        assert_eq!(purpose("cmd", "cmd.exe /c \"hermes gateway start\"").as_deref(), Some("hermes gateway start"));
+        assert_eq!(purpose("python", "python x.py --token abc secret").as_deref(), Some("x"));
+        assert_eq!(purpose("python", "python x.py key=abc").as_deref(), Some("x"));
+        assert_eq!(purpose("explorer", "explorer.exe a"), None);
+    }
     #[test]
     fn page() {
         let calls = RefCell::new(vec![]);

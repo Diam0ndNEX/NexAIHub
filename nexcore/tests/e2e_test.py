@@ -160,6 +160,9 @@ def consoles(call, raw, base, data):
         call("DELETE", "/v1/terminals/" + t.id)
         check(shell + ": closed ones are gone", call("GET", "/v1/terminals")[1]["terminals"] == [])
     if NT:
+        rows = call("GET", "/v1/processes?limit=50")[1]["processes"]
+        check("processes: what each Python is there for", any("e2e_test" in (p["what"] or "") for p in rows), [p for p in rows if "python" in p["name"].lower()])
+        check("processes: NexCore knows itself", any(p["service"] for p in rows if p["name"].lower().startswith("nexcore")) or not any(p["name"].lower().startswith("nexcore") for p in rows), [p for p in rows if p["service"]])
         t = Console(shell="cmd")
         t.wait(lambda t: "133;B" in t.text)
         t.type("cd /d %TEMP%\r")

@@ -20,6 +20,9 @@ use std::time::{Duration, Instant};
 const TABLE_TTL: Duration = Duration::from_millis(700);
 const PORT_WAIT: f64 = 10.0; // the answer to "start" waits this long at most
 const STATUS_TTL: f64 = 8.0;
+/// The status command of Hermes starts a whole Python each time. While the
+/// process it named is alive, the answer is known without asking.
+const STATUS_ALIVE_TTL: f64 = 900.0;
 const HEALTH_TTL: Duration = Duration::from_secs(5);
 const EXAMPLE: &str = include_str!("../../bridge/services.example.json");
 
@@ -296,7 +299,13 @@ impl Services {
             let mut k = self.known.lck();
             let s = k.status.entry(def.id.clone()).or_default();
             let ttl = STATUS_TTL.max(3.0 * s.took);
-            if let Some((_, r, p)) = s.answer.filter(|a| now() - a.0 < ttl) {
+            let known = s.answer.filter(|a| {
+                // Older than the answer, or it is another program that got
+                // the same number.
+                let alive = a.1 && a.2.is_some_and(|pid| os::alive(pid) && os::started(pid).is_some_and(|t| t < a.0 + 2.0));
+                now() - a.0 < if alive { STATUS_ALIVE_TTL } else if a.1 { ttl } else { ttl.max(20.0) }
+            });
+            if let Some((_, r, p)) = known {
                 return Some((r, p));
             }
             if !std::mem::replace(&mut s.asking, true) {
@@ -698,6 +707,25 @@ mod tests {
         let r = s.action("bad", "stop", false).ok().unwrap();
         assert_eq!((r["ok"].as_bool(), r["service"]["state"].as_str()), (Some(true), Some("stopped")));
         assert!(matches!(s.action("nope", "start", false), Err(Problem::Missing)));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_living_process_is_not_asked_about_again() {
+        let mut gateway = std::process::Command::new("sleep").arg("60").spawn().unwrap();
+        let count = std::env::temp_dir().join(format!("nex-count-{}", hex(&random(6))));
+        let line = format!("echo x >> {}; echo 'Gateway process running (PID: {})'", count.display(), gateway.id());
+        let (s, dir) = setup(json!([{"id": "gw", "status_command": line}]));
+        let asked = || std::fs::read_to_string(&count).unwrap_or_default().lines().count();
+        assert_eq!(s.cards().0[0]["running"], true);
+        // Long ago, but it still runs.
+        s.known.lck().status.get_mut("gw").unwrap().answer.as_mut().unwrap().0 -= 300.0;
+        gateway.kill().unwrap();
+        gateway.wait().unwrap();
+        s.cards();
+        wait_until(3.0, || asked() == 2);
+        assert_eq!(asked(), 2, "dead: asked at once");
+        std::fs::remove_file(count).unwrap();
         std::fs::remove_dir_all(dir).unwrap();
     }
     #[cfg(unix)]
