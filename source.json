@@ -16,12 +16,21 @@
       "iconURL": "https://raw.githubusercontent.com/Diam0ndNEX/NexAIHub/source/icon.png",
       "tintColor": "#3B82F6",
       "category": "utilities",
-      "version": "4.8.1",
-      "versionDate": "2026-12-27T08:39:14Z",
-      "versionDescription": "- After a Basalt update that works, only the new version and the one before it\n  stay on the laptop. Older version folders are deleted.\n- Your own .bat files next to them are pointed at the new version.",
-      "downloadURL": "https://github.com/Diam0ndNEX/NexAIHub/releases/download/build-184/NexAIHub.ipa",
-      "size": 3774278,
+      "version": "5.0.0",
+      "versionDate": "2026-12-31T04:15:39Z",
+      "versionDescription": "- The laptop side is written anew, in Rust: one program, nexcore.exe. It\n  answers faster, needs less memory and no longer needs Python (only scripts in\n  the chat still do). Pairing, settings, chats and services stay as they are.\n- Updates of the bridge are a finished, checked program from GitHub. If a new\n  one does not run properly, the old one comes back by itself.\n- New: NexCore in the browser. Open the bridge's address on any device, with\n  the PIN: control, logs, terminal and the timeline.\n- New: automations. For example: when a service crashes, send a push. When the\n  GPU is hot,…",
+      "downloadURL": "https://github.com/Diam0ndNEX/NexAIHub/releases/download/build-189/NexAIHub.ipa",
+      "size": 3774608,
       "versions": [
+        {
+          "version": "5.0.0",
+          "buildVersion": "189",
+          "date": "2026-12-31T04:15:39Z",
+          "localizedDescription": "- The laptop side is written anew, in Rust: one program, nexcore.exe. It\n  answers faster, needs less memory and no longer needs Python (only scripts in\n  the chat still do). Pairing, settings, chats and services stay as they are.\n- Updates of the bridge are a finished, checked program from GitHub. If a new\n  one does not run properly, the old one comes back by itself.\n- New: NexCore in the browser. Open the bridge's address on any device, with\n  the PIN: control, logs, terminal and the timeline.\n- New: automations. For example: when a service crashes, send a push. When the\n  GPU is hot,…",
+          "downloadURL": "https://github.com/Diam0ndNEX/NexAIHub/releases/download/build-189/NexAIHub.ipa",
+          "size": 3774608,
+          "minOSVersion": "18.0"
+        },
         {
           "version": "4.8.1",
           "buildVersion": "184",
