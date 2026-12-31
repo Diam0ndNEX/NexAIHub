@@ -67,6 +67,7 @@ final class TerminalCanvas: UIScrollView, UIKeyInput, UIScrollViewDelegate, UIEd
         let triple = UITapGestureRecognizer(target: self, action: #selector(tripleTapped))
         triple.numberOfTapsRequired = 3
         double.require(toFail: triple)
+        tap.require(toFail: double)
         let hold = UILongPressGestureRecognizer(target: self, action: #selector(pressed))
         hold.minimumPressDuration = 0.35
         let pinch = UIPinchGestureRecognizer(target: self, action: #selector(pinched))

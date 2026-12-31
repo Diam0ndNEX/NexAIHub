@@ -674,41 +674,54 @@ private struct TerminalKeyButton: View {
     let key: TerminalBarKey
     let on: Bool
     let action: () -> Void
-    @State private var holding: Task<Void, Never>?
+    /// Set while it repeats, so that letting go does not press it once more.
+    @State private var repeated = false
 
     var body: some View {
-        Group {
-            if let symbol = key.symbol { Image(systemName: symbol) } else { Text(key.label) }
+        Button {
+            if repeated {
+                repeated = false
+            } else {
+                Haptics.selection()
+                action()
+            }
+        } label: {
+            Group {
+                if let symbol = key.symbol { Image(systemName: symbol) } else { Text(key.label) }
+            }
+            .font(.footnote.weight(.semibold))
+            .frame(minWidth: 38, minHeight: 32)
+            .padding(.horizontal, 3)
+            .contentShape(Rectangle())
         }
-        .font(.footnote.weight(.semibold))
-        .frame(minWidth: 38, minHeight: 32)
-        .padding(.horizontal, 3)
-        .foregroundStyle(on ? Theme.onAccent : Color.primary)
-        .background(on ? Theme.accent : Theme.raised, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-        .contentShape(Rectangle())
-        .onTapGesture {
-            Haptics.selection()
-            action()
-        }
-        .onLongPressGesture(minimumDuration: 0.35, maximumDistance: 30) {
-            guard key.repeats else { return }
-            holding = Task {
-                // The gesture ends by itself; it stops when the finger lifts.
+        .buttonStyle(RepeatingKeyStyle(on: on, repeats: key.repeats, repeated: $repeated, action: action))
+        .accessibilityLabel(key.name)
+        .accessibilityAddTraits(on ? .isSelected : [])
+    }
+}
+/// A key that goes on for as long as it is held.
+private struct RepeatingKeyStyle: ButtonStyle {
+    let on: Bool
+    let repeats: Bool
+    @Binding var repeated: Bool
+    let action: () -> Void
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .foregroundStyle(on ? Theme.onAccent : Color.primary)
+            .background(on ? Theme.accent : Theme.raised, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .opacity(configuration.isPressed ? 0.6 : 1)
+            .task(id: configuration.isPressed) {
+                guard repeats, configuration.isPressed else { return }
+                repeated = false
+                try? await Task.sleep(nanoseconds: 400_000_000)
+                // Ends by itself: letting go changes the id of this task.
                 while !Task.isCancelled {
+                    repeated = true
                     action()
                     try? await Task.sleep(nanoseconds: 60_000_000)
                 }
             }
-        } onPressingChanged: { pressing in
-            if !pressing {
-                holding?.cancel()
-                holding = nil
-            }
-        }
-        .accessibilityElement()
-        .accessibilityLabel(key.name)
-        .accessibilityAddTraits(on ? [.isButton, .isSelected] : .isButton)
-        .accessibilityAction { action() }
     }
 }
 
