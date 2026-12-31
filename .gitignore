@@ -11,6 +11,7 @@ bridge/services.json
 bridge/commands.json
 bridge/schedules.json
 bridge/automations.json
+bridge/moved-services.json
 bridge/*.bak
 bridge/config.broken-*.json
 bridge/nexcore*

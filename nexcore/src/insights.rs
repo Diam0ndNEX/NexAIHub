@@ -213,6 +213,11 @@ pub fn checkup(f: &Facts) -> J {
     if tailscale.is_object() && !flag(tailscale, "running") {
         add("tailscale", BAD, "Tailscale is off".into(), "Away from home the app can't reach the laptop without it.".into(), J::Null);
     }
+    let old = card("hermes-dashboard");
+    if flag(old, "running") && old["part_of"].is_null() && flag(card("hermes-gateway"), "running") {
+        add("hermes-dashboard", WARN, "The Hermes dashboard is outdated".into(),
+            "Since Hermes 1.0 the gateway has its own web page, which the Hermes phone app uses too. The dashboard is one more program in memory. In a terminal, \"hermes gateway migrate --backends\" shows how to move; it changes nothing by itself.".into(), J::Null);
+    }
     if f.slowdown.is_object() {
         let model = f.stack.iter().find(|i| card(i)["port"] == 8080);
         add("slowdown", WARN, "The model is slower than usual".into(), txt(f.slowdown, "message"),

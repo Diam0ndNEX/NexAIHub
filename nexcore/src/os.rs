@@ -117,6 +117,14 @@ mod imp {
         }
         found
     }
+    /// program -> the one that started it
+    pub fn parents() -> HashMap<u32, u32> {
+        let ppid = |pid: u32| -> Option<u32> {
+            let stat = std::fs::read(format!("/proc/{pid}/stat")).ok()?;
+            String::from_utf8_lossy(&stat).rsplit_once(')')?.1.split_whitespace().nth(1)?.parse().ok()
+        };
+        processes().all.into_iter().filter_map(|p| Some((p, ppid(p)?))).collect()
+    }
     pub fn alive(pid: u32) -> bool {
         unsafe {
             // Our own dead child counts as alive until it is collected.
@@ -319,6 +327,13 @@ mod imp {
                 more = Process32NextW(snap.0, &mut entry);
             }
         }
+    }
+    pub fn parents() -> HashMap<u32, u32> {
+        let mut found = HashMap::new();
+        each_with_parent(|pid, _, parent| {
+            found.insert(pid, parent);
+        });
+        found
     }
     pub fn processes() -> Procs {
         let mut found = Procs::default();

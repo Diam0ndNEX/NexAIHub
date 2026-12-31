@@ -115,8 +115,9 @@
 106. Updating or restarting the bridge warns when terminals are open.
 107. Processes say what each Python is there for, and which service it belongs to.
 108. NexCore no longer starts a Python every few seconds to ask Hermes how it is.
+109. NexCore knows that the Hermes dashboard is outdated, says so, and copes with the gateway taking over its port.
 
 ## Fixed
-109. Live events showed one event late: an alert only came through when something else happened.
-110. Text in the chat ran one piece behind.
-111. Rare characters could cut off a live event or a piece of a reply.
+110. Live events showed one event late: an alert only came through when something else happened.
+111. Text in the chat ran one piece behind.
+112. Rare characters could cut off a live event or a piece of a reply.

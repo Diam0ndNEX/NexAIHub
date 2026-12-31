@@ -149,10 +149,21 @@ struct Known {
 }
 pub struct Services {
     dir: PathBuf,
+    moved: Mutex<HashMap<String, String>>, // service -> the one that does its job now
     known: Mutex<Known>,
     procs: Mutex<Option<(Instant, Arc<os::Procs>)>>,
     ports: Mutex<Option<(Instant, Arc<HashMap<u16, u32>>)>>,
     last_list: Mutex<(Option<Instant>, Vec<J>)>,
+}
+/// Is one of the two programs the other one's parent (or grandparent)?
+fn related(a: Option<i64>, b: Option<i64>) -> bool {
+    let (Some(a), Some(b)) = (a.map(|p| p as u32), b.map(|p| p as u32)) else { return false };
+    let parents = os::parents();
+    let above = |mut pid: u32, wanted: u32| (0..3).any(|_| {
+        pid = parents.get(&pid).copied().unwrap_or(0);
+        pid == wanted && pid != 0
+    });
+    above(a, b) || above(b, a)
 }
 fn cached<T>(slot: &Mutex<Option<(Instant, Arc<T>)>>, make: impl FnOnce() -> T) -> Arc<T> {
     let mut slot = slot.lck();
@@ -189,7 +200,8 @@ impl Services {
         Self::at(&places.cfg_dir)
     }
     fn at(dir: &Path) -> Arc<Services> {
-        Arc::new(Services { dir: dir.into(), known: Default::default(), procs: Default::default(), ports: Default::default(), last_list: Default::default() })
+        let moved = read_json(&dir.join("moved-services.json")).and_then(|d| serde_json::from_value(d).ok()).unwrap_or_default();
+        Arc::new(Services { dir: dir.into(), moved: Mutex::new(moved), known: Default::default(), procs: Default::default(), ports: Default::default(), last_list: Default::default() })
     }
     pub fn definitions(&self) -> (Vec<Def>, Option<String>) {
         let (items, mut error) = load_list(&self.dir, "services");
@@ -439,6 +451,16 @@ impl Services {
         }
         let mut cards = last.1.clone();
         drop(last);
+        self.notice_moved(&cards);
+        let moved = self.moved.lck().clone();
+        for card in &mut cards {
+            let Some(owner) = moved.get(card["id"].as_str().unwrap_or("")) else { continue };
+            card["part_of"] = json!(owner);
+            card["controllable"] = json!(false);
+            card["status_only"] = json!(true);
+            card["actions"] = json!([]);
+            card["stop_warning"] = json!(format!("This is part of {owner} now. Stop or restart that one."));
+        }
         let k = self.known.lck();
         for card in &mut cards {
             if let Some((doing, since)) = k.acting.get(card["id"].as_str().unwrap_or("")) {
@@ -451,6 +473,38 @@ impl Services {
             }
         }
         (cards, error)
+    }
+    /// Since Hermes 1.0 the gateway itself can answer on the port of the old
+    /// dashboard. It is one program then: stopping "the dashboard" would end
+    /// the gateway, and starting it could take the port away. This is kept on
+    /// the disk, because after a restart of the laptop the gateway may come up
+    /// later than "Start everything".
+    fn notice_moved(&self, cards: &[J]) {
+        let programs: Vec<(&J, String)> = cards.iter().filter(|c| c["port"].is_null() && !c["pid"].is_null() && flag(c, "controllable")).map(|c| (&c["pid"], txt(c, "name"))).collect();
+        let mut moved = self.moved.lck();
+        let before = moved.clone();
+        for card in cards.iter().filter(|c| !c["port"].is_null() && !c["pid"].is_null()) {
+            let id = txt(card, "id");
+            // Hermes names the program that was started, and the one that
+            // answers can be its child.
+            let mine = int_of(&card["pid"]);
+            match programs.iter().find(|(pid, _)| int_of(pid) == mine || related(int_of(pid), mine)) {
+                Some((_, owner)) => {
+                    moved.insert(id, owner.clone());
+                }
+                // A program of its own again: it was moved back.
+                None if !programs.is_empty() => {
+                    moved.remove(&id);
+                }
+                None => {}
+            }
+        }
+        if *moved != before {
+            let _ = write_json(&self.dir.join("moved-services.json"), &json!(*moved));
+        }
+    }
+    pub fn part_of(&self, id: &str) -> Option<String> {
+        self.moved.lck().get(id).cloned()
     }
     /// Every log there is: (id, name, path). For the search.
     pub fn logs(&self) -> Vec<(String, String, PathBuf)> {
@@ -475,6 +529,11 @@ impl Services {
     /// One action at a time for a service; two on the same port count as one.
     pub fn action(self: &Arc<Self>, id: &str, action: &str, stop_conflicts: bool) -> Answer {
         let def = self.find(id)?;
+        if let Some(owner) = self.part_of(id) {
+            let mut card = self.public(&def, false);
+            card["part_of"] = json!(owner);
+            return Ok(json!({"ok": action == "start", "already": true, "service": card, "message": format!("{} is part of {owner} now. Use that one.", def.name)}));
+        }
         let action = match action {
             "start" => "start",
             "stop" => "stop",
@@ -707,6 +766,32 @@ mod tests {
         let r = s.action("bad", "stop", false).ok().unwrap();
         assert_eq!((r["ok"].as_bool(), r["service"]["state"].as_str()), (Some(true), Some("stopped")));
         assert!(matches!(s.action("nope", "start", false), Err(Problem::Missing)));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn parents_and_children() {
+        let me = std::process::id();
+        let mut child = std::process::Command::new("sleep").arg("20").spawn().unwrap();
+        assert!(related(Some(me as i64), Some(child.id() as i64)) && !related(Some(child.id() as i64), Some(child.id() as i64)));
+        child.kill().unwrap();
+        child.wait().unwrap();
+    }
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn one_program_behind_two_entries() {
+        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let (port, me) = (server.local_addr().unwrap().port(), std::process::id());
+        let (s, dir) = setup(json!([{"id": "dash", "port": port, "start": {"command": "x"}},
+            {"id": "gw", "name": "Gateway", "status_command": format!("echo 'Gateway process running (PID: {me})'"), "start": {"command": "x"}}]));
+        let cards = s.cards().0;
+        assert_eq!((cards[0]["part_of"].as_str(), cards[0]["controllable"].as_bool(), cards[1]["controllable"].as_bool()), (Some("Gateway"), Some(false), Some(true)));
+        // Not even a direct order hits the other one, also after a restart
+        // while nobody answers on the port yet.
+        assert!(!flag(&s.action("dash", "stop", false).ok().unwrap(), "ok"));
+        drop(server);
+        let again = Services::at(&dir);
+        assert!(flag(&again.action("dash", "start", false).ok().unwrap(), "already"));
         std::fs::remove_dir_all(dir).unwrap();
     }
     #[cfg(target_os = "linux")]

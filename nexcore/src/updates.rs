@@ -535,7 +535,7 @@ impl Updates {
     fn update_hermes(&self) -> Res<String> {
         self.begin("hermes-stop", "");
         let cards = self.control.cards();
-        let running: Vec<String> = self.control.defs().iter().filter(|d| d.id.starts_with("hermes") && d.controllable())
+        let running: Vec<String> = self.control.defs().iter().filter(|d| d.id.starts_with("hermes") && d.controllable() && self.control.services.part_of(&d.id).is_none())
             .filter(|d| cards.iter().any(|c| c["id"] == d.id && flag(c, "running"))).map(|d| d.id.clone()).collect();
         let result = (|| {
             for id in &running {

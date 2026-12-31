@@ -67,9 +67,9 @@ impl Control {
         let defs = self.defs();
         let saved: Vec<String> = self.cfg.get("stack_services").as_array().into_iter().flatten().map(text_of).collect();
         if saved.is_empty() {
-            return automatic(&defs);
+            return automatic(&defs).into_iter().filter(|i| self.services.part_of(i).is_none()).collect();
         }
-        saved.into_iter().filter(|i| defs.iter().any(|d| d.id == *i && d.controllable())).collect()
+        saved.into_iter().filter(|i| defs.iter().any(|d| d.id == *i && d.controllable()) && self.services.part_of(i).is_none()).collect()
     }
     pub fn select(&self, body: &J) -> Result<J, String> {
         let wanted: Vec<String> = body["services"].as_array().ok_or("services must be a list of ids")?.iter().map(text_of).collect();
