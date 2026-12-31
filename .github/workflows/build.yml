@@ -315,6 +315,16 @@ jobs:
             xcrun simctl boot "$UDID" 2>/dev/null || true
           fi
           echo "UDID=$UDID" >> $GITHUB_ENV
+      - name: Cargo cache
+        uses: actions/cache@v4
+        with:
+          key: nexcore-app-${{ runner.os }}-${{ hashFiles('nexcore/Cargo.lock') }}-${{ github.run_id }}
+          restore-keys: |
+            nexcore-app-${{ runner.os }}-${{ hashFiles('nexcore/Cargo.lock') }}-
+            nexcore-app-${{ runner.os }}-
+          path: |
+            ~/.cargo/registry
+            nexcore/target
       - name: Start a test bridge (fake model, fake services)
         run: |
           D=$RUNNER_TEMP/bridge && mkdir -p "$D"
