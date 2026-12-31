@@ -850,3 +850,32 @@ A pairing token is valid for 365 days after its last use.
 - `POST /v1/automations/<id>/toggle` `{"enabled": bool}`, `POST .../run` (now, to try
   it), `DELETE /v1/automations/<id>`. New event on `/v1/events`: `automation`
   `{"id", "ok", "message"}`.
+
+## 5.1: terminals
+
+Real consoles (ConPTY on Windows). They live in the bridge: they go on without a
+phone and end with the bridge. All routes need `terminal_enabled` (else 403).
+
+- `GET /v1/terminals` -> `{"terminals": [T], "shells": [{"id", "name"}], "most",
+  "home"}`. `POST` `{"shell", "name", "color", "cwd", "command", "cols", "rows"}`
+  (all optional) -> 201 `{"terminal": T}`. `command` is typed once the shell is ready.
+- T: `id, name, color, shell, shell_name, title, cwd, running, exit_code, created,
+  last_output, cols, rows, end, busy, marks, command, command_s, last_command
+  {command, exit_code, seconds}, commands, progress {state, percent}, bells, notify,
+  watching, pid`. `marks` is false for shells that don't tell where commands begin.
+- `GET /v1/terminals/<id>/stream?from=<end>` -> SSE. `reset` `{"d", "end"}`: start
+  over, `d` holds the switches that were on already. `data` `{"d", "end"}`: what the
+  console printed, escape codes included. `state`: T. `over`: T, nothing more comes.
+  Take `end` of the last event as `from` to go on without a gap.
+- `POST .../input` `{"data"}`, `.../resize` `{"cols", "rows"}`, `.../clear`,
+  `PUT /v1/terminals/<id>` `{"name", "color", "notify"}`, `DELETE`.
+- `GET .../file?path=` (relative to its folder), `POST .../file?name=` with the raw
+  bytes -> 201 `{"path", "name"}`. It never replaces a file.
+- `GET`/`DELETE /v1/terminals/history`, `POST /v1/terminals/order` `{"ids"}`.
+- Events: `terminals` (the list changed), `terminal_done` `{"id", "name", "command",
+  "exit_code", "seconds", "watching"}` for commands of 10 s and more. The push leaves
+  the command out.
+- Also new: `POST /v1/open` `{"url"}` (http and https only), quick action `ring`,
+  power `delay_s` up to 86400 for all three actions, `pending` in `GET /v1/power`,
+  `terminals_open` and `terminals_busy` in `/v1/status`, automations `terminal_done`,
+  `terminal_failed` and the action `shutdown`.

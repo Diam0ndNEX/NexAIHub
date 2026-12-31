@@ -59,7 +59,7 @@ NexAIHub/                    repo root
   nexcore/src/               main, cli (what one can type), bridge (all routes), http
                              (server), guard, services, control (actions, start/stop
                              all), watchdog, automations, updates, scheduler, shell
-                             (commands, terminal), jobs + engine (chat), chattools,
+                             (commands), terminals + pty (real consoles), jobs + engine (chat), chattools,
                              chatfiles, chats, insights (timeline, usage, checkup),
                              sampler, speed, events (live stream, ntfy), security,
                              laptop, os (everything Windows), panel.html (the browser)
@@ -74,6 +74,8 @@ NexAIHub/                    repo root
     Stores/                  LaptopStore, ServiceStore, ChatStore, TerminalStore, ...
     DesignSystem/            Theme, Components (Page, nexCard, buttons, toasts), Motion
     Features/                Home, Control, Monitor, Run, Chat, Settings, Onboarding
+    Terminal/                TerminalScreen (the emulator, no UIKit: tested on Linux),
+                             TerminalCanvas (draws it, keys, touch), TerminalStore, -Page, -Prefs
     Markdown/, Models/, Intents/
   NexWidget/                 widget (reads the snapshot the app writes)
   NexAIHubTests/             V4Tests (logic), LiveBridgeTests (app vs. real bridge)

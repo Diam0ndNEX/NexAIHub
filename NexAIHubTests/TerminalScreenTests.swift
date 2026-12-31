@@ -113,6 +113,13 @@ final class TerminalScreenTests: XCTestCase {
         XCTAssertEqual(tall.row, 0)
         XCTAssertEqual(shown(tall), ["b"])
     }
+    /// Text placed for a window of 10 columns must not end up elsewhere.
+    func testThePastKeepsItsOwnSize() {
+        let s = TerminalScreen(cols: 40, rows: 8)
+        s.feed("\(e)]7700;10;3\u{7}\(e)[3;9Hab\(e)[1;1Hc\(e)]7700;20;3\u{7}")
+        XCTAssertEqual((s.cols, s.rows).0, 20)
+        XCTAssertEqual(shown(s), ["c", "", "        ab"])
+    }
     func testMarksTitleAndLinks() {
         let s = screen("\(e)]0;My title\u{7}\(e)]133;A\u{7}> \(e)]133;B\u{7}ls\r\nx.txt\r\n\(e)]133;D;2\u{7}\(e)]133;A\u{7}> ", cols: 60)
         XCTAssertEqual(s.title, "My title")

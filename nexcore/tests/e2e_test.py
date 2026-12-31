@@ -123,7 +123,7 @@ def consoles(call, raw, base, data):
         check(shell + ": a question can be answered, also with umlauts", t.wait(lambda t: "Hi-grün" in t.text), t.tail())
         t.type("Write-Host 'colour' -ForegroundColor Red\r" if power else "printf '\\033[31mcolour\\033[0m\\n'\r")
         # The word itself in red, not the line one typed with its own colours.
-        red = lambda t: re.search(r"\x1b\[(?:\d+;)*[39]1(?:;\d+)*m(?:\x1b\[[\d;?]*[A-Za-z])*colour", t.text)
+        red = lambda t: re.search(r"\x1b\[(?:(?:\d+;)*[39]1|38;5;[19])(?:;\d+)*m(?:\x1b\[[\d;?]*[A-Za-z])*colour", t.text)
         check(shell + ": colours arrive", t.wait(red), [repr(t.text[max(0, m.start() - 40):m.end() + 10]) for m in re.finditer("colour", t.text)])
         t.type((sys.executable if not power else "& '%s'" % sys.executable) + " -c \"import sys,shutil;print('tty',sys.stdin.isatty(),sys.stdout.isatty(),shutil.get_terminal_size().columns)\"\r")
         check(shell + ": programs see a real console", t.wait(lambda t: "tty True True 90" in t.text), t.tail())

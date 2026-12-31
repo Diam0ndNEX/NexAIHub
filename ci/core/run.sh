@@ -13,10 +13,11 @@ mkdir -p "$APP" "$TESTS" "$WORK/answers" "$WORK/data"
 # IPA build (does it compile) and by the full run on a simulator.
 cp "$ROOT"/NexAIHub/Models/{APIModels,ChatContext,ChatFiles,Conversation}.swift \
    "$ROOT"/NexAIHub/Markdown/{InlineParser,MarkdownParser,ThinkSplitter}.swift \
-   "$ROOT"/NexAIHub/Core/SSEParser.swift "$ROOT"/NexAIHub/Stores/ChatSync.swift "$APP"
+   "$ROOT"/NexAIHub/Core/SSEParser.swift "$ROOT"/NexAIHub/Stores/ChatSync.swift \
+   "$ROOT"/NexAIHub/Terminal/{TerminalScreen,TerminalKeys,TerminalText}.swift "$APP"
 sed -n '/^struct SharedValue/,/^}/p; /^struct SharedSettings/,/^}/p' \
    "$ROOT"/NexAIHub/Stores/SettingsSync.swift | cat <(echo "import Foundation") - > "$APP/SharedSettings.swift"
-cp "$ROOT"/NexAIHubTests/{MarkdownParserTests,SSEParserTests,ThinkSplitterTests,ConversationCodecTests}.swift \
+cp "$ROOT"/NexAIHubTests/{MarkdownParserTests,SSEParserTests,ThinkSplitterTests,ConversationCodecTests,TerminalScreenTests}.swift \
    "$ROOT"/ci/core/ContractTests.swift "$TESTS"
 cat > "$WORK/Package.swift" <<'P'
 // swift-tools-version:5.9
@@ -42,6 +43,8 @@ ask "$URL/v1/chat/jobs/$JOB/stream?from=0" > "$WORK/answers/reply.txt"
 get status /v1/status; get system /v1/system; get system-history "/v1/system/history?seconds=60"
 get stack /v1/stack; get timeline /v1/timeline; get usage /v1/usage; get checkup /v1/checkup
 get updates /v1/updates; get keepawake /v1/keepawake; get jobs /v1/chat/jobs
+get terminals /v1/terminals
+ask -X POST $URL/v1/terminals -d '{"shell": "sh"}' > "$WORK/answers/terminal-new.json"
 get laptop-files /v1/laptop-files; get chat-files /v1/chat/files/$CHAT
 ask -X POST $URL/v1/app-settings/sync -d '{"values": {"a": {"v": 1, "t": 5}}}' > "$WORK/answers/app-settings.json"
 ask -X POST $URL/v1/chat/count -d '{"texts": ["abc"]}' > "$WORK/answers/count.json"

@@ -92,18 +92,31 @@ final class TerminalSession: ObservableObject, Identifiable {
             position = end
             if new, screen.bells > bells { onBell?() }
             if new, let copied = screen.copied { onCopy?(copied) }
-            if position >= past, loading { loading = false }
+            if position >= past, loading { loaded() }
             onChange?()
         case .state(let info):
             update(info)
-            if info.end <= position, loading { loading = false }
+            if info.end <= position, loading { loaded() }
         case .over(let info):
             update(info)
-            loading = false
+            loaded()
             onChange?()
             return true
         }
         return false
+    }
+
+    /// What was printed in windows of other sizes is drawn; now ours again.
+    private func loaded() {
+        loading = false
+        fitAgain()
+    }
+    /// Another device may have made it narrower in the meantime.
+    private func fitAgain() {
+        guard screen.cols != size.cols || screen.rows != size.rows else { return }
+        screen.resize(cols: size.cols, rows: size.rows)
+        claimSize()
+        onChange?()
     }
 
     // MARK: Typing
@@ -111,6 +124,7 @@ final class TerminalSession: ObservableObject, Identifiable {
     /// Keeps the order: while one packet is on its way, the next keys gather.
     func type(_ text: String) {
         guard info.running, !text.isEmpty else { return }
+        fitAgain()
         waiting += text
         guard !sending else { return }
         sending = true
@@ -141,7 +155,8 @@ final class TerminalSession: ObservableObject, Identifiable {
     func resize(cols: Int, rows: Int) {
         guard cols != size.cols || rows != size.rows, cols >= 10, rows >= 3, info.running else { return }
         size = (cols, rows)
-        screen.resize(cols: cols, rows: rows)
+        // While the past is being drawn its own sizes count.
+        if !loading { screen.resize(cols: cols, rows: rows) }
         onChange?()
         sizing?.cancel()
         sizing = Task {
@@ -150,7 +165,6 @@ final class TerminalSession: ObservableObject, Identifiable {
             try? await connection.call { try await $0.resizeTerminal(id, cols: cols, rows: rows) }
         }
     }
-    /// Another device may have made it narrower in the meantime.
     func claimSize() {
         guard info.running, info.cols != size.cols || info.rows != size.rows else { return }
         let size = size
@@ -159,7 +173,7 @@ final class TerminalSession: ObservableObject, Identifiable {
     func wipe() async throws {
         try await connection.call { try await $0.clearTerminal(id) }
         // The shell draws its prompt again.
-        if !info.busy { type(info.shell == "cmd" ? "\r" : "\u{C}") }
+        if !info.busy { type(info.shell == "cmd" ? "cls\r" : "\u{C}") }
     }
 }
 

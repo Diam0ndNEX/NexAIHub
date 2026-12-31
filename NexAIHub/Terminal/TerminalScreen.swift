@@ -853,6 +853,10 @@ final class TerminalScreen {
         case "52":
             let data = rest.split(separator: ";", maxSplits: 1, omittingEmptySubsequences: false).last ?? ""
             if data != "?", let bytes = Data(base64Encoded: String(data)) { copied = String(decoding: bytes, as: UTF8.self) }
+        case "7700":
+            // From our own bridge: the window had this size from here on.
+            let size = rest.split(separator: ";").compactMap { Int($0) }
+            if size.count == 2, (2...500).contains(size[0]), (1...300).contains(size[1]) { resize(cols: size[0], rows: size[1]) }
         case "133":
             switch rest.first {
             case "A": grid[row].prompt = true

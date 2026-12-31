@@ -200,11 +200,19 @@ impl Reader {
         true
     }
 }
-/// The settings a program switched on ("\x1b[?1049h") that are still on after
+/// Written into the output with every change of the size: positions in what
+/// follows only make sense in a window of that size.
+fn size_mark((cols, rows): (u16, u16)) -> String {
+    format!("\x1b]7700;{cols};{rows}\x07")
+}
+/// The size and the settings a program switched on ("\x1b[?1049h") that are still on after
 /// `text`: they have to come first when the beginning was thrown away.
 fn modes(before: &str, text: &str) -> String {
     static SWITCH: OnceLock<regex::Regex> = OnceLock::new();
     let switch = SWITCH.get_or_init(|| regex::Regex::new("\x1b\\[\\?([0-9;]+)([hl])").unwrap());
+    static SIZE: OnceLock<regex::Regex> = OnceLock::new();
+    let size = SIZE.get_or_init(|| regex::Regex::new("\x1b\\]7700;[0-9;]+\x07").unwrap());
+    let size = size.find_iter(text).last().or(size.find_iter(before).last()).map_or("", |m| m.as_str());
     let mut on: Vec<String> = vec![];
     for c in switch.captures_iter(before).chain(switch.captures_iter(text)) {
         for mode in c[1].split(';') {
@@ -215,7 +223,7 @@ fn modes(before: &str, text: &str) -> String {
             }
         }
     }
-    on.iter().map(|m| format!("\x1b[?{m}{}", if matches!(m.as_str(), "7" | "25") { 'l' } else { 'h' })).collect()
+    size.to_string() + &on.iter().map(|m| format!("\x1b[?{m}{}", if matches!(m.as_str(), "7" | "25") { 'l' } else { 'h' })).collect::<String>()
 }
 
 struct State {
@@ -281,6 +289,7 @@ impl Terminal {
         let mut s = self.state.lck();
         if s.size != size && s.exit.is_none() {
             s.size = size;
+            s.text += &size_mark(size);
             s.version += 1;
             self.pty.resize(size.0, size.1);
             self.news.notify_all();
@@ -435,7 +444,7 @@ impl Terminals {
         let t = Arc::new(Terminal {
             id: hex(&random(6)), shell, folder: cwd, created: now(), pty, to, news: Condvar::new(), watching: AtomicUsize::new(0), closed: AtomicBool::new(false),
             state: Mutex::new(State {
-                name: cut(txt(body, "name").trim(), 60), color: cut(&txt(body, "color"), 20), text: String::new(), first: 0, modes: String::new(), read: Reader::default(),
+                name: cut(txt(body, "name").trim(), 60), color: cut(&txt(body, "color"), 20), text: size_mark(size), first: 0, modes: String::new(), read: Reader::default(),
                 version: 1, exit: None, size, last: now(), waiting: Some(command).filter(|c| !c.trim().is_empty()).map(|c| c.trim_end().replace("\r\n", "\r").replace('\n', "\r") + "\r"),
                 notify: body["notify"].as_bool().unwrap_or(true),
             }),
@@ -574,6 +583,7 @@ mod tests {
     fn switches_survive_the_cut() {
         assert_eq!(modes("", "\x1b[?1049h\x1b[?25l\x1b[?2004h.\x1b[?2004l"), "\x1b[?1049h\x1b[?25l");
         assert_eq!(modes("\x1b[?1049h\x1b[?25l", "\x1b[?1049;25l\x1b[?25h"), "");
+        assert_eq!(modes("\x1b]7700;80;24\x07", "a\x1b]7700;50;30\x07b\x1b[?1h"), "\x1b]7700;50;30\x07\x1b[?1h");
     }
     #[cfg(unix)]
     #[test]

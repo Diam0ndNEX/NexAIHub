@@ -4,6 +4,32 @@ Plain lines for you as the user — newest version first. This same file
 is bundled into the app: Settings > What's new shows it, and after an
 update the newest entry is shown once on first launch.
 
+## 5.1.0 - 2026-12-31
+
+- The terminal is new. Behind it is a real console on the laptop, so everything
+  shows and works as it does there: questions you can answer, colours, progress
+  bars, full-screen programs, Ctrl+C. There is no time limit any more.
+- As many terminals as you need, in tabs, two side by side on the iPad. They go
+  on when you close the app, and are the same on all your devices.
+- Choose the shell: PowerShell 7, Windows PowerShell, Command Prompt, Git Bash
+  or Linux (WSL). Also Python, Node.js and Hermes.
+- A row of keys above the keyboard that you can arrange, eight colour schemes,
+  letter size by pinching, search, links, selecting and copying.
+- Send files and photos into a terminal's folder and get files from it.
+- "Explain the last output" asks the model on your laptop.
+- A notification when a long command is done. Tap it to open the terminal.
+- New in Control: automations, a search in all logs, shutdown or sleep with a
+  timer, let the laptop ring, open a link on the laptop.
+- New automations: when a long command in a terminal is done, for example shut
+  the laptop down.
+- Monitor: live numbers, tap one to see its graph, compare two graphs, export.
+- Logs: only errors, letter size, explain with the model.
+- Home: your terminals, and you choose the cards and their order.
+- Hold the app's icon for a new terminal. Shortcuts can run a command in one.
+- Fixed: alerts from the laptop came through only when something else happened.
+- Fixed: text in the chat ran one piece behind.
+- The whole list, 109 points, is in docs/IMPROVEMENTS-5.1.md on GitHub.
+
 ## 5.0.0 - 2026-12-31
 
 - The laptop side is written anew, in Rust: one program, nexcore.exe. It
