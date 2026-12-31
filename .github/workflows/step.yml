@@ -1,0 +1,21 @@
+name: Step 4.8.1 to 5.0
+on: {push: {branches: [try-5.0-step]}}
+permissions: {contents: read, actions: read}
+jobs:
+  step:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+        with: {fetch-depth: 0}
+      - uses: actions/setup-python@v6
+        with: {python-version: "3.12"}
+      - shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PYTHONUTF8: "1"
+          PYTHONUNBUFFERED: "1"
+        run: |
+          gh run download 52891227577 -n nexcore-windows -D "$RUNNER_TEMP/x"
+          export EXE="$(ls "$RUNNER_TEMP"/x/*.exe)" NEW="$(git rev-parse HEAD)"
+          python step_test.py
