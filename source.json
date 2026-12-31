@@ -16,12 +16,21 @@
       "iconURL": "https://raw.githubusercontent.com/Diam0ndNEX/NexAIHub/source/icon.png",
       "tintColor": "#3B82F6",
       "category": "utilities",
-      "version": "5.0.0",
-      "versionDate": "2026-12-31T04:15:39Z",
-      "versionDescription": "- The laptop side is written anew, in Rust: one program, nexcore.exe. It\n  answers faster, needs less memory and no longer needs Python (only scripts in\n  the chat still do). Pairing, settings, chats and services stay as they are.\n- Updates of the bridge are a finished, checked program from GitHub. If a new\n  one does not run properly, the old one comes back by itself.\n- New: NexCore in the browser. Open the bridge's address on any device, with\n  the PIN: control, logs, terminal and the timeline.\n- New: automations. For example: when a service crashes, send a push. When the\n  GPU is hot,…",
-      "downloadURL": "https://github.com/Diam0ndNEX/NexAIHub/releases/download/build-189/NexAIHub.ipa",
-      "size": 3774608,
+      "version": "5.1.0",
+      "versionDate": "2026-12-31T07:42:09Z",
+      "versionDescription": "- The terminal is new. Behind it is a real console on the laptop, so everything\n  shows and works as it does there: questions you can answer, colours, progress\n  bars, full-screen programs, Ctrl+C. There is no time limit any more.\n- As many terminals as you need, in tabs, two side by side on the iPad. They go\n  on when you close the app, and are the same on all your devices.\n- Choose the shell: PowerShell 7, Windows PowerShell, Command Prompt, Git Bash\n  or Linux (WSL). Also Python, Node.js and Hermes.\n- A row of keys above the keyboard that you can arrange, eight colour schemes,\n  letter…",
+      "downloadURL": "https://github.com/Diam0ndNEX/NexAIHub/releases/download/build-202/NexAIHub.ipa",
+      "size": 4496245,
       "versions": [
+        {
+          "version": "5.1.0",
+          "buildVersion": "202",
+          "date": "2026-12-31T07:42:09Z",
+          "localizedDescription": "- The terminal is new. Behind it is a real console on the laptop, so everything\n  shows and works as it does there: questions you can answer, colours, progress\n  bars, full-screen programs, Ctrl+C. There is no time limit any more.\n- As many terminals as you need, in tabs, two side by side on the iPad. They go\n  on when you close the app, and are the same on all your devices.\n- Choose the shell: PowerShell 7, Windows PowerShell, Command Prompt, Git Bash\n  or Linux (WSL). Also Python, Node.js and Hermes.\n- A row of keys above the keyboard that you can arrange, eight colour schemes,\n  letter…",
+          "downloadURL": "https://github.com/Diam0ndNEX/NexAIHub/releases/download/build-202/NexAIHub.ipa",
+          "size": 4496245,
+          "minOSVersion": "18.0"
+        },
         {
           "version": "5.0.0",
           "buildVersion": "189",
