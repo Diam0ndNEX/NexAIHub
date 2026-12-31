@@ -864,6 +864,7 @@ struct TerminalOverview: View {
                     guard let index = from.first else { return }
                     store.move(store.terminals[index].id, to: to > index ? to - 1 : to)
                 }
+                .listRowBackground(Theme.surface)
             }
             .scrollContentBackground(.hidden)
             .nexCanvas()
