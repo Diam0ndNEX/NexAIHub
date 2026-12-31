@@ -482,6 +482,21 @@ final class LiveBridgeTests: XCTestCase {
 
     /// 4.2: two devices, one laptop.
     func testChatsAreTheSameOnTwoDevices() async throws {
+        for round in 1...10 {
+            print("DIAG round \(round)")
+            try await twoDevices()
+        }
+    }
+
+    private func diag(_ what: String, _ stores: [ChatStore], _ id: UUID) {
+        let all = stores.map { store in
+            let chat = store.conversation(id)
+            return "n=\(chat?.messages.count ?? -1) pin=\(chat?.pinned ?? false) at=\(chat?.updatedAt.timeIntervalSince1970 ?? 0) states=\(chat?.messages.map { "\($0.state)" } ?? []) active=\(store.activeID != nil) note=\(store.syncNote ?? "-")"
+        }.joined(separator: " | ")
+        print("DIAG \(Date().timeIntervalSince1970) \(what) link=\(self.stores.connection.linkState) \(all)")
+    }
+
+    private func twoDevices() async throws {
         func device() -> ChatStore {
             let store = ChatStore(connectionManager: stores.connection,
                                   fileURL: FileManager.default.temporaryDirectory
@@ -494,28 +509,41 @@ final class LiveBridgeTests: XCTestCase {
         XCTAssertTrue(phone.send("Hello from the phone", in: id))
         try await wait("reply") { phone.activeID == nil }
         await phone.sync()
+        diag("phone.sync", [phone, tablet], id)
         await tablet.sync()
+        diag("tablet.sync", [phone, tablet], id)
         XCTAssertEqual(tablet.conversation(id)?.messages.map(\.content),
                        phone.conversation(id)?.messages.map(\.content), tablet.syncNote ?? "")
         XCTAssertEqual(tablet.conversation(id)?.messages.count, 2)
 
         tablet.rename(id, to: "Renamed")
         await tablet.sync()
+        diag("tablet.sync", [phone, tablet], id)
         await phone.sync()
+        diag("phone.sync", [phone, tablet], id)
         XCTAssertEqual(phone.conversation(id)?.title, "Renamed")
 
         // Both change it before either has seen the other's change.
         XCTAssertTrue(tablet.send("Second question", in: id))
         try await wait("second reply") { tablet.activeID == nil }
         phone.togglePin(id)
+        diag("pinned", [phone, tablet], id)
         await tablet.sync()
+        diag("tablet.sync", [phone, tablet], id)
         await phone.sync()
+        diag("phone.sync", [phone, tablet], id)
         await tablet.sync()
+        diag("tablet.sync", [phone, tablet], id)
         for store in [phone, tablet] {
             XCTAssertEqual(store.conversation(id)?.messages.count, 4, store.syncNote ?? "")
             XCTAssertEqual(store.conversation(id)?.pinned, true)
         }
 
+        if phone.conversation(id)?.messages.count != 4 || tablet.conversation(id)?.pinned != true {
+            let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
+            let text = (try? String(contentsOf: base.appendingPathComponent("nexai-activity.log"), encoding: .utf8)) ?? "no log"
+            for line in text.split(separator: "\n").suffix(150) { print("DIAGLOG \(line)") }
+        }
         // Several at once: this froze the app when one woke up too early.
         for _ in 0..<5 {
             let many = (0..<6).map { _ in Task { await phone.sync() } }
@@ -524,10 +552,14 @@ final class LiveBridgeTests: XCTestCase {
 
         phone.delete(id)
         await phone.sync()
+        diag("phone.sync", [phone, tablet], id)
         await tablet.sync()
+        diag("tablet.sync", [phone, tablet], id)
         XCTAssertNil(tablet.conversation(id))
         await tablet.sync()
+        diag("tablet.sync", [phone, tablet], id)
         await phone.sync()
+        diag("phone.sync", [phone, tablet], id)
         XCTAssertNil(phone.conversation(id))
     }
 
