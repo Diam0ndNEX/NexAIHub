@@ -31,6 +31,36 @@ struct PairAddress: Codable, Hashable {
     /// "lan", "tailscale" or "tailscale_dns"
     var kind: String
     var host: String
+    /// 5.5: how this address is used. Without them it is plain http on the
+    /// bridge's own port.
+    var port: Int?
+    var scheme: String?
+    /// The laptop's own certificate, SHA-256.
+    var fp: String?
+}
+
+/// How phones get to the laptop (5.5).
+struct LaptopAccess: Codable, Equatable {
+    struct Home: Codable, Equatable {
+        var on: Bool
+        /// The laptop is listening on the home network.
+        var ready: Bool
+        /// Windows' firewall lets the phone through.
+        var allowed: Bool
+    }
+    struct Tailscale: Codable, Equatable {
+        var installed: Bool
+        var connected: Bool
+        var keep: Bool
+        var message: String
+    }
+    var home: Home
+    var tailscale: Tailscale
+    var addresses: [PairAddress]
+}
+struct LaptopAccessChange: Encodable {
+    var home: Bool?
+    var tailscaleKeep: Bool?
 }
 
 struct PairResponse: Codable, Hashable {

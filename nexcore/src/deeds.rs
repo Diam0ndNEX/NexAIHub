@@ -87,6 +87,8 @@ pub fn words(method: &str, path: &str) -> Option<String> {
         (_, ["stack", ..]) => "Changed how everything starts",
         (_, ["commands", _, "run"]) => "Ran a saved command",
         (_, ["commands" | "schedules" | "automations", ..]) => "Changed commands, schedules or automations",
+        (_, ["access", "tailscale"]) => "Turned on Tailscale",
+        (_, ["access", ..]) => "Changed how devices connect",
         (_, ["power", "cancel"]) => "Called off a shutdown",
         (_, ["power"]) => "Sleep, restart or shutdown",
         (_, ["quick"]) => "Locked the laptop or used a quick action",

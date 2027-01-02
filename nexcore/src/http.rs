@@ -9,8 +9,54 @@ use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::{Shutdown, TcpListener, TcpStream};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+
+/// The line to the other side: plain, or encrypted for the home network.
+/// Both ends of it are only ever used by the one thread of its connection.
+#[derive(Clone)]
+enum Wire {
+    Plain(Arc<TcpStream>),
+    Tls(Arc<Mutex<rustls::StreamOwned<rustls::ServerConnection, TcpStream>>>),
+}
+impl Read for Wire {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        match self {
+            Wire::Plain(s) => s.as_ref().read(buf),
+            Wire::Tls(s) => s.lck().read(buf),
+        }
+    }
+}
+impl Write for Wire {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        match self {
+            Wire::Plain(s) => s.as_ref().write(buf),
+            Wire::Tls(s) => s.lck().write(buf),
+        }
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        match self {
+            Wire::Plain(s) => s.as_ref().flush(),
+            Wire::Tls(s) => s.lck().flush(),
+        }
+    }
+}
+impl Wire {
+    /// Nothing more will be sent; what the other side still sends may take
+    /// a moment.
+    fn close(&self) -> io::Result<()> {
+        let end = |s: &TcpStream| s.shutdown(Shutdown::Write).and_then(|_| s.set_read_timeout(Some(Duration::from_millis(300))));
+        match self {
+            Wire::Plain(s) => end(s),
+            Wire::Tls(s) => {
+                let mut s = s.lck();
+                s.conn.send_close_notify();
+                s.flush()?;
+                end(&s.sock)
+            }
+        }
+    }
+}
 
 const IDLE: Duration = Duration::from_secs(60);
 const MAX_HEAD: usize = 32 * 1024;
@@ -59,7 +105,7 @@ pub struct Req {
     head: bool,
     keep: bool,
     expects: bool,
-    from: BufReader<TcpStream>,
+    from: BufReader<Wire>,
 }
 impl Req {
     /// The body as it comes, for uploads.
@@ -120,7 +166,16 @@ pub fn bind(host: &str, port: u16) -> io::Result<TcpListener> {
         }
     }
 }
-pub fn serve(listener: TcpListener, app: Arc<impl App>) {
+/// Addresses of a home network; nothing from the internet, and nothing of
+/// Tailscale, which has its own way in.
+pub fn is_home(ip: std::net::IpAddr) -> bool {
+    match ip {
+        std::net::IpAddr::V4(a) => a.is_private() || a.is_loopback() || a.is_link_local(),
+        std::net::IpAddr::V6(a) => a.to_ipv4_mapped().map_or(a.is_loopback() || (a.segments()[0] & 0xffc0) == 0xfe80 || (a.segments()[0] & 0xfe00) == 0xfc00, |a| is_home(a.into())),
+    }
+}
+/// With `tls` only devices of the home network get in, and encrypted.
+pub fn serve(listener: TcpListener, app: Arc<impl App>, tls: Option<Arc<rustls::ServerConfig>>) {
     static OPEN: AtomicUsize = AtomicUsize::new(0);
     struct Count;
     impl Drop for Count {
@@ -133,17 +188,22 @@ pub fn serve(listener: TcpListener, app: Arc<impl App>) {
             sleep(0.05); // out of handles: give the others time to end
             continue;
         };
+        if tls.is_some() && !stream.peer_addr().is_ok_and(|a| is_home(a.ip())) {
+            continue;
+        }
         let count = OPEN.fetch_add(1, Ordering::Relaxed);
         let guard = Count;
         if count >= MAX_CONNECTIONS {
             let _ = stream.set_write_timeout(Some(Duration::from_secs(1)));
-            let _ = stream.write_all(b"HTTP/1.1 503 Busy\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+            if tls.is_none() {
+                let _ = stream.write_all(b"HTTP/1.1 503 Busy\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+            }
             continue;
         }
-        let app = app.clone();
+        let (app, tls) = (app.clone(), tls.clone());
         let _ = std::thread::Builder::new().name("nex-http".into()).stack_size(1 << 20).spawn(move || {
             let _count = guard;
-            let _ = connection(stream, &*app);
+            let _ = connection(stream, &*app, tls);
         });
     }
 }
@@ -189,7 +249,7 @@ enum Head {
     Refused(u16, &'static str, &'static str),
 }
 /// None = the other side is done.
-fn read_head(mut from: BufReader<TcpStream>) -> io::Result<Option<Head>> {
+fn read_head(mut from: BufReader<Wire>) -> io::Result<Option<Head>> {
     let mut data = Vec::with_capacity(1024);
     let began = Instant::now();
     loop {
@@ -262,13 +322,29 @@ fn read_head(mut from: BufReader<TcpStream>) -> io::Result<Option<Head>> {
         from,
     }))))
 }
-fn connection(stream: TcpStream, app: &impl App) -> io::Result<()> {
+fn connection(stream: TcpStream, app: &impl App, tls: Option<Arc<rustls::ServerConfig>>) -> io::Result<()> {
     stream.set_read_timeout(Some(IDLE))?;
     stream.set_write_timeout(Some(IDLE))?;
     let _ = stream.set_nodelay(true);
     let ip = stream.peer_addr().map(|a| a.ip().to_string()).unwrap_or_default();
-    let mut to = stream.try_clone()?;
-    let mut from = BufReader::with_capacity(16 * 1024, stream);
+    let mut to = match tls {
+        None => Wire::Plain(Arc::new(stream)),
+        Some(tls) => {
+            stream.set_read_timeout(Some(Duration::from_secs(10)))?;
+            let mut s = rustls::StreamOwned::new(rustls::ServerConnection::new(tls).map_err(io::Error::other)?, stream);
+            // Dripping in the greeting does not hold a thread either.
+            let began = Instant::now();
+            while s.conn.is_handshaking() {
+                s.conn.complete_io(&mut s.sock)?;
+                if began.elapsed() > Duration::from_secs(20) {
+                    return Ok(());
+                }
+            }
+            s.sock.set_read_timeout(Some(IDLE))?;
+            Wire::Tls(Arc::new(Mutex::new(s)))
+        }
+    };
+    let mut from = BufReader::with_capacity(16 * 1024, to.clone());
     loop {
         let mut req = match read_head(from)? {
             None => return Ok(()),
@@ -295,12 +371,11 @@ fn connection(stream: TcpStream, app: &impl App) -> io::Result<()> {
 }
 /// Closes so that the answer still arrives: closing with unread bytes would
 /// throw it away.
-fn drain(stream: &TcpStream) -> io::Result<()> {
-    stream.shutdown(Shutdown::Write)?;
-    stream.set_read_timeout(Some(Duration::from_millis(300)))?;
+fn drain(stream: &Wire) -> io::Result<()> {
+    stream.close()?;
     let mut left = 1 << 20;
     let mut block = [0u8; 8192];
-    let mut s = stream;
+    let mut s = stream.clone();
     while left > 0 {
         match s.read(&mut block) {
             Ok(n) if n > 0 => left -= n.min(left),
@@ -309,11 +384,11 @@ fn drain(stream: &TcpStream) -> io::Result<()> {
     }
     Ok(())
 }
-fn write_json_answer(to: &mut TcpStream, status: u16, body: &str, gzip: bool, close: bool, head: bool) -> io::Result<()> {
+fn write_json_answer(to: &mut Wire, status: u16, body: &str, gzip: bool, close: bool, head: bool) -> io::Result<()> {
     write_whole(to, status, "application/json; charset=utf-8", "", body.as_bytes(), gzip, close, head)
 }
 #[allow(clippy::too_many_arguments)]
-fn write_whole(to: &mut TcpStream, status: u16, kind: &str, more: &str, body: &[u8], gzip: bool, close: bool, head: bool) -> io::Result<()> {
+fn write_whole(to: &mut Wire, status: u16, kind: &str, more: &str, body: &[u8], gzip: bool, close: bool, head: bool) -> io::Result<()> {
     // Pays off for lists and graphs: a day of numbers shrinks to a tenth.
     let packed = if gzip && body.len() > 1400 {
         let mut e = flate2::write::GzEncoder::new(Vec::with_capacity(body.len() / 4), flate2::Compression::fast());
@@ -331,8 +406,8 @@ fn write_whole(to: &mut TcpStream, status: u16, kind: &str, more: &str, body: &[
     to.write_all(&out)
 }
 /// True = the connection is over.
-fn write_reply(to: &mut TcpStream, reply: Reply, req: &Req, close: bool) -> io::Result<bool> {
-    let json = |to: &mut TcpStream, status, text: &str| write_json_answer(to, status, text, req.gzip, close, req.head).map(|_| false);
+fn write_reply(to: &mut Wire, reply: Reply, req: &Req, close: bool) -> io::Result<bool> {
+    let json = |to: &mut Wire, status, text: &str| write_json_answer(to, status, text, req.gzip, close, req.head).map(|_| false);
     match reply {
         Ok(Out::Json(status, v)) => json(to, status, &v.to_string()),
         Ok(Out::Text(text)) => json(to, 200, &text),
@@ -394,7 +469,7 @@ mod tests {
         let port = *PORT.get_or_init(|| {
             let l = bind("127.0.0.1", 0).unwrap();
             let p = l.local_addr().unwrap().port();
-            std::thread::spawn(move || serve(l, Arc::new(Echo)));
+            std::thread::spawn(move || serve(l, Arc::new(Echo), None));
             p
         });
         let mut s = TcpStream::connect(("127.0.0.1", port)).unwrap();

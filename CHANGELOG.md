@@ -4,6 +4,19 @@ Plain lines for you as the user — newest version first. This same file
 is bundled into the app: Settings > What's new shows it, and after an
 update the newest entry is shown once on first launch.
 
+## 5.5.0 - 2027-01-02
+
+- New: at home it works without Tailscale. On the same Wi-Fi the app goes straight to
+  the laptop, encrypted, also when Tailscale is off on the laptop or another VPN is on
+  on your iPhone or iPad. The app learns the way the first time it is connected.
+- It finds the laptop again when it gets a new address in your Wi-Fi.
+- New: Tailscale on the laptop is opened by itself and kept on, so you don't have to
+  open it there first. If it is off, turn it on from the phone: Settings > Connection.
+- Windows asks once whether your phone may connect at home: click Yes on the laptop.
+  Only devices on your own network get in; nothing is opened to the internet.
+- The checkup now notices when Tailscale runs but is not connected, and can turn it on.
+- Connecting a new phone or iPad at home needs no Tailscale either.
+
 ## 5.4.0 - 2027-01-02
 
 - New: Days. How many hours the laptop was on, electricity and what it cost, the

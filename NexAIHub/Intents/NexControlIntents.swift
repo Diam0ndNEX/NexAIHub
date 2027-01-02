@@ -28,16 +28,16 @@ enum NexBridgeAccess {
               !token.isEmpty else {
             return nil
         }
-        for endpoint in connection.endpoints {
+        for endpoint in connection.endpoints.sorted(by: { $0.priority < $1.priority }) {
             let scheme = endpoint.scheme ?? "http"
             if (try? await BridgeClient.ping(host: endpoint.host,
                                              port: endpoint.port,
                                              scheme: scheme,
-                                             timeout: 2.5)) != nil {
+                                             timeout: 2.5, trust: endpoint.trust)) != nil {
                 return BridgeClient(host: endpoint.host,
                                     port: endpoint.port,
                                     token: token,
-                                    scheme: scheme)
+                                    scheme: scheme, trust: endpoint.trust)
             }
         }
         return nil

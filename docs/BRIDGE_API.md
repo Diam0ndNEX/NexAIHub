@@ -991,3 +991,22 @@ not work. Nearly every field can be null.
   /v1/security/devices/<id> {"rights"}` (never the own one), `POST /v1/security/invite {"name", "rights"}`.
   A device with `look` gets 403 `look_only` for everything but GETs about the laptop's state.
 - `GET /v1/security/log?limit=` -> `{"deeds": [{t, first, device, ip, text, ok, count}]}`.
+
+
+## Ways to the laptop (5.5)
+
+Port 8766 (`home_port`) speaks the same API as 8765, over TLS with a certificate the
+laptop makes for itself (`data/home.json`). Clients pin its SHA-256 (`fp`). Only
+private addresses are answered. On Windows it opens once the firewall rule "NexCore at
+home" exists, which `nexcore up`, `nexcore doctor` or `POST /v1/access/allow` ask for.
+
+- `GET /v1/access` -> `{"home": {"on", "ready", "allowed", "port", "fp"}, "tailscale":
+  {"installed", "connected", "state", "keep", "message"}, "addresses": [{"kind", "host",
+  "port"?, "scheme"?, "fp"?}]}`. An address without a port is only information. The same
+  list is in the answer of `POST /v1/pair`.
+- `POST /v1/access` `{"home"?: bool, "tailscale_keep"?: bool}` -> the same.
+- `POST /v1/access/allow` -> 202; Windows asks on the laptop's screen.
+- `POST /v1/access/tailscale` -> starts Tailscale and connects it, up to 30 s; 502
+  `tailscale` says why not (for example a sign-in is needed).
+
+Config: `home_access` (true), `home_port` (8766), `tailscale_keep` (true).

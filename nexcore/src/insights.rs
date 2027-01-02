@@ -180,6 +180,10 @@ pub struct Facts<'a> {
     pub sample: &'a J,
     pub stack: &'a [String],
     pub slowdown: &'a J,
+    /// Windows' firewall keeps phones at home out.
+    pub home_blocked: bool,
+    /// What keeps Tailscale from being connected.
+    pub tailscale: Option<&'static str>,
     pub issues: &'a [String],
     pub uptime: Option<f64>,
     pub startup: &'a J,
@@ -220,7 +224,13 @@ pub fn checkup(f: &Facts) -> J {
     }
     let tailscale = card("tailscale");
     if tailscale.is_object() && !flag(tailscale, "running") {
-        add("tailscale", BAD, "Tailscale is off".into(), "Away from home the app can't reach the laptop without it.".into(), J::Null);
+        add("tailscale", BAD, "Tailscale is off".into(), "Away from home the app can't reach the laptop without it.".into(), json!({"kind": "tailscale"}));
+    } else if let Some(why) = f.tailscale {
+        add("tailscale", BAD, "Tailscale is not connected".into(), format!("{why}{} Away from home the app can't reach the laptop without it.", if why.ends_with('.') { "" } else { "." }), json!({"kind": "tailscale"}));
+    }
+    if f.home_blocked {
+        add("home", WARN, "At home it only works with Tailscale".into(),
+            "Windows still has to allow connections from your own Wi-Fi. Tap Allow, then click Yes on the laptop's screen.".into(), json!({"kind": "home"}));
     }
     let old = card("hermes-dashboard");
     if flag(old, "running") && old["part_of"].is_null() && flag(card("hermes-gateway"), "running") {
@@ -299,7 +309,7 @@ mod tests {
         let cards = [json!({"id": "a", "name": "A", "running": true, "state": "ready", "port": 8080}), json!({"id": "b", "name": "B", "running": false, "state": "crashed"})];
         let stack = ["a".to_string(), "b".into()];
         let facts = Facts { cards: &cards, sample: &json!({"ram_available_mb": 500, "disk": {"free_gb": 10, "total_gb": 100}}), stack: &stack,
-            slowdown: &json!({"message": "slow"}), issues: &[], uptime: Some(9.0 * 86400.0), startup: &json!({"mode": "scheduled-task"}), watching: true, guarded: true };
+            slowdown: &json!({"message": "slow"}), home_blocked: false, tailscale: None, issues: &[], uptime: Some(9.0 * 86400.0), startup: &json!({"mode": "scheduled-task"}), watching: true, guarded: true };
         let c = checkup(&facts);
         let ids: Vec<&str> = c.as_array().unwrap().iter().map(|c| c["id"].as_str().unwrap()).collect();
         assert_eq!(ids, ["service-b", "ram", "slowdown", "disk", "uptime", "service-a"]);

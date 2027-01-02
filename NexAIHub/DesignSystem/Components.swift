@@ -300,7 +300,7 @@ struct OfflineCard: View {
                 Text(message)
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
-                Text("It may be asleep or off. Away from home, Tailscale has to be on. At the laptop, Start Everything.bat brings it all back.")
+                Text("It may be asleep or off. Away from home, Tailscale has to be on, also on this device. At the laptop, Start Everything.bat brings it all back.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                 HStack(spacing: Spacing.sm) {

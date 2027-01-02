@@ -12,6 +12,7 @@ use crate::engine::Engine;
 use crate::events::{Hub, Ntfy, Watcher};
 use crate::files::{Files, Trouble};
 use crate::guard;
+use crate::home::Home;
 use crate::http::{bad, err, ok, ApiError, App, Out, Reply, Req, Send};
 use crate::inside::Inside;
 use crate::insights::{checkup, Facts, Timeline, Usage};
@@ -81,6 +82,7 @@ pub struct Bridge {
     brake: Brake,
     awake: Arc<KeepAwake>,
     addresses: Addresses,
+    home: Home,
     services: Arc<Services>,
     watchdog: Arc<Watchdog>,
     control: Arc<Control>,
@@ -174,6 +176,7 @@ impl Bridge {
             brake: Brake::default(),
             awake: Arc::new(KeepAwake::new(cfg.clone())),
             addresses: Addresses::default(),
+            home: Home::new(&places.data.join("home.json"), cfg.int("home_port", crate::home::PORT)).map_err(std::io::Error::other)?,
             scheduler: Scheduler::new(places.cfg_dir.clone(), hub.clone()),
             automations: Automations::new(places.cfg_dir.join("automations.json")),
             terminal_jobs: Default::default(),
@@ -268,7 +271,14 @@ impl Bridge {
         });
         every("deeds", 30.0, 30.0, |b| b.deeds.save());
         every("keeps", 20.0, 60.0, |b| b.keeps.tick());
-        every("addresses", 300.0, 0.0, |b| b.addresses.refresh());
+        every("addresses", 60.0, 0.0, |b| b.addresses.refresh());
+        every("tailscale", 60.0, 5.0, |b| {
+            let was = b.home.tailscale_problem().is_some();
+            b.home.keep(&b.cfg, b.uptime() < 60.0);
+            if was && b.home.tailscale_problem().is_none() {
+                b.addresses.refresh();
+            }
+        });
         every("speed", 2.0, 0.0, |b| {
             let new = b.speed.poll(b.metrics_url().as_deref(), b.speed_log().as_deref());
             if !new.is_empty() {
@@ -401,6 +411,11 @@ impl Bridge {
             found.push("The model server at 127.0.0.1:8080 is not answering. Start Basalt or llama-server from the Services screen (only one of them can run at a time - they share port 8080).".into());
         }
         found
+    }
+    fn access(&self) -> J {
+        let mut v = self.home.public(&self.cfg);
+        v["addresses"] = self.home.complete(&self.cfg, self.addresses.all());
+        v
     }
     fn uptime(&self) -> f64 {
         r1(self.began.elapsed().as_secs_f64())
@@ -732,7 +747,7 @@ impl Bridge {
     }
     fn checkup(&self) -> J {
         let checks = checkup(&Facts {
-            cards: &self.control.cards(), sample: &self.sampler.latest(), stack: &self.control.selected(), slowdown: &self.speedtest.state()["slowdown"], issues: &self.issues(),
+            cards: &self.control.cards(), sample: &self.sampler.latest(), stack: &self.control.selected(), slowdown: &self.speedtest.state()["slowdown"], home_blocked: self.home.blocked(&self.cfg), tailscale: self.home.tailscale_problem(), issues: &self.issues(),
             uptime: os::uptime(), startup: &laptop::startup(), watching: self.cfg.on("watchdog_enabled"), guarded: self.guarded(),
         });
         json!({"t": now(), "checks": checks})
@@ -816,7 +831,7 @@ impl Bridge {
         say(&format!("[pair] a new device was paired: {shown}"));
         self.timeline.add("security", &format!("Paired a new device: {shown}"), "warn");
         let token = self.store.issue(&device, &req.ip);
-        ok(json!({"token": token, "name": self.cfg.get("device_name"), "port": self.port, "addresses": self.addresses.all()}))
+        ok(json!({"token": token, "name": self.cfg.get("device_name"), "port": self.port, "addresses": self.home.complete(&self.cfg, self.addresses.all())}))
     }
     fn is_own_token(&self, token: &str) -> bool {
         let own = self.cfg.text("token");
@@ -980,7 +995,7 @@ impl Bridge {
         // never what is on it. What is not in this list stays closed, also
         // routes that come later.
         const TO_LOOK_AT: &[&str] = &["status", "system", "bridge", "services", "stack", "model", "usage", "checkup", "updates", "watchdog",
-            "events", "speedtest", "power", "keepawake", "processes", "inside"];
+            "access", "events", "speedtest", "power", "keepawake", "processes", "inside"];
         let only_looks = self.store.only_looks(&token);
         let open = || match rest.as_slice() {
             // Logs and titles can hold anything.
@@ -1002,6 +1017,29 @@ impl Bridge {
             ("GET", ["system", "stream"]) => {
                 let (first, from) = (self.system(), self.live.subscribe());
                 Ok(Out::Stream(Box::new(move |send: Send| follow(sse("system", &first), from, send))))
+            }
+            ("GET", ["access"]) => ok(self.access()),
+            ("POST", ["access"]) => {
+                let body = req.json()?;
+                for (key, name) in [("home", "home_access"), ("tailscale_keep", "tailscale_keep")] {
+                    if let Some(on) = body[key].as_bool() {
+                        self.cfg.put(name, json!(on));
+                    }
+                }
+                ok(self.access())
+            }
+            // Windows asks on the laptop's screen, which can take a while.
+            ("POST", ["access", "allow"]) => {
+                let port = self.cfg.int("home_port", crate::home::PORT) as u16;
+                once("allow", move || {
+                    crate::home::ask(port);
+                });
+                Ok(Out::Json(202, self.access()))
+            }
+            ("POST", ["access", "tailscale"]) => {
+                self.home.open(&self.cfg).map_err(|e| err(502, "tailscale", e))?;
+                self.addresses.refresh();
+                ok(self.access())
             }
             ("GET", ["bridge", "stats"]) => ok(self.stats()),
             ("GET", ["pin"]) if self.is_own_token(&token) => {
@@ -1406,6 +1444,20 @@ fn follow(first: String, from: Receiver<Arc<str>>, send: Send) -> std::io::Resul
     }
 }
 
+/// The same bridge, for devices on the home network.
+struct HomeDoor(Front);
+impl App for HomeDoor {
+    fn answer(&self, req: &mut Req) -> Reply {
+        if !self.0 .0.cfg.on("home_access") {
+            return Err(err(403, "home_off", "Connecting at home without Tailscale is switched off."));
+        }
+        self.0.answer(req)
+    }
+    fn finished(&self, path: &str, took: Duration) {
+        self.0.finished(path, took)
+    }
+}
+
 /// `Arc<Bridge>` in a coat, because some answers go on after the request.
 pub struct Front(pub Arc<Bridge>);
 impl App for Front {
@@ -1486,7 +1538,9 @@ pub fn run(options: Options, places: Places) -> i32 {
     };
     bridge.start();
     say(&format!("Nex Bridge {VERSION} on port {port} (fake-llm: {})", if fake { "on" } else { "off" }));
-    crate::http::serve(listener, Arc::new(Front(bridge)));
+    let b = bridge.clone();
+    worker("home", move || b.home.work(&b.cfg, Arc::new(HomeDoor(Front(b.clone())))));
+    crate::http::serve(listener, Arc::new(Front(bridge)), None);
     eprintln!("the web server ended by itself");
     1
 }

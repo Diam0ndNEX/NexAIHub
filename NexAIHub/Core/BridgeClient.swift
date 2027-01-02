@@ -27,20 +27,22 @@ struct BridgeClient {
     /// init instead of building a URLSession per request. Per-request
     /// overrides go through request.timeoutInterval.
     let session: URLSession
+    private let trust: HomeTrust?
 
     init(host: String, port: Int, token: String, scheme: String = "http",
-         timeout: TimeInterval = 15) {
+         timeout: TimeInterval = 15, trust: HomeTrust? = nil) {
         self.host = host
         self.port = port
         self.token = token
         self.scheme = scheme
         self.timeout = timeout
+        self.trust = trust
         let config = URLSessionConfiguration.default
         config.timeoutIntervalForRequest = timeout
         config.timeoutIntervalForResource = max(timeout, 700)
         config.urlCache = nil
         config.httpShouldSetCookies = false
-        self.session = URLSession(configuration: config)
+        self.session = URLSession(configuration: config, delegate: trust, delegateQueue: nil)
     }
 
     // MARK: - Errors
@@ -48,6 +50,7 @@ struct BridgeClient {
     func mapError(_ error: Error) -> Error {
         if let urlError = error as? URLError {
             switch urlError.code {
+            case .cancelled where trust?.refused == true: return BridgeError.offline
             case .timedOut: return BridgeError.timeout
             case .cannotConnectToHost, .networkConnectionLost, .notConnectedToInternet,
                  .dnsLookupFailed, .cannotFindHost:
@@ -153,9 +156,9 @@ struct BridgeClient {
     // MARK: - Discovery (no auth)
 
     static func ping(host: String, port: Int, scheme: String = "http",
-                     timeout: TimeInterval = 2.5) async throws -> PingInfo {
+                     timeout: TimeInterval = 2.5, trust: HomeTrust? = nil) async throws -> PingInfo {
         let client = BridgeClient(host: host, port: port, token: "",
-                                  scheme: scheme, timeout: timeout)
+                                  scheme: scheme, timeout: timeout, trust: trust)
         // A URLSession lives until it is invalidated; every probe leaked one.
         defer { client.session.finishTasksAndInvalidate() }
         return try await client.send(PingInfo.self, method: "GET", path: "/ping", auth: false)
@@ -164,13 +167,32 @@ struct BridgeClient {
     /// Pair with the 6-digit PIN. Wrong PIN -> 403, lockout -> 429 (mapped to BridgeError.server).
     static func pair(host: String, port: Int, pin: String, device: String,
                      scheme: String = "http",
-                     timeout: TimeInterval = 10) async throws -> PairResponse {
+                     timeout: TimeInterval = 10, trust: HomeTrust? = nil) async throws -> PairResponse {
         let client = BridgeClient(host: host, port: port, token: "",
-                                  scheme: scheme, timeout: timeout)
+                                  scheme: scheme, timeout: timeout, trust: trust)
         defer { client.session.finishTasksAndInvalidate() }
         let data = try BridgeJSON.encoder.encode(PairRequest(pin: pin, device: device))
         return try await client.send(PairResponse.self, method: "POST", path: "/v1/pair",
                                      requestBody: data, auth: false)
+    }
+
+    // MARK: - Ways to the laptop (5.5)
+
+    func access() async throws -> LaptopAccess {
+        try await send(LaptopAccess.self, method: "GET", path: "/v1/access")
+    }
+
+    func setAccess(_ change: LaptopAccessChange) async throws -> LaptopAccess {
+        try await send(LaptopAccess.self, method: "POST", path: "/v1/access", requestBody: try body(change))
+    }
+
+    /// Windows then asks on the laptop's screen.
+    func allowAtHome() async throws -> LaptopAccess {
+        try await send(LaptopAccess.self, method: "POST", path: "/v1/access/allow")
+    }
+
+    func startTailscale() async throws -> LaptopAccess {
+        try await send(LaptopAccess.self, method: "POST", path: "/v1/access/tailscale", timeoutOverride: 60)
     }
 
     // MARK: - Status and system

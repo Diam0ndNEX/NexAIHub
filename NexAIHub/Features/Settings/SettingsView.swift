@@ -125,6 +125,8 @@ private struct ConnectionSettings: View {
                 switch connection.linkState {
                 case .connected(let endpoint, let ms):
                     LabeledContent("Status", value: "Connected")
+                    LabeledContent("Way", value: endpoint.fingerprint != nil ? "At home, without Tailscale"
+                                   : endpoint.host.hasSuffix(".ts.net") || endpoint.host.hasPrefix("100.") ? "Through Tailscale" : "Direct")
                     LabeledContent("Address", value: endpoint.host)
                     LabeledContent("Response time", value: "\(ms) ms")
                     if let version = connection.bridgeVersion {
@@ -142,6 +144,8 @@ private struct ConnectionSettings: View {
                 Button("Check again") { Task { await connection.probe() } }
             }
             .listRowBackground(Theme.surface)
+            WaysSection()
+                .listRowBackground(Theme.surface)
             Section("Laptops") {
                 ForEach(connection.connections) { item in
                     Button { connection.setActive(id: item.id) } label: {
@@ -192,6 +196,86 @@ private struct ConnectionSettings: View {
             } message: { _ in
                 Text("You need a new PIN from the laptop to connect again.")
             }
+    }
+}
+
+/// At home over the Wi-Fi, from everywhere through Tailscale.
+private struct WaysSection: View {
+    @EnvironmentObject private var connection: ConnectionManager
+    @EnvironmentObject private var laptop: LaptopStore
+    @EnvironmentObject private var toaster: Toaster
+    @State private var access: LaptopAccess?
+    @State private var busy = false
+
+    var body: some View {
+        Group {
+            if let access {
+                Section {
+                    Toggle("Connect at home without Tailscale", isOn: Binding(
+                        get: { access.home.on },
+                        set: { on in change { try await $0.setAccess(LaptopAccessChange(home: on)) } }))
+                    if access.home.on && !access.home.allowed {
+                        Notice(text: "Windows still has to allow it. Tap Allow, then click Yes on the laptop's screen.")
+                        Button("Allow") { allow() }
+                    }
+                } footer: {
+                    Text("On the same Wi-Fi this device goes straight to the laptop, encrypted. That also works with another VPN, as long as it lets you reach your own network.")
+                }
+                .disabled(busy || laptop.onlyLooks)
+                if access.tailscale.installed {
+                    Section {
+                        LabeledContent("Tailscale on the laptop", value: access.tailscale.message)
+                        if !access.tailscale.connected {
+                            Button { change { try await $0.startTailscale() } } label: {
+                                HStack {
+                                    Text("Turn on Tailscale")
+                                    if busy { Spacer(); ProgressView() }
+                                }
+                            }
+                        }
+                        Toggle("Keep it on", isOn: Binding(
+                            get: { access.tailscale.keep },
+                            set: { on in change { try await $0.setAccess(LaptopAccessChange(tailscaleKeep: on)) } }))
+                    } footer: {
+                        Text("NexCore opens Tailscale by itself when the laptop starts, so you don't have to.")
+                    }
+                    .disabled(busy || laptop.onlyLooks)
+                }
+            }
+        }
+        .task(id: connection.linkState.isConnected) { await load() }
+    }
+
+    private func load() async {
+        guard connection.linkState.isConnected else { access = nil; return }
+        // An older bridge does not have this; then nothing is shown.
+        access = try? await connection.client?.access()
+    }
+
+    private func change(_ work: @escaping (BridgeClient) async throws -> LaptopAccess) {
+        busy = true
+        attempt(toaster) {
+            defer { busy = false }
+            let fresh = try await connection.call(work)
+            access = fresh
+            connection.update(fresh)
+        }
+    }
+
+    /// The answer comes from a click on the laptop, so look a few times.
+    private func allow() {
+        busy = true
+        attempt(toaster) {
+            defer { busy = false }
+            access = try await connection.call { try await $0.allowAtHome() }
+            for _ in 0..<30 where access?.home.ready != true {
+                try await Task.sleep(nanoseconds: 3_000_000_000)
+                if let fresh = try? await connection.client?.access() { access = fresh }
+            }
+            if let access { connection.update(access) }
+            toaster.show(access?.home.ready == true ? "It works at home without Tailscale now" : "Windows did not allow it",
+                         failed: access?.home.ready != true)
+        }
     }
 }
 

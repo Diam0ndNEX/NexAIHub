@@ -231,8 +231,9 @@ fn everything(l: &Local, start: bool) -> i32 {
         if os::processes().by_name.contains_key("tailscaled.exe") {
             mark("+", GREEN, "Tailscale is running");
         } else {
-            mark("!", YELLOW, "Tailscale is off - open it, or your phone only works at home");
+            mark("!", YELLOW, "Tailscale's service is off - open Tailscale, or your phone only works at home");
         }
+        at_home(l, false);
     }
     if !flag(&stack, "running") {
         match l.call("POST", if start { "/v1/stack/start" } else { "/v1/stack/stop" }, 20.0) {
@@ -281,6 +282,28 @@ fn everything(l: &Local, start: bool) -> i32 {
     println!("  {}", if start { "\x1b[32mEverything is up.\x1b[0m" } else { "Everything is stopped. Your phone can start it again." });
     0
 }
+/// Once, and again with `nexcore doctor`: Windows asks whether phones on the
+/// own Wi-Fi may connect.
+fn at_home(l: &Local, again: bool) {
+    let config = l.config();
+    if config["home_access"] == false || std::env::var_os("NEX_NO_ASKING").is_some() {
+        return;
+    }
+    let port = int_of(&config["home_port"]).and_then(|p| u16::try_from(p).ok()).unwrap_or(crate::home::PORT as u16);
+    let asked = l.places.data.join("home-asked");
+    if crate::home::allowed(port) {
+        mark("+", GREEN, "Your phone can connect at home without Tailscale");
+    } else if again || !asked.exists() {
+        println!("  Windows now asks whether your phone may connect at home, without");
+        println!("  Tailscale. That is only for devices on your own network. Click Yes.");
+        let _ = std::fs::write(&asked, "");
+        if crate::home::ask(port) {
+            mark("+", GREEN, "Your phone can connect at home without Tailscale");
+        } else {
+            mark("-", GREY, "Not allowed. Your phone needs Tailscale at home too. To be asked again: nexcore doctor");
+        }
+    }
+}
 fn status(l: &Local) -> i32 {
     let Some(v) = l.ping() else {
         mark("x", RED, "The bridge is not running. Start it with: nexcore start");
@@ -326,6 +349,9 @@ fn pin(l: &Local) -> i32 {
         return 1;
     };
     println!("\nAddress : {}\nPIN     : {pin}   (valid for about {minutes} minutes)\n", address.as_deref().unwrap_or("(none yet - run: nexcore doctor)"));
+    for a in l.get("/v1/access").iter().flat_map(|a| list(a, "addresses")).filter(|a| a["kind"] == "lan" && a["port"].is_number()) {
+        println!("At home, without Tailscale: https://{}:{}\n", txt(a, "host"), a["port"]);
+    }
     if let Some((host, port)) = address.as_deref().and_then(|a| a.strip_prefix("https://")).and_then(|a| a.split_once(':')) {
         println!("On the phone: Manual connect -> host {host}, port {port}, HTTPS on, PIN {pin}");
     }
@@ -369,6 +395,8 @@ fn doctor(l: &Local) -> i32 {
             println!("public_url was empty -> set to {a}. Restart the bridge to use it: nexcore restart");
         }
     }
+    println!("\n--- at home, without Tailscale ---");
+    at_home(l, true);
     println!("\n--- bridge ---");
     match l.get("/v1/status") {
         Some(s) => {

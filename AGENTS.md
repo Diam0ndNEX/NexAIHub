@@ -203,8 +203,9 @@ Quality bar (this is what makes the app good, keep it):
 - Run the bridge with `--fake-llm` for testing. The real bridge is started
   only through `nexcore.exe` (see §8); one copy already runs hidden at
   login.
-- **Nothing is exposed to the internet.** Access goes through Tailscale (or
-  the LAN). Never use `tailscale funnel` or open router ports. Any remote
+- **Nothing is exposed to the internet.** Access goes through Tailscale, or at
+  home through the encrypted port 8766, which only answers private addresses
+  (`nexcore/src/home.rs`). Never use `tailscale funnel` or open router ports. Any remote
   access beyond that would need HTTPS and a strong login first.
 - **No secrets** (tokens, PINs, passwords) in code, commits, logs or chat. The
   real token lives in `bridge/config.json` on the laptop and in the app's

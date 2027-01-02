@@ -128,6 +128,11 @@ jobs:
         run: python nexcore/tests/e2e_test.py
         env:
           PYTHONUTF8: "1"
+      - name: At home without Tailscale
+        if: ${{ !cancelled() }}
+        run: python nexcore/tests/home_test.py
+        env:
+          PYTHONUTF8: "1"
       # The part only Windows can test: the scripts the owner double-clicks.
       - name: Start Everything.bat and Stop Everything.bat
         if: ${{ !cancelled() && runner.os == 'Windows' }}

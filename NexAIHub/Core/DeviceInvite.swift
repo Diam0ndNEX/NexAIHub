@@ -23,9 +23,13 @@ struct DeviceInvite: Equatable {
               let token = items.first(where: { $0.name == "token" })?.value,
               !token.isEmpty else { return nil }
         let endpoints = items.filter { $0.name == "url" }
-            .compactMap { $0.value.flatMap { PairLink.parse(urlString: $0, pin: "") } }
-            .map { Endpoint(kind: .custom, host: $0.host, port: $0.port,
-                            scheme: $0.https ? "https" : nil) }
+            .compactMap { item -> Endpoint? in
+                guard let text = item.value, let link = PairLink.parse(urlString: text, pin: "") else { return nil }
+                // The laptop's own certificate stands behind the "#".
+                let own = URLComponents(string: text)?.fragment.flatMap { $0.count == 64 ? $0 : nil }
+                return Endpoint(kind: own == nil ? .custom : .lan, host: link.host, port: link.port,
+                                scheme: link.https ? "https" : nil, fingerprint: own)
+            }
         guard !endpoints.isEmpty else { return nil }
         self.name = items.first { $0.name == "name" }?.value ?? "Laptop"
         self.token = token
@@ -39,7 +43,7 @@ struct DeviceInvite: Equatable {
         components.queryItems = [URLQueryItem(name: "name", value: name),
                                  URLQueryItem(name: "token", value: token)]
             + endpoints.map {
-                URLQueryItem(name: "url", value: "\($0.baseScheme)://\($0.host):\($0.port)")
+                URLQueryItem(name: "url", value: "\($0.baseScheme)://\($0.host):\($0.port)" + ($0.fingerprint.map { "#" + $0 } ?? ""))
             }
         return components.url
     }
@@ -85,18 +89,34 @@ struct PairLink: Identifiable, Hashable {
 @MainActor
 enum Pairing {
     static func connect(_ link: PairLink, using connection: ConnectionManager) async throws {
+        var link = link
+        // On the home network the laptop shows its own certificate. The app
+        // remembers it now and accepts no other one later.
+        let first = HomeTrust(wanted: nil)
+        let atHome = HomeTrust.isHome(link.host)
+        ActivityLog.shared.log("connect -> \(link.https ? "https" : "http")://\(link.host):\(link.port)")
+        let info: PingInfo
+        do {
+            info = try await BridgeClient.ping(host: link.host, port: link.port, scheme: link.https ? "https" : "http",
+                                               timeout: 6, trust: atHome && link.https ? first : nil)
+        } catch where atHome && !link.https {
+            // Typed without "https": the way at home has its own port.
+            info = try await BridgeClient.ping(host: link.host, port: LANScanner.homePort, scheme: "https",
+                                               timeout: 6, trust: first)
+            link.port = LANScanner.homePort
+            link.https = true
+        }
         let scheme = link.https ? "https" : "http"
-        ActivityLog.shared.log("connect -> \(scheme)://\(link.host):\(link.port)")
-        let info = try await BridgeClient.ping(host: link.host, port: link.port,
-                                               scheme: scheme, timeout: 6)
+        let own = atHome && link.https ? first.seen : nil
         guard info.app == "nex-bridge" else {
             throw BridgeError.server(code: "wrong", message:
                 "Something else answered at this address. The Hermes dashboard looks similar; the bridge is on port 8443.")
         }
         let answer = try await BridgeClient.pair(host: link.host, port: link.port, pin: link.pin,
-                                                 device: UIDevice.current.name, scheme: scheme)
-        let typed = Endpoint(kind: .custom, host: link.host, port: link.port,
-                             scheme: link.https ? "https" : nil)
+                                                 device: UIDevice.current.name, scheme: scheme,
+                                                 trust: own.map { HomeTrust(wanted: $0) })
+        let typed = Endpoint(kind: own == nil ? .custom : .lan, host: link.host, port: link.port,
+                             scheme: link.https ? "https" : nil, fingerprint: own)
         connection.addConnection(
             name: answer.name.isEmpty ? link.host : answer.name,
             endpoints: endpoints(addresses: answer.addresses, pairPort: answer.port, typed: typed),

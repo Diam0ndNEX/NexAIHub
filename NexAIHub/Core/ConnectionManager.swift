@@ -17,6 +17,11 @@ struct Endpoint: Codable, Hashable, Identifiable {
     var port: Int
     /// "https" when reached via `tailscale serve` (M13); nil = http.
     var scheme: String?
+    /// The laptop's own certificate; only on its home network (5.5).
+    var fingerprint: String?
+
+    /// What decides whether the other side really is the laptop.
+    var trust: HomeTrust? { fingerprint.map { HomeTrust(wanted: $0) } }
 
     /// Effective URL scheme ("http" unless https is stored).
     var baseScheme: String { scheme ?? "http" }
@@ -35,7 +40,7 @@ struct Endpoint: Codable, Hashable, Identifiable {
 
     var label: String {
         switch kind {
-        case .lan: "LAN"
+        case .lan: "At home"
         case .tailscale: "Tailscale"
         case .tailscaleDNS: "Tailscale DNS"
         case .custom: "Custom"
@@ -51,7 +56,23 @@ struct Endpoint: Codable, Hashable, Identifiable {
         case "lan": kind = .lan
         default: kind = .custom
         }
-        return Endpoint(kind: kind, host: address.host, port: port)
+        return Endpoint(kind: kind, host: address.host, port: address.port ?? port,
+                        scheme: address.scheme == "https" ? "https" : nil, fingerprint: address.fp)
+    }
+
+    /// The saved addresses, brought up to date with what the laptop says.
+    /// What it does not mention stays, except a home address: that changes,
+    /// and an old one belongs to somebody else's device by now.
+    static func updated(_ saved: [Endpoint], with fresh: [PairAddress], homeOn: Bool) -> [Endpoint] {
+        // Without a port it is not meant for the phone.
+        let new = fresh.filter { $0.port != nil }.map { from(pairAddress: $0, port: 0) }
+        let home = new.filter { $0.kind == .lan }
+        var all = saved.filter { old in
+            if old.kind == .lan { return homeOn && home.isEmpty && old.fingerprint != nil }
+            return !(homeOn && home.contains { $0.host == old.host && $0.port == old.port })
+        }
+        for one in new where !all.contains(where: { $0.host == one.host && $0.port == one.port }) { all.append(one) }
+        return all
     }
 }
 
@@ -111,6 +132,9 @@ func offlineMessage(results: [ProbeResult]) -> String {
     if anyAnswer && !bridgeAnswer {
         return "Something answered, but it isn't the Nex Bridge — check the address (the Hermes dashboard on this machine looks similar)."
     }
+    if results.contains(where: { $0.endpoint.kind == .lan && $0.endpoint.fingerprint != nil }) {
+        return "Your laptop did not answer, neither on this Wi-Fi nor through Tailscale."
+    }
     return "Your laptop did not answer the ping."
 }
 
@@ -144,7 +168,9 @@ final class ConnectionManager: ObservableObject {
     /// Client cache (M11): one BridgeClient/URLSession per (host, port,
     /// scheme, token); rebuilt only when the active endpoint or token changes.
     private var cachedClient: BridgeClient?
-    private var cachedClientKey: (String, Int, String, String)?
+    private var cachedClientKey: (String, Int, String, String, String)?
+    private var learned: (Endpoint, Date)?
+    private var lastSearch = Date.distantPast
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
@@ -188,12 +214,12 @@ final class ConnectionManager: ObservableObject {
             return nil
         }
         let scheme = endpoint.scheme ?? "http"
-        let key = (endpoint.host, endpoint.port, scheme, token)
+        let key = (endpoint.host, endpoint.port, scheme, token, endpoint.fingerprint ?? "")
         if let cachedClientKey, cachedClientKey == key, let cachedClient {
             return cachedClient
         }
         let client = BridgeClient(host: endpoint.host, port: endpoint.port,
-                                  token: token, scheme: scheme)
+                                  token: token, scheme: scheme, trust: endpoint.trust)
         cachedClient = client
         cachedClientKey = key
         return client
@@ -330,6 +356,9 @@ final class ConnectionManager: ObservableObject {
             let last = LastEndpoint(connection: connectionID, endpoint: best.endpoint,
                                     latencyMs: latency, at: Date())
             defaults.set(try? JSONEncoder().encode(last), forKey: Self.lastKey)
+            learnAddresses(through: best.endpoint)
+        } else if await findAtHome(endpoints) {
+            Task { await probe() }
         } else {
             let message = offlineMessage(results: results)
             ActivityLog.shared.log("probe: OFFLINE — \(message) ["
@@ -339,6 +368,47 @@ final class ConnectionManager: ObservableObject {
             bridgeVersion = nil
             defaults.removeObject(forKey: Self.lastKey)
         }
+    }
+
+    /// Once connected, the laptop tells all its addresses. So a phone that
+    /// got in through Tailscale also knows the way at home from then on.
+    private func learnAddresses(through endpoint: Endpoint) {
+        if let learned, learned.0 == endpoint, Date().timeIntervalSince(learned.1) < 300 { return }
+        learned = (endpoint, Date())
+        let id = activeConnection?.id
+        Task {
+            // An older bridge does not know this yet.
+            guard let client, let access = try? await client.access() else { return }
+            update(access, of: id)
+        }
+    }
+
+    func update(_ access: LaptopAccess, of id: UUID? = nil) {
+        guard let index = connections.firstIndex(where: { $0.id == (id ?? activeConnection?.id) }) else { return }
+        let new = Endpoint.updated(connections[index].endpoints, with: access.addresses, homeOn: access.home.on)
+        guard !new.isEmpty, new != connections[index].endpoints else { return }
+        connections[index].endpoints = new
+        persist()
+        ActivityLog.shared.log("addresses: " + new.map { "\($0.label) \($0.host):\($0.port)" }.joined(separator: ", "), level: "app")
+        // Perhaps there is a better way now.
+        Task { await probe() }
+    }
+
+    /// Nothing answers, but this may be the laptop's own Wi-Fi where it got
+    /// a new address: look for its certificate. At most once a minute.
+    private func findAtHome(_ endpoints: [Endpoint]) async -> Bool {
+        guard let known = endpoints.first(where: { $0.kind == .lan && $0.fingerprint != nil }),
+              let wanted = known.fingerprint,
+              Date().timeIntervalSince(lastSearch) > 60 else { return false }
+        lastSearch = Date()
+        let id = activeConnection?.id
+        guard let host = await LANScanner.find(fingerprint: wanted, port: known.port), host != known.host,
+              let index = connections.firstIndex(where: { $0.id == id }),
+              let place = connections[index].endpoints.firstIndex(of: known) else { return false }
+        connections[index].endpoints[place].host = host
+        persist()
+        ActivityLog.shared.log("found the laptop at home again: \(host)", level: "app")
+        return true
     }
 
     /// Asks every address at once. The first bridge that answers starts a
@@ -380,7 +450,7 @@ final class ConnectionManager: ObservableObject {
             // (scheme nil -> http, as before).
             let info = try await BridgeClient.ping(host: endpoint.host, port: endpoint.port,
                                                    scheme: endpoint.scheme ?? "http",
-                                                   timeout: timeout)
+                                                   timeout: timeout, trust: endpoint.trust)
             let ms = Int(Date().timeIntervalSince(start) * 1000)
             return ProbeResult(endpoint: endpoint, latencyMs: max(0, ms),
                                version: info.version,
@@ -420,7 +490,11 @@ final class ConnectionManager: ObservableObject {
         guard !monitorStarted else { return }
         monitorStarted = true
         pathMonitor.pathUpdateHandler = { [weak self] _ in
-            Task { @MainActor in await self?.probe() }
+            Task { @MainActor in
+                // Another network: the laptop may be on it.
+                self?.lastSearch = .distantPast
+                await self?.probe()
+            }
         }
         pathMonitor.start(queue: DispatchQueue(label: "nex.pathmonitor"))
     }

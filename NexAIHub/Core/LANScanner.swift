@@ -7,7 +7,9 @@ struct FoundBridge: Identifiable, Hashable {
     var name: String
     var version: String
     var pairing: Bool
+    var https = false
 
+    var address: String { "\(https ? "https" : "http")://\(host):\(port)" }
     var id: String { "\(host):\(port)" }
     var displayName: String { name.isEmpty ? host : name }
 }
@@ -15,6 +17,8 @@ struct FoundBridge: Identifiable, Hashable {
 /// Scans the local /24 subnet for bridges (`GET /ping` on 8765, max ~2 s).
 enum LANScanner {
     static let defaultPort = 8765
+    /// Where the laptop listens for phones on the same network (5.5).
+    static let homePort = 8766
 
     // MARK: - Interface facts (getifaddrs)
 
@@ -86,8 +90,38 @@ enum LANScanner {
 
     // MARK: - Scan
 
+    /// The laptop with this certificate, wherever it is on this network.
+    static func find(fingerprint: String, port: Int) async -> String? {
+        let hosts = subnetHosts()
+        // A company's network is no home, and too large to ask everybody.
+        guard !hosts.isEmpty, hosts.count <= 1022 else { return nil }
+        return await withTaskGroup(of: String?.self) { group in
+            for host in hosts {
+                group.addTask {
+                    let info = try? await BridgeClient.ping(host: host, port: port, scheme: "https", timeout: 2,
+                                                            trust: HomeTrust(wanted: fingerprint))
+                    return info?.app == "nex-bridge" ? host : nil
+                }
+            }
+            for await found in group {
+                if let found {
+                    group.cancelAll()
+                    return found
+                }
+            }
+            return nil
+        }
+    }
+
+    /// Bridges on this network, over the way made for it; older ones answer
+    /// without encryption.
+    static func scan() async -> [FoundBridge] {
+        let found = await scan(port: homePort, https: true)
+        return found.isEmpty ? await scan(port: defaultPort, https: false) : found
+    }
+
     /// Parallel `/ping` scan of the whole subnet; returns bridges that answer.
-    static func scan(port: Int = defaultPort, timeout: TimeInterval = 2.0) async -> [FoundBridge] {
+    private static func scan(port: Int, https: Bool, timeout: TimeInterval = 2.0) async -> [FoundBridge] {
         let hosts = subnetHosts()
         ActivityLog.shared.log("lan scan: \(hosts.count) host(s), port \(port)", level: "app")
         guard !hosts.isEmpty else { return [] }
@@ -95,11 +129,11 @@ enum LANScanner {
             for host in hosts {
                 group.addTask {
                     do {
-                        let info = try await BridgeClient.ping(host: host, port: port,
-                                                               timeout: timeout)
+                        let info = try await BridgeClient.ping(host: host, port: port, scheme: https ? "https" : "http",
+                                                               timeout: timeout, trust: https ? HomeTrust(wanted: nil) : nil)
                         guard info.app == "nex-bridge" else { return nil }
                         return FoundBridge(host: host, port: port, name: info.name,
-                                           version: info.version, pairing: info.pairing)
+                                           version: info.version, pairing: info.pairing, https: https)
                     } catch {
                         return nil
                     }

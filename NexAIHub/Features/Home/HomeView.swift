@@ -806,6 +806,7 @@ struct TimelineScreen: View {
 // MARK: - Checkup
 
 struct CheckupView: View {
+    @EnvironmentObject private var connection: ConnectionManager
     @EnvironmentObject private var laptop: LaptopStore
     @EnvironmentObject private var services: ServiceStore
     @EnvironmentObject private var toaster: Toaster
@@ -873,7 +874,12 @@ struct CheckupView: View {
     }
 
     private func label(_ fix: CheckFix) -> String {
-        if fix.kind == "stack" { return "Start everything" }
+        switch fix.kind {
+        case "stack": return "Start everything"
+        case "tailscale": return "Turn on Tailscale"
+        case "home": return "Allow"
+        default: break
+        }
         return fix.action == "restart" ? "Restart it" : "Start it"
     }
 
@@ -885,6 +891,18 @@ struct CheckupView: View {
                 do {
                     try await laptop.run("start")
                     dismiss()
+                } catch {
+                    toaster.show(error)
+                }
+                return
+            }
+            if fix.kind == "tailscale" || fix.kind == "home" {
+                do {
+                    connection.update(try await connection.call { client in
+                        try await (fix.kind == "home" ? client.allowAtHome() : client.startTailscale())
+                    })
+                    if fix.kind == "home" { toaster.show("Now click Yes on the laptop's screen") }
+                    await laptop.refreshChecks()
                 } catch {
                     toaster.show(error)
                 }

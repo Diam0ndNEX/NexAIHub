@@ -60,7 +60,7 @@ struct ConnectView: View {
         .task {
             found = await LANScanner.scan()
             if address.isEmpty, let only = found.first, found.count == 1 {
-                address = "\(only.host):\(only.port)"
+                address = only.address
             }
         }
     }
@@ -93,7 +93,7 @@ struct ConnectView: View {
                 .onSubmit { focus = .pin }
                 .modifier(InputLook())
             ForEach(found) { bridge in
-                Button { address = "\(bridge.host):\(bridge.port)" } label: {
+                Button { address = bridge.address } label: {
                     Label("\(bridge.displayName) on this Wi-Fi", systemImage: "laptopcomputer")
                         .font(.subheadline)
                         .frame(minHeight: 36)
@@ -125,7 +125,7 @@ struct ConnectView: View {
     private var help: some View {
         VStack(alignment: .leading, spacing: Spacing.xs) {
             Text("Where do I find these?").font(.subheadline.weight(.semibold))
-            Text("Double-click Start Everything.bat on the laptop, then Connect Phone.bat. It shows both. A PIN works for about 10 minutes. Away from home, turn on Tailscale on this device first.")
+            Text("Double-click Start Everything.bat on the laptop, then Connect Phone.bat. It shows both. A PIN works for about 10 minutes. On the same Wi-Fi no Tailscale is needed. Away from home, turn it on on this device first.")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
         }

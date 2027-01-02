@@ -15,6 +15,7 @@ mod engine;
 mod events;
 mod files;
 mod guard;
+mod home;
 mod http;
 mod inside;
 mod insights;
