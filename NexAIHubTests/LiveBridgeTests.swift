@@ -504,6 +504,103 @@ final class LiveBridgeTests: XCTestCase {
     }
 
     /// 5.3: every page of "Inside the laptop", and a rule about a number.
+    /// 5.4: days, apps and windows, brightness and power.
+    func testDaysAppsAndDisplay() async throws {
+        let days = try await client.usage(days: 30).days
+        XCTAssertEqual(days.count, 30)
+        XCTAssertNotNil(days.last?.onS)
+        let apps = try await client.inside(LaptopApps.self, "apps").apps
+        XCTAssertEqual(apps.count, 3)
+        let windows = try await client.inside(LaptopWindows.self, "windows").windows
+        XCTAssertEqual(windows.map(\.front), [true, false])
+        let started = try await client.startApp(apps[0].id)
+        XCTAssertTrue(started.ok)
+        let closed = try await client.window(WindowAction(id: windows[0].id, action: "close"))
+        XCTAssertTrue(closed.ok)
+        let display = try await client.inside(LaptopDisplay.self, "display")
+        XCTAssertEqual(display.modes.map(\.id), ["saver", "balanced", "fast"])
+        let set = try await client.setDisplay(DisplayChange(brightness: 30, mode: "saver"))
+        XCTAssertTrue(set.ok)
+    }
+
+    /// 5.4: backups by plan, taking back, older versions, asking about a file.
+    func testKeepsUndoAndAsking() async throws {
+        let disk = stores.disk
+        await disk.loadPlaces()
+        let home = try XCTUnwrap(disk.places?.places.first { $0.name == "Home" }?.path)
+        let ground = try await disk.make("nexcore-test-\(UUID().uuidString.prefix(8))", in: home, file: false).path
+        defer { Task { try? await client.diskStart(DiskWorkRequest(action: "delete", paths: [ground], forever: true)) } }
+        let from = try await disk.make("from", in: ground, file: false).path
+        let to = try await disk.make("to", in: ground, file: false).path
+        let file = try await disk.make("note.txt", in: from, file: true).path
+
+        // A text and what was in it before.
+        for words in ["one", "two"] {
+            let now = try await client.diskText(file)
+            _ = try await client.diskSave(DiskTextSave(path: file, text: words, encoding: now.encoding, crlf: now.crlf, modified: now.modified, anyway: false))
+        }
+        let versions = try await client.textVersions(file)
+        XCTAssertEqual(versions.count, 2)
+        let before = try await client.textVersion(try XCTUnwrap(versions.first).id, of: file)
+        XCTAssertEqual(before, "one")
+
+        // A new name, taken back.
+        try await disk.rename(file, to: "other.txt")
+        let steps = try await client.undoSteps()
+        let step = try XCTUnwrap(steps.first)
+        XCTAssertEqual(step.what, "note.txt")
+        try await draw(AnyView(NavigationStack { UndoView() }), named: "files-undo", size: CGSize(width: 402, height: 874), dark: true, router: AppRouter())
+        try await disk.takeBack(step.id)
+        try await wait("undo", seconds: 20) { disk.works.isEmpty }
+        let back = try await client.diskInfo(file)
+        XCTAssertEqual(back.name, "note.txt")
+
+        // A plan, run by hand.
+        try await client.addKeep(FolderKeepRequest(name: "Notes", paths: [from], to: to, mode: "weekly", at: "20:00", day: 0, copies: 2))
+        let plans = try await client.keeps()
+        let plan = try XCTUnwrap(plans.first { $0.name == "Notes" })
+        _ = try await client.runKeep(plan.id)
+        var done = plan
+        for _ in 0..<60 {
+            let all = try await client.keeps()
+            done = all.first { $0.id == plan.id } ?? done
+            if !done.running, done.lastRun != nil { break }
+            try await Task.sleep(nanoseconds: 300_000_000)
+        }
+        XCTAssertEqual(done.lastOk, true, done.lastMessage)
+        XCTAssertEqual(done.made.map(\.there), [true])
+        try await draw(AnyView(KeepsSheet()), named: "files-keeps", size: CGSize(width: 402, height: 874), dark: true, router: AppRouter())
+        try await draw(AnyView(NewKeepView()), named: "files-keeps-new", size: CGSize(width: 402, height: 874), dark: true, router: AppRouter())
+        try await draw(AnyView(FolderPicker(title: "Choose") { _ in }), named: "files-picker", size: CGSize(width: 402, height: 874), dark: true, router: AppRouter())
+        let left = try await client.deleteKeep(plan.id)
+        XCTAssertFalse(left.contains { $0.id == plan.id })
+
+        // The model gets the file and answers.
+        let item = DiskItem(name: "note.txt", path: file, size: 3)
+        try await draw(AnyView(AskFileView(item: item, done: {})), named: "files-ask", size: CGSize(width: 402, height: 874), dark: true, router: AppRouter())
+        try await wait("free", seconds: 40) { self.stores.chat.activeID == nil }
+        let chat = try await AskFileView.start(item, "What is in it?", chat: stores.chat, connection: stores.connection)
+        try await wait("answer", seconds: 60) { self.stores.chat.activeID == nil }
+        let messages = try XCTUnwrap(stores.chat.conversation(chat)).messages
+        XCTAssertEqual(messages.first?.attachments.first?.text, "two")
+        XCTAssertFalse(try XCTUnwrap(messages.last).content.isEmpty)
+    }
+
+    /// 5.4: a device that may only look.
+    func testOnlyLooking() async throws {
+        let name = "Guest \(UUID().uuidString.prefix(4))"
+        _ = try await client.invite(name: name, onlyLook: true)
+        let devices = try await client.securityDevices().devices
+        let guest = try XCTUnwrap(devices.first { $0.name == name })
+        XCTAssertTrue(guest.onlyLooks)
+        let changed = try await client.setRights(guest.id, onlyLook: false).devices
+        XCTAssertEqual(changed.first { $0.id == guest.id }?.onlyLooks, false)
+        let deeds = try await client.deviceDeeds()
+        XCTAssertTrue(deeds.contains { $0.text == "Added a device" && $0.ok })
+        try await draw(AnyView(NavigationStack { DeviceLogView() }), named: "settings-device-log", size: CGSize(width: 402, height: 874), dark: true, router: AppRouter())
+        _ = try await client.securityRemove(id: guest.id)
+    }
+
     func testInsideTheLaptop() async throws {
         let battery = try await client.inside(LaptopBattery.self, "battery")
         XCTAssertEqual(battery.healthPct, 92.8)

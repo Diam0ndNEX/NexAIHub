@@ -6,7 +6,8 @@ import UIKit
 /// Finger on the picture: tap clicks there, hold and move drags, hold and let
 /// go is a right click, one finger scrolls. Trackpad: the finger moves the
 /// pointer, a tap clicks where it is, two fingers scroll. In both, two
-/// fingers zoom.
+/// fingers zoom. Held upright, the free space under the picture is a
+/// trackpad, whatever is chosen.
 struct ScreenCanvas: UIViewRepresentable {
     @ObservedObject var store: ScreenStore
     var trackpad: Bool
@@ -75,6 +76,10 @@ final class ScreenCanvasView: UIView, UIKeyInput, UIGestureRecognizerDelegate {
     private var rest = CGPoint.zero
     /// The last touch came from a mouse or the iPad's trackpad.
     private var mouse = false
+    /// The touch began on the free space below the picture.
+    private var onPad = false
+    private let pad = UILabel()
+    private var asTrackpad: Bool { (trackpad || onPad) && !mouse }
 
     init(store: ScreenStore) {
         self.store = store
@@ -86,6 +91,17 @@ final class ScreenCanvasView: UIView, UIKeyInput, UIGestureRecognizerDelegate {
             view.layer.minificationFilter = .trilinear
             board.addSubview(view)
         }
+        pad.text = "Trackpad"
+        pad.textAlignment = .center
+        pad.font = .preferredFont(forTextStyle: .footnote)
+        pad.textColor = UIColor(white: 1, alpha: 0.4)
+        pad.backgroundColor = UIColor(white: 1, alpha: 0.06)
+        pad.layer.cornerRadius = 22
+        pad.layer.cornerCurve = .continuous
+        pad.layer.borderWidth = 1
+        pad.layer.borderColor = UIColor(white: 1, alpha: 0.12).cgColor
+        pad.clipsToBounds = true
+        addSubview(pad)
         addSubview(board)
         arrow.tintColor = .white
         arrow.layer.shadowOpacity = 0.9
@@ -152,8 +168,13 @@ final class ScreenCanvasView: UIView, UIKeyInput, UIGestureRecognizerDelegate {
         middle = CGPoint(x: clamp(middle.x, size.width, bounds.width), y: clamp(middle.y, size.height, bounds.height))
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        board.frame = CGRect(x: bounds.midX - middle.x * size.width, y: bounds.midY - middle.y * size.height,
+        // Upright the picture sits at the top, and what is left is the trackpad.
+        let free = bounds.height - size.height
+        let upright = bounds.height > bounds.width && free > 0
+        board.frame = CGRect(x: bounds.midX - middle.x * size.width, y: upright ? 0 : bounds.midY - middle.y * size.height,
                              width: size.width, height: size.height)
+        pad.isHidden = !upright || free < 90 || store.whole == nil
+        pad.frame = CGRect(x: 10, y: size.height + 10, width: max(0, bounds.width - 20), height: max(0, free - 20))
         whole.frame = board.bounds
         if let part = store.detail?.part {
             detail.frame = CGRect(x: part.minX * size.width, y: part.minY * size.height,
@@ -217,6 +238,7 @@ final class ScreenCanvasView: UIView, UIKeyInput, UIGestureRecognizerDelegate {
 
     func gestureRecognizer(_ gesture: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
         mouse = touch.type == .indirectPointer
+        if gesture.numberOfTouches == 0 { onPad = !pad.isHidden && touch.location(in: self).y > board.frame.maxY }
         return true
     }
 
@@ -227,7 +249,7 @@ final class ScreenCanvasView: UIView, UIKeyInput, UIGestureRecognizerDelegate {
     }
 
     @objc private func tapped(_ gesture: UITapGestureRecognizer) {
-        store.click(at: trackpad && !mouse ? nil : point(gesture.location(in: self)))
+        store.click(at: asTrackpad ? nil : point(gesture.location(in: self)))
     }
 
     @objc private func mouseRight(_ gesture: UITapGestureRecognizer) {
@@ -235,7 +257,7 @@ final class ScreenCanvasView: UIView, UIKeyInput, UIGestureRecognizerDelegate {
     }
 
     @objc private func rightTapped(_ gesture: UITapGestureRecognizer) {
-        store.click("right", at: trackpad ? nil : point(gesture.location(in: self)))
+        store.click("right", at: asTrackpad ? nil : point(gesture.location(in: self)))
         Haptics.tap()
     }
 
@@ -252,7 +274,7 @@ final class ScreenCanvasView: UIView, UIKeyInput, UIGestureRecognizerDelegate {
                 dragging = true
                 return
             }
-            if !trackpad { store.send(.move(point(place))) }
+            if !asTrackpad { store.send(.move(point(place))) }
             Haptics.tap()
         case .changed:
             let delta = CGPoint(x: place.x - last.x, y: place.y - last.y)
@@ -262,7 +284,7 @@ final class ScreenCanvasView: UIView, UIKeyInput, UIGestureRecognizerDelegate {
                 dragging = true
                 store.send(.down("left"))
             }
-            if trackpad, !mouse { push(by: delta) } else { store.send(.move(point(place))) }
+            if asTrackpad { push(by: delta) } else { store.send(.move(point(place))) }
             last = place
         case .ended:
             if dragging { store.send(.up("left")) } else { store.click("right") }
@@ -289,13 +311,13 @@ final class ScreenCanvasView: UIView, UIKeyInput, UIGestureRecognizerDelegate {
         if gesture.state == .began {
             last = place
             rest = .zero
-            if !trackpad { store.send(.move(point(place))) }
+            if !asTrackpad { store.send(.move(point(place))) }
             return
         }
         guard gesture.state == .changed else { return }
         let delta = CGPoint(x: place.x - last.x, y: place.y - last.y)
         last = place
-        if trackpad { push(by: delta) } else { scroll(by: delta) }
+        if asTrackpad { push(by: delta) } else { scroll(by: delta) }
     }
 
     @objc private func twoFingers(_ gesture: UIPanGestureRecognizer) {
@@ -304,7 +326,7 @@ final class ScreenCanvasView: UIView, UIKeyInput, UIGestureRecognizerDelegate {
         if gesture.state == .began { rest = .zero }
         guard gesture.state == .changed else { return }
         // No touches: the wheel of a mouse or the iPad's trackpad.
-        if gesture.numberOfTouches == 0 || trackpad {
+        if gesture.numberOfTouches == 0 || asTrackpad {
             scroll(by: delta)
         } else if zoom > 1 {
             let size = board.bounds.size

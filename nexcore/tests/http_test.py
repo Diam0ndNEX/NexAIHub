@@ -621,6 +621,13 @@ def v54_tests(token: str) -> None:
           call("GET", "/v1/files/keeps", token)[1]["keeps"] == []
           and os.listdir(os.path.join(base, "to")) == zips)
     shutil.rmtree(base, ignore_errors=True)
+    # --- who did what ---
+    lines = call("GET", "/v1/security/log", token)[1]["deeds"]
+    check("log of the devices: names what was done", any(
+        e["device"] == "tester" and e["text"] == "Started a program" and e["ok"]
+        for e in lines) and any(
+        e["text"] == "Started a program" and not e["ok"] for e in lines),
+          str(lines)[:400])
     # --- rights ---
     _, pair = call("POST", "/v1/security/invite", token, {"name": "guest"})
     guest = pair["token"]

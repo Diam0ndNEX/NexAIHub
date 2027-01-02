@@ -4,6 +4,28 @@ Plain lines for you as the user — newest version first. This same file
 is bundled into the app: Settings > What's new shows it, and after an
 update the newest entry is shown once on first launch.
 
+## 5.4.0 - 2027-01-02
+
+- New: Days. How many hours the laptop was on, electricity and what it cost, the
+  hottest moment, what the model wrote and how much internet it used, for every day
+  up to a year, also as a table.
+- New: folder backups. Choose folders, and the laptop zips them every day or week and
+  keeps the last few. Only zips made here are ever removed again.
+- New: take back. What you moved or renamed from the phone goes back where it was, and
+  each text you save keeps its older versions (not files that may hold passwords).
+- New: apps and windows. Start any program of the Start menu, see which windows are
+  open, bring one to the front, minimise or close it.
+- New: brightness and Windows' power mode from the phone.
+- New: ask the model about a file, straight from the files of the laptop.
+- New: devices that may only look. They see numbers, services and problems, but no
+  files, chats, screen or terminal, and can't change anything. In Settings > Security.
+- New: what each device did on the laptop and when, also in Settings > Security.
+- The laptop's screen: held upright, the free space under the picture is now a
+  trackpad instead of black.
+- New look: battery, network and the laptop page begin with a large dial and the most
+  important numbers, and "Inside the laptop" is sorted into groups.
+- The app's own log can be searched and shows only errors if you like.
+
 ## 5.3.0 - 2027-01-02
 
 - New: a look inside the laptop, in Monitor and in the search.

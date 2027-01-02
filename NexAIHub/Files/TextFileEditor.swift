@@ -15,6 +15,7 @@ struct TextFileEditor: View {
     @State private var leaving = false
     @State private var newer = false
     @State private var letters = false
+    @State private var older = false
     @State private var find = 0
     @AppStorage("disk.editor.size") private var size = 14.0
     @AppStorage("disk.editor.wrap") private var wrap = true
@@ -48,6 +49,7 @@ struct TextFileEditor: View {
                             Toggle("Break long lines", isOn: $wrap)
                             Stepper("Letters: \(Int(size))", value: $size, in: 9...28)
                             Button("Load again", systemImage: "arrow.clockwise") { Task { await load() } }
+                            if !file.readOnly { Button("Older versions", systemImage: "clock.arrow.circlepath") { older = true } }
                             Section { Text("\(file.encoding), \(file.crlf ? "Windows" : "Unix") line ends") }
                         } label: { Label("More", systemImage: "ellipsis.circle") }
                         if file.readOnly {
@@ -63,6 +65,13 @@ struct TextFileEditor: View {
                 }
             }
             .interactiveDismissDisabled(changed)
+            .sheet(isPresented: $older) {
+                VersionsView(path: path) { old in
+                    text = old
+                    toaster.show("Look it over, then save")
+                }
+                .modifier(SheetLook())
+            }
             .confirmationDialog("Close without saving?", isPresented: $leaving, titleVisibility: .visible) {
                 Button("Don't save", role: .destructive) { dismiss() }
                 Button("Save") { save(thenClose: true) }

@@ -55,6 +55,8 @@ struct CommandPalette: View {
                  keywords: "remote desktop mouse keyboard control see") { open { router.showScreen = true } },
             Item(id: "projects", title: "Projects", group: "Laptop", icon: "arrow.triangle.branch",
                  keywords: "git github commit push pull build actions") { open { router.showProjects = true } },
+            Item(id: "keeps", title: "Folder backups", group: "Laptop", icon: "archivebox",
+                 keywords: "zip versions save copy safety") { open { router.showKeeps = true } },
             Item(id: "automations", title: "Automations", group: "Laptop", icon: "bolt.badge.clock",
                  keywords: "when then rule push shutdown") { open { router.showAutomations = true } },
             Item(id: "logs", title: "Search all logs", group: "Laptop", icon: "doc.text.magnifyingglass",

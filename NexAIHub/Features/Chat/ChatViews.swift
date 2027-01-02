@@ -8,6 +8,7 @@ struct ChatListView: View {
     @EnvironmentObject private var chat: ChatStore
     @EnvironmentObject private var connection: ConnectionManager
     @EnvironmentObject private var toaster: Toaster
+    @EnvironmentObject private var router: AppRouter
     @ObservedObject private var askNex = AskNexRequestStore.shared
     @State private var selected: UUID?
     @State private var search = ""
@@ -86,6 +87,11 @@ struct ChatListView: View {
             }
         }
         .onChange(of: selected) { _, id in savedChat = id?.uuidString ?? "" }
+        .onChange(of: router.openChat, initial: true) { _, id in
+            guard let id else { return }
+            selected = id
+            router.openChat = nil
+        }
         .onChange(of: askNex.pending?.id, initial: true) { _, _ in takeShortcutRequest() }
         .alert("Rename chat", isPresented: Binding(
             get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {

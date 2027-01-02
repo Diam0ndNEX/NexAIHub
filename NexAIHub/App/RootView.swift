@@ -44,6 +44,9 @@ struct RootView: View {
         .sheet(isPresented: $router.showLaptopFiles) {
             FilesView().modifier(SheetLook()).presentationSizing(.page)
         }
+        .sheet(isPresented: $router.showKeeps) {
+            KeepsSheet().modifier(SheetLook()).presentationSizing(.page)
+        }
         .sheet(isPresented: $router.showProjects) {
             ProjectsView().modifier(SheetLook()).presentationSizing(.page)
         }

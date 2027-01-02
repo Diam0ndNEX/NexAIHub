@@ -62,7 +62,19 @@ Rounded off: Home with tools and numbers, timeline with kinds, settings that sho
 5. Wake the laptop from sleep through another device at home
 6. Share from any app to the laptop (file, link, text)
 
-## 5.4: the AI side
+## 5.4: rounded off and safe
+
+Features
+1. Days: hours on, electricity, cost, heat, model use, internet
+2. Folder backups by plan, with the last few kept
+3. Take back moves and renames; older versions of texts
+4. Devices that may only look
+5. What each device did
+6. Apps and windows
+7. Brightness and power mode
+8. Ask the model about a file of the laptop
+
+## 5.5: the AI side
 
 Features
 1. Models: see, compare, switch and delete what is on the disk
@@ -78,16 +90,12 @@ Features
 11. Prompt library with variables
 12. Usage by app: how much Hermes, NexCore and others ask of the model
 
-## 5.5: always safe
+## 5.6: everywhere
 
 Features
-1. Back up chosen folders by plan, with versions
-2. Undo for what the app did to files
-3. A log of everything done from a phone, by device
-4. Rights for each paired device (look only, everything)
-5. Several laptops side by side, one overview
-6. NexCore in the browser as complete as the app
-7. iPad: several windows, drag between files, terminal and chat
-8. German, and ready for other languages
-9. Macros: record steps once, run them with one tap
-10. A laptop test after repairs: memory, disk, heat, battery
+1. Several laptops side by side, one overview
+2. NexCore in the browser as complete as the app
+3. iPad: several windows, drag between files, terminal and chat
+4. German, and ready for other languages
+5. Macros: record steps once, run them with one tap
+6. A laptop test after repairs: memory, disk, heat, battery

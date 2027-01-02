@@ -74,6 +74,9 @@ final class AppRouter: ObservableObject {
     @Published var showLaptopFiles = false
     @Published var showScreen = false
     @Published var showProjects = false
+    @Published var showKeeps = false
+    /// A chat that the chat tab should open.
+    @Published var openChat: UUID?
     /// The page to open of "Inside the laptop".
     @Published var inside: InsideStart?
     @Published var showAutomations = false

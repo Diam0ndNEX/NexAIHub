@@ -10,6 +10,7 @@ mod cli;
 mod client;
 mod config;
 mod control;
+mod deeds;
 mod engine;
 mod events;
 mod files;

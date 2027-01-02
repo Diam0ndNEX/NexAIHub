@@ -22,6 +22,21 @@ final class DiskTests: XCTestCase {
         XCTAssertEqual(LaptopPath.join("/", "a"), "/a")
     }
 
+    func testDays() {
+        func day(_ name: String, on: Double = 0, requests: Int = 0) -> UsageDay {
+            UsageDay(day: name, requests: requests, promptTokens: 0, outputTokens: 0, gpuWh: 0, onS: on)
+        }
+        let days = [day("2027-01-01"), day("2027-01-02", on: 7200), day("2027-01-03")]
+        XCTAssertEqual(DaysPage.known(days).map(\.day), ["2027-01-02", "2027-01-03"])
+        XCTAssertTrue(DaysPage.known([day("2027-01-01")]).isEmpty)
+        XCTAssertEqual(DaysPage.Measure.hours.value(days[1], cents: 0), 2)
+        XCTAssertEqual(DaysPage.Measure.heat.total([40, 81, 60]), 81)
+        let table = DaysPage.table(days).split(separator: "\n")
+        XCTAssertEqual(table.count, 4)
+        XCTAssertEqual(table[0].split(separator: ",", omittingEmptySubsequences: false).count, table[2].split(separator: ",", omittingEmptySubsequences: false).count)
+        XCTAssertEqual(InsidePage.groups.flatMap(\.pages).count, InsidePage.allCases.count)
+    }
+
     func testOrder() {
         let items = [DiskItem(name: "b10.txt", path: "1", size: 5, modified: 30), DiskItem(name: "b2.TXT", path: "2", size: 50, modified: 20),
                      DiskItem(name: "z", path: "3", folder: true, modified: 10), DiskItem(name: "a.zip", path: "4", size: 1, modified: 40)]

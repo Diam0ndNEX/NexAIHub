@@ -41,6 +41,9 @@ final class LaptopStore: ObservableObject {
         updates = seen.updates
     }
 
+    /// This device was given no more than a look.
+    var onlyLooks: Bool { status?.rights == "look" }
+
     var problems: [CheckItem] {
         (checks ?? []).filter { $0.level != "ok" }
     }

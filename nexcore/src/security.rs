@@ -96,6 +96,9 @@ impl Store {
         found.sort_by(|a, b| b["last_used"].as_f64().unwrap_or(0.0).total_cmp(&a["last_used"].as_f64().unwrap_or(0.0)));
         json!({"devices": found})
     }
+    pub fn name(&self, given: &str) -> String {
+        self.inner.lck().0.get(&sha256(given.as_bytes())).map(|d| txt(d, "name")).unwrap_or_default()
+    }
     /// May this one only look?
     pub fn only_looks(&self, given: &str) -> bool {
         self.inner.lck().0.get(&sha256(given.as_bytes())).is_some_and(|d| d["rights"] == "look")

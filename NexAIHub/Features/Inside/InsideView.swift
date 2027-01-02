@@ -3,11 +3,21 @@ import SwiftUI
 import UIKit
 
 enum InsidePage: String, CaseIterable, Identifiable, Hashable {
-    case battery, problems, programs, startup, services, network, about
+    case days, battery, display, apps, network, problems, programs, startup, services, about
+
+    /// What belongs together in the list.
+    static let groups: [(title: String, pages: [InsidePage])] = [
+        ("Right now", [.battery, .display, .apps, .network]),
+        ("Over time", [.days, .problems]),
+        ("Windows", [.programs, .startup, .services, .about]),
+    ]
     var id: String { rawValue }
 
     var title: String {
         switch self {
+        case .days: "Days"
+        case .display: "Brightness and power"
+        case .apps: "Apps and windows"
         case .battery: "Battery"
         case .problems: "What went wrong"
         case .programs: "Programs"
@@ -19,6 +29,9 @@ enum InsidePage: String, CaseIterable, Identifiable, Hashable {
     }
     var detail: String {
         switch self {
+        case .days: "Hours on, electricity, heat"
+        case .display: "Screen and power mode"
+        case .apps: "Start, switch, close"
         case .battery: "Health, cycles, watts"
         case .problems: "Crashes and hardware errors"
         case .programs: "Installed, updates, remove"
@@ -30,6 +43,9 @@ enum InsidePage: String, CaseIterable, Identifiable, Hashable {
     }
     var icon: String {
         switch self {
+        case .days: "calendar"
+        case .display: "sun.max"
+        case .apps: "macwindow.on.rectangle"
         case .battery: "battery.75percent"
         case .problems: "exclamationmark.bubble"
         case .programs: "square.stack.3d.up"
@@ -44,6 +60,9 @@ enum InsidePage: String, CaseIterable, Identifiable, Hashable {
 extension InsidePage {
     var tint: Color {
         switch self {
+        case .days: Theme.blue
+        case .display: Theme.amber
+        case .apps: Theme.violet
         case .battery: Theme.success
         case .problems: Theme.danger
         case .programs: Theme.rose
@@ -62,17 +81,11 @@ struct InsideView: View {
 
     var body: some View {
         NavigationStack(path: $path) {
-            List(InsidePage.allCases) { page in
-                NavigationLink(value: page) {
-                    HStack(spacing: Spacing.sm) {
-                        IconTile(icon: page.icon, tint: page.tint, size: 36)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(page.title)
-                            Text(page.detail).font(.caption).foregroundStyle(.secondary)
-                        }
-                    }
+            List {
+                ForEach(InsidePage.groups, id: \.title) { group in
+                    Section(group.title) { ForEach(group.pages) { row($0) } }
+                        .listRowBackground(Theme.surface)
                 }
-                .listRowBackground(Theme.surface)
             }
             .scrollContentBackground(.hidden)
             .nexCanvas()
@@ -84,6 +97,20 @@ struct InsideView: View {
     }
 }
 
+private extension InsideView {
+    func row(_ page: InsidePage) -> some View {
+        NavigationLink(value: page) {
+            HStack(spacing: Spacing.sm) {
+                IconTile(icon: page.icon, tint: page.tint, size: 36)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(page.title)
+                    Text(page.detail).font(.caption).foregroundStyle(.secondary)
+                }
+            }
+        }
+    }
+}
+
 struct InsidePageView: View {
     let page: InsidePage
     let close: () -> Void
@@ -91,6 +118,9 @@ struct InsidePageView: View {
     var body: some View {
         Group {
             switch page {
+            case .days: DaysPage()
+            case .display: DisplayPage()
+            case .apps: AppsPage()
             case .battery: BatteryPage()
             case .problems: ProblemsPage()
             case .programs: ProgramsPage(close: close)
@@ -171,6 +201,7 @@ private struct BatteryPage: View {
     var body: some View {
         Asked(what: "battery") { (battery: LaptopBattery, _) in
             if battery.there {
+                Section { header(battery) }.listRowBackground(Color.clear).listRowInsets(EdgeInsets())
                 Section { now(battery) }.listRowBackground(Theme.surface)
                 Section { health(battery) } footer: { Text(words(battery)) }.listRowBackground(Theme.surface)
                 if battery.history.count > 2 {
@@ -185,19 +216,29 @@ private struct BatteryPage: View {
         }
     }
 
+    private func header(_ b: LaptopBattery) -> some View {
+        let percent = b.percent ?? 0
+        let low = percent <= 20 && b.onAc != true
+        var chips: [GaugeHeader.Chip] = []
+        if let watts = b.wattsIn { chips.append(.init(title: "Charging", value: String(format: "%.0f W", watts), icon: "bolt.fill")) }
+        else if let watts = b.wattsOut {
+            chips.append(.init(title: "Uses", value: String(format: "%.0f W", watts), icon: "bolt.slash"))
+            if let left = b.leftWh, watts > 1 { chips.append(.init(title: "Lasts", value: Format.duration(left / watts * 3600), icon: "hourglass")) }
+        }
+        if let health = b.healthPct { chips.append(.init(title: "Health", value: String(format: "%.0f %%", health), icon: "heart.fill")) }
+        if let cycles = b.cycles { chips.append(.init(title: "Cycles", value: String(format: "%.0f", cycles), icon: "arrow.triangle.2.circlepath")) }
+        return GaugeHeader(share: percent / 100, big: String(format: "%.0f %%", percent),
+                           small: b.wattsIn != nil ? "charging" : b.onAc == true ? "plugged in" : "on battery",
+                           tint: low ? Theme.danger : Theme.success, chips: chips)
+    }
+
     @ViewBuilder
     private func now(_ b: LaptopBattery) -> some View {
-        Fact("Charge", b.percent.map { String(format: "%.0f %%", $0) })
         Fact("Left", b.leftWh.map { String(format: "%.1f Wh", $0) })
-        if let watts = b.wattsIn {
-            Fact("Charging with", String(format: "%.1f W", watts))
-        } else if let watts = b.wattsOut {
-            Fact(b.onAc == true ? "Uses on top of the charger" : "Uses", String(format: "%.1f W", watts))
-        } else if b.onAc == true {
+        if b.onAc == true, let watts = b.wattsOut {
+            Fact("Uses on top of the charger", String(format: "%.1f W", watts))
+        } else if b.onAc == true, b.wattsIn == nil {
             Fact("Charger", "Plugged in, not charging")
-        }
-        if let watts = b.wattsOut, let left = b.leftWh, watts > 1 {
-            Fact("Lasts about", Format.duration(left / watts * 3600))
         }
         Fact("Voltage", b.volt.map { String(format: "%.2f V", $0) })
         if b.onAc == true, b.wattsOut != nil {
@@ -563,20 +604,12 @@ private struct NetworkPage: View {
 
     var body: some View {
         Asked(what: "network") { (found: LaptopNetwork, _) in
-            Section("Internet") {
-                if let wifi = found.wifi {
-                    Fact("Wi-Fi", wifi.name)
-                    Fact("Signal", wifi.signalPct.map { "\($0) %" })
-                    Fact("Band", wifi.band)
-                }
-                Fact("Answers in", found.pingMs.map { String(format: "%.0f ms", $0) } ?? "No internet")
-                if let speed {
-                    Fact("Download", Self.mbit(speed.downBps))
-                    Fact("Upload", Self.mbit(speed.upBps))
-                }
+            Section { header(found) }.listRowBackground(Color.clear).listRowInsets(EdgeInsets())
+            Section {
                 Button { asking = true } label: {
                     HStack {
-                        Text(measuring ? "Measuring" : speed == nil ? "Speed test" : "Measure again")
+                        Label(measuring ? "Measuring" : speed == nil ? "Speed test" : "Measure again", systemImage: "gauge.with.dots.needle.67percent")
+                        Spacer()
                         if measuring { ProgressView() }
                     }
                 }
@@ -605,6 +638,23 @@ private struct NetworkPage: View {
         .confirmationDialog("Measure the laptop's internet?", isPresented: $asking, titleVisibility: .visible) {
             Button("Start") { measure() }
         } message: { Text("It takes about 15 seconds and can use up to 300 MB. Think twice on a mobile hotspot.") }
+    }
+
+    private func header(_ found: LaptopNetwork) -> some View {
+        var chips: [GaugeHeader.Chip] = []
+        if let speed {
+            chips.append(.init(title: "Download", value: Self.mbit(speed.downBps), icon: "arrow.down"))
+            chips.append(.init(title: "Upload", value: Self.mbit(speed.upBps), icon: "arrow.up"))
+        }
+        if let ping = found.pingMs { chips.append(.init(title: "Answers in", value: String(format: "%.0f ms", ping), icon: "timer")) }
+        if let band = found.wifi?.band { chips.append(.init(title: "Band", value: band, icon: "wave.3.right")) }
+        let online = found.pingMs != nil
+        guard let wifi = found.wifi, let signal = wifi.signalPct else {
+            return GaugeHeader(share: online ? 1 : 0, big: online ? "Online" : "Offline", small: found.wifi?.name ?? "by cable",
+                               tint: online ? Theme.success : Theme.danger, chips: chips)
+        }
+        return GaugeHeader(share: Double(signal) / 100, big: "\(signal) %", small: wifi.name,
+                           tint: !online ? Theme.danger : signal < 40 ? Theme.warning : Theme.blue, chips: chips)
     }
 
     static func mbit(_ bytes: Double) -> String { "\(Int((bytes * 8 / 1_000_000).rounded()).formatted()) Mbit/s" }
@@ -658,8 +708,8 @@ private struct PortsPage: View {
 private struct AboutPage: View {
     var body: some View {
         Asked(what: "about") { (laptop: LaptopAbout, _) in
+            Section { header(laptop) }.listRowBackground(Color.clear).listRowInsets(EdgeInsets())
             Section("Laptop") {
-                Fact("Model", laptop.family ?? laptop.model)
                 Fact("Type", laptop.family == nil ? nil : laptop.model)
                 Fact("Maker", laptop.maker)
                 Fact("Processor", laptop.cpu?.trimmingCharacters(in: .whitespaces))
@@ -691,6 +741,24 @@ private struct AboutPage: View {
             }
             .listRowBackground(Theme.surface)
         }
+    }
+
+    private func header(_ laptop: LaptopAbout) -> some View {
+        let memory = laptop.memory.compactMap(\.bytes).reduce(0, +)
+        return VStack(spacing: Spacing.sm) {
+            IconTile(icon: "laptopcomputer", tint: Theme.teal, size: 76)
+            Text(laptop.family ?? laptop.model ?? "Laptop").font(NexFont.hero).multilineTextAlignment(.center).minimumScaleFactor(0.6).lineLimit(2)
+            HStack(spacing: Spacing.xs) {
+                if memory > 0 { HeaderChip(chip: .init(title: "Memory", value: "\(memory >> 30) GB", icon: "memorychip")) }
+                if let cores = laptop.cores { HeaderChip(chip: .init(title: "Cores", value: "\(cores)", icon: "cpu")) }
+                if !laptop.disks.isEmpty {
+                    let good = laptop.disks.allSatisfy { $0.health == "Healthy" }
+                    HeaderChip(chip: .init(title: "Drives", value: good ? "Healthy" : "Look below", icon: good ? "checkmark.seal.fill" : "exclamationmark.triangle.fill"))
+                }
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, Spacing.xs)
     }
 
     private func memory(_ stick: LaptopAbout.Memory) -> String {

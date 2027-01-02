@@ -906,8 +906,8 @@ struct BridgeClient {
         try await send(OkResponse.self, method: "DELETE", path: "/v1/timeline")
     }
 
-    func usage() async throws -> UsageResponse {
-        try await send(UsageResponse.self, method: "GET", path: "/v1/usage")
+    func usage(days: Int = 14) async throws -> UsageResponse {
+        try await send(UsageResponse.self, method: "GET", path: "/v1/usage?days=\(days)")
     }
 
     func checkup() async throws -> CheckupResponse {
@@ -950,9 +950,18 @@ struct BridgeClient {
                        timeoutOverride: 20)
     }
 
-    func invite(name: String) async throws -> InviteResult {
+    func setRights(_ id: String, onlyLook: Bool) async throws -> SecurityDevicesResponse {
+        try await send(SecurityDevicesResponse.self, method: "POST", path: "/v1/security/devices/\(id)",
+                       requestBody: try body(DeviceRights(rights: onlyLook ? "look" : "all")))
+    }
+
+    func deviceDeeds() async throws -> [DeviceDeed] {
+        try await send(DeviceDeeds.self, method: "GET", path: "/v1/security/log?limit=1000").deeds
+    }
+
+    func invite(name: String, onlyLook: Bool = false) async throws -> InviteResult {
         try await send(InviteResult.self, method: "POST", path: "/v1/security/invite",
-                       requestBody: try body(InviteRequest(name: name)))
+                       requestBody: try body(InviteRequest(name: name, rights: onlyLook ? "look" : nil)))
     }
 
     // MARK: - M21 phase 3 (speed test, watchdog, ntfy, processes, security)

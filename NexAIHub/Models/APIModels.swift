@@ -94,6 +94,8 @@ struct StatusInfo: Codable, Hashable {
     var startup: StartupInfo?
     /// 4.0: false when the bridge runs without a signed-in desktop.
     var desktop: Bool?
+    /// 5.4: "look" when this device may not change anything.
+    var rights: String?
 }
 
 /// M21 bug 3: /v1/status "startup" block.
@@ -1043,7 +1045,28 @@ struct SecurityDevice: Codable, Hashable, Identifiable {
     var expires: Double?
     /// True for the device this request came from.
     var current: Bool = false
+    /// 5.4: "all" or "look".
+    var rights: String?
+
+    var onlyLooks: Bool { rights == "look" }
 }
+
+struct DeviceRights: Encodable { var rights: String }
+
+/// What a device did on the laptop (5.4).
+struct DeviceDeed: Codable, Hashable, Identifiable {
+    var t: Double
+    var first: Double
+    var device: String
+    var ip: String
+    var text: String
+    var ok: Bool
+    var count: Int
+
+    var id: String { "\(first) \(device) \(text) \(ok)" }
+}
+
+struct DeviceDeeds: Codable { var deeds: [DeviceDeed] }
 
 struct SecurityDevicesResponse: Codable, Hashable {
     var devices: [SecurityDevice] = []
@@ -1132,6 +1155,12 @@ struct UsageDay: Codable, Hashable, Identifiable {
     /// 4.1; nil from an older bridge.
     var cpuWh: Double?
     var avgTps: Double?
+    // 5.4
+    var onS: Double?
+    var batteryS: Double?
+    var maxTempC: Double?
+    var downBytes: Double?
+    var upBytes: Double?
 
     var id: String { day }
 }
@@ -1254,6 +1283,7 @@ struct ClipboardRequest: Encodable {
 
 struct InviteRequest: Encodable {
     var name: String
+    var rights: String?
 }
 
 struct InviteResult: Codable, Hashable {

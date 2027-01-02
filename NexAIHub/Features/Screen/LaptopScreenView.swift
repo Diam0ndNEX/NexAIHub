@@ -227,10 +227,12 @@ private struct ScreenHelp: View {
                     row("arrow.up.and.down", "Move one finger", "Scroll")
                 }
                 .listRowBackground(Theme.surface)
-                Section("Trackpad") {
+                Section {
                     row("cursorarrow.motionlines", "Move one finger", "Moves the pointer, for small things")
                     row("hand.tap", "Tap", "Click where the pointer is")
                     row("arrow.up.and.down", "Move two fingers", "Scroll")
+                } header: { Text("Trackpad") } footer: {
+                    Text("Held upright, the space under the picture always works like this. The button at the top makes the whole picture a trackpad.")
                 }
                 .listRowBackground(Theme.surface)
                 Section("Always") {

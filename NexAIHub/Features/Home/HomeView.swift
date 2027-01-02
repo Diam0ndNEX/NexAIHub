@@ -24,11 +24,14 @@ struct HomeView: View {
             } trailing: {
                 if connection.linkState.isConnected {
                     if laptop.bridgeTooOld { oldBridge }
+                    if laptop.onlyLooks {
+                        Notice(level: "info", text: "This device may only look. Another of your devices can change that, in Settings > Security.").nexCard()
+                    }
                     UpdatesHomeCard()
                 }
                 ForEach(settings.homeCards) { card in
                     switch card {
-                    case .tools: if connection.linkState.isConnected { ToolsCard() }
+                    case .tools: if connection.linkState.isConnected, !laptop.onlyLooks { ToolsCard() }
                     case .problems: if connection.linkState.isConnected, !laptop.problems.isEmpty { ProblemsCard() }
                     case .terminals: if connection.linkState.isConnected { TerminalsCard() }
                     case .pinned: if connection.linkState.isConnected, !settings.pinnedCommands.isEmpty { PinnedCommandsCard() }
@@ -250,6 +253,10 @@ private struct ToolsCard: View {
                 router.terminalDraft = ""
             },
             Tool(id: "Battery", icon: "battery.75percent", tint: Theme.success) { router.inside = InsideStart(page: .battery) },
+            Tool(id: "Days", icon: "calendar", tint: Theme.blue) { router.inside = InsideStart(page: .days) },
+            Tool(id: "Apps", icon: "macwindow.on.rectangle", tint: Theme.violet) { router.inside = InsideStart(page: .apps) },
+            Tool(id: "Power", icon: "sun.max.fill", tint: Theme.amber) { router.inside = InsideStart(page: .display) },
+            Tool(id: "Backups", icon: "archivebox.fill", tint: Theme.teal) { router.showKeeps = true },
             Tool(id: "Programs", icon: "square.stack.3d.up.fill", tint: Theme.rose) { router.inside = InsideStart(page: .programs) },
             Tool(id: "Logs", icon: "doc.text.magnifyingglass", tint: Theme.amber) { router.showLogSearch = true },
             Tool(id: "Inside", icon: "laptopcomputer", tint: Theme.blue) { router.inside = InsideStart(page: nil) },
@@ -661,7 +668,7 @@ extension TimelineEvent {
     var group: Group {
         switch kind {
         case "service", "phone", "watchdog", "bridge", "stack": .services
-        case "files": .files
+        case "files", "backup": .files
         case "project": .projects
         case "battery", "power": .power
         case "command", "schedule", "automation", "script": .commands

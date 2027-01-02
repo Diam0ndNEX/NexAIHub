@@ -450,6 +450,7 @@ struct ExportedTable: Identifiable {
 
 private struct UsageCard: View {
     @EnvironmentObject private var laptop: LaptopStore
+    @EnvironmentObject private var router: AppRouter
 
     private enum Measure: String, CaseIterable, Identifiable {
         case tokens = "Written", read = "Read", requests = "Requests"
@@ -536,6 +537,17 @@ private struct UsageCard: View {
                     }
                 }
                 .frame(height: 120)
+                Button { router.inside = InsideStart(page: .days) } label: {
+                    HStack {
+                        Text("Every day, with hours and heat")
+                        Spacer()
+                        Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
+                    }
+                    .font(.subheadline)
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
                 if measure == .cost {
                     Button(cents > 0 ? "Price: \(cents.formatted()) cents per kWh. Change"
                                      : "Set your electricity price") {

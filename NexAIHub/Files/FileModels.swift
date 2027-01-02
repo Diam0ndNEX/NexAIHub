@@ -109,6 +109,8 @@ struct DiskWorkRequest: Encodable {
     var text: String?
     var inside: Bool?
     var forever: Bool?
+    /// For "undo": what to take back.
+    var step: String?
 }
 
 struct DiskWork: Codable, Hashable, Identifiable {
@@ -131,6 +133,7 @@ struct DiskWork: Codable, Hashable, Identifiable {
         case "copy": "Copying"
         case "move": "Moving"
         case "delete": "Deleting"
+        case "undo": "Taking back"
         case "zip": "Zipping"
         case "unzip": "Unpacking"
         case "search": "Searching"

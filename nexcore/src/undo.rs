@@ -74,7 +74,10 @@ impl Undo {
         if ids.first().is_some_and(|id| std::fs::read(folder.join(id)).is_ok_and(|d| d == data)) {
             return;
         }
-        let done = std::fs::create_dir_all(&folder).and_then(|_| std::fs::write(folder.join(format!("{}", (now() * 1000.0) as u64)), data));
+        // Always after the newest one, also within the same moment.
+        let newest = ids.first().and_then(|id| id.parse::<u64>().ok()).unwrap_or(0);
+        let id = ((now() * 1000.0) as u64).max(newest + 1);
+        let done = std::fs::create_dir_all(&folder).and_then(|_| std::fs::write(folder.join(id.to_string()), data));
         if let Err(e) = done {
             eprintln!("an older version was not kept: {e}");
         }

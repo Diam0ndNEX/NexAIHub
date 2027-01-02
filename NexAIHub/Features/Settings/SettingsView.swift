@@ -485,6 +485,8 @@ private struct SecuritySettings: View {
     @State private var removing: SecurityDevice?
     @State private var confirmRotate = false
     @State private var invite: DeviceInvite?
+    @State private var inviting = false
+    @State private var invitedToLook = false
 
     var body: some View {
         List {
@@ -509,21 +511,14 @@ private struct SecuritySettings: View {
             }
             .listRowBackground(Theme.surface)
             Section("Devices with access") {
-                ForEach(devices) { device in
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(device.current ? "\(device.name) (this one)" : device.name)
-                        Text(device.lastUsed.map { "Last seen \(Format.ago($0))" } ?? "Not used yet")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                    .swipeActions {
-                        if !device.current {
-                            Button("Remove") { removing = device }.tint(Theme.danger)
-                        }
-                    }
-                }
-                Button("Add a device with a QR code", systemImage: "qrcode", action: makeInvite)
+                ForEach(devices) { row($0) }
+                Button("Add a device with a QR code", systemImage: "qrcode") { inviting = true }
                     .disabled(!connection.linkState.isConnected)
+                    .confirmationDialog("What may the new device do?", isPresented: $inviting, titleVisibility: .visible) {
+                        Button("Everything") { makeInvite(onlyLook: false) }
+                        Button("Only look") { makeInvite(onlyLook: true) }
+                    } message: { Text("Only look means: numbers, services and problems. No files, chats, screen or terminal, and it can't change anything.") }
+                NavigationLink("What they did") { DeviceLogView() }
             }
             .listRowBackground(Theme.surface)
             Section {
@@ -534,7 +529,7 @@ private struct SecuritySettings: View {
         }
         .refreshable { await load() }
         .task { await load() }
-        .sheet(item: $invite) { InviteSheet(invite: $0).modifier(SheetLook()) }
+        .sheet(item: $invite) { InviteSheet(invite: $0, onlyLook: invitedToLook).modifier(SheetLook()) }
         .confirmationDialog("Remove \(removing?.name ?? "")?", isPresented: Binding(
             get: { removing != nil }, set: { if !$0 { removing = nil } }),
             titleVisibility: .visible, presenting: removing) { device in
@@ -568,14 +563,114 @@ private struct SecuritySettings: View {
         }
     }
 
-    private func makeInvite() {
+    private func row(_ device: SecurityDevice) -> some View {
+        HStack {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(device.current ? "\(device.name) (this one)" : device.name)
+                Text([device.lastUsed.map { "Last seen \(Format.ago($0))" } ?? "Not used yet", device.onlyLooks ? "may only look" : nil]
+                    .compactMap { $0 }.joined(separator: ", "))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            Spacer()
+            if !device.current {
+                Menu {
+                    // An older bridge does not know rights.
+                    if device.rights != nil {
+                        Button(device.onlyLooks ? "May do everything" : "May only look", systemImage: device.onlyLooks ? "lock.open" : "eye") {
+                            setRights(device, onlyLook: !device.onlyLooks)
+                        }
+                    }
+                    Button("Remove", systemImage: "trash", role: .destructive) { removing = device }
+                } label: { Image(systemName: "ellipsis").frame(width: 44, height: 44) }
+                    .accessibilityLabel("Options for \(device.name)")
+            }
+        }
+        .swipeActions {
+            if !device.current {
+                Button("Remove") { removing = device }.tint(Theme.danger)
+            }
+        }
+    }
+
+    private func setRights(_ device: SecurityDevice, onlyLook: Bool) {
+        attempt(toaster) {
+            guard await BiometricGate.allow("Change what \(device.name) may do") else { return }
+            devices = try await connection.call { try await $0.setRights(device.id, onlyLook: onlyLook) }.devices
+            toaster.show(onlyLook ? "\(device.name) may only look now" : "\(device.name) may do everything now")
+        }
+    }
+
+    private func makeInvite(onlyLook: Bool) {
         attempt(toaster) {
             guard await BiometricGate.allow("Give another device access") else { return }
-            let result = try await connection.call { try await $0.invite(name: "Added by QR code") }
+            let result = try await connection.call { try await $0.invite(name: "Added by QR code", onlyLook: onlyLook) }
             invite = DeviceInvite(name: connection.activeConnection?.name ?? result.name,
                                   token: result.token,
                                   endpoints: connection.activeConnection?.endpoints ?? [])
+            invitedToLook = onlyLook
             await load()
+        }
+    }
+}
+
+/// Which device did what, from the laptop's own notes.
+struct DeviceLogView: View {
+    @EnvironmentObject private var connection: ConnectionManager
+    @State private var deeds: [DeviceDeed]?
+    @State private var error: String?
+    @State private var only: String?
+
+    private var shown: [DeviceDeed] { (deeds ?? []).filter { only == nil || $0.device == only } }
+    private var names: [String] { Array(Set((deeds ?? []).map(\.device))).sorted() }
+
+    var body: some View {
+        List {
+            if let error { Notice(level: "bad", text: error).listRowBackground(Theme.surface) }
+            if names.count > 1 {
+                Picker("Device", selection: $only) {
+                    Text("All").tag(String?.none)
+                    ForEach(names, id: \.self) { Text($0).tag(String?.some($0)) }
+                }
+                .listRowBackground(Theme.surface)
+            }
+            if !shown.isEmpty {
+                Section { ForEach(shown) { row($0) } } footer: { Text("Only what was done, never what was typed, sent or read. The last 1000 entries.") }
+                    .listRowBackground(Theme.surface)
+            }
+        }
+        .overlay {
+            if deeds == nil, error == nil { ProgressView() } else if deeds?.isEmpty == true {
+                EmptyStateView(systemImage: "list.bullet.clipboard", title: "Nothing yet", message: "From now on the laptop notes what each device does.")
+            }
+        }
+        .modifier(SettingsLook(title: "What they did"))
+        .task { await load() }
+        .refreshable { await load() }
+    }
+
+    private func row(_ deed: DeviceDeed) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: Spacing.sm) {
+            Image(systemName: deed.ok ? "checkmark.circle" : "xmark.octagon").foregroundStyle(deed.ok ? Theme.success : Theme.danger)
+                .accessibilityLabel(deed.ok ? "Done" : "Refused or failed")
+            VStack(alignment: .leading, spacing: 2) {
+                Text(deed.count > 1 ? "\(deed.text), \(deed.count) times" : deed.text)
+                Text([deed.device, deed.ip].filter { !$0.isEmpty }.joined(separator: ", ")).font(.caption).foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 0)
+            Text(Format.ago(deed.t)).font(.caption).foregroundStyle(.secondary)
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    private func load() async {
+        do {
+            deeds = try await connection.call { try await $0.deviceDeeds() }
+            error = nil
+        } catch BridgeError.server(let code, _) where code == "not_found" {
+            error = "Nex Bridge on the laptop is older than 5.4. Update it in Settings > Updates."
+        } catch {
+            if !error.isCancelled { self.error = error.localizedDescription }
         }
     }
 }
@@ -586,6 +681,7 @@ extension DeviceInvite: Identifiable {
 
 private struct InviteSheet: View {
     let invite: DeviceInvite
+    let onlyLook: Bool
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -602,7 +698,7 @@ private struct InviteSheet: View {
                                                                       style: .continuous))
                         .accessibilityLabel("QR code for the other device")
                 }
-                Text("Scan it with the other device's camera. NexCore has to be installed there. Whoever scans this code can control your laptop.")
+                Text("Scan it with the other device's camera. NexCore has to be installed there. \(onlyLook ? "Whoever scans this code sees how your laptop is doing, and no more." : "Whoever scans this code can control your laptop.")")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
@@ -646,6 +742,10 @@ private struct BackupSettings: View {
 
     var body: some View {
         List {
+            Section {
+                NavigationLink("Folder backups") { KeepsView() }
+            } footer: { Text("Your own folders, zipped by plan, with the last few kept.") }
+                .listRowBackground(Theme.surface)
             Section {
                 Button("Create a backup", action: export)
                 if let exported {
@@ -769,7 +869,12 @@ struct ChangelogView: View {
 }
 
 struct ActivityLogView: View {
-    @State private var lines: [String] = []
+    @State private var all: [String] = []
+    @State private var onlyErrors = false
+    @State private var search = ""
+    private var lines: [String] {
+        all.filter { (!onlyErrors || $0.contains("[err]")) && (search.isEmpty || $0.localizedCaseInsensitiveContains(search)) }
+    }
 
     var body: some View {
         ScrollView {
@@ -785,13 +890,16 @@ struct ActivityLogView: View {
         }
         .defaultScrollAnchor(.bottom)
         .modifier(SettingsLook(title: "Activity log"))
-        .onAppear { lines = ActivityLog.shared.recent(500) }
+        .searchable(text: $search, prompt: "Search the log")
+        .overlay { if lines.isEmpty { EmptyStateView(systemImage: "checkmark.seal", title: onlyErrors ? "No errors" : "Nothing here", message: search.isEmpty ? "The app noted nothing of this kind." : "No line contains it.") } }
+        .onAppear { all = ActivityLog.shared.recent(1500) }
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
+                Button(onlyErrors ? "All" : "Errors") { onlyErrors.toggle() }
                 ShareLink(item: lines.joined(separator: "\n"))
                 Button("Clear") {
                     ActivityLog.shared.clear()
-                    lines = []
+                    all = []
                 }
             }
         }

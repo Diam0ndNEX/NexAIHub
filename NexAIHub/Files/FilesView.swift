@@ -8,6 +8,7 @@ enum FilePlace: Hashable {
     case folder(String)
     case search(String, text: String)
     case sizes(String)
+    case keeps, undo
 }
 
 /// Every drive and folder of the laptop.
@@ -56,6 +57,11 @@ struct FilesView: View {
                         Button { typing = true } label: { Label("Type a path", systemImage: "keyboard") }
                     }
                     .listRowBackground(Theme.surface)
+                    Section("Safety") {
+                        NavigationLink(value: FilePlace.keeps) { Label("Folder backups", systemImage: "archivebox") }
+                        NavigationLink(value: FilePlace.undo) { Label("Take back", systemImage: "arrow.uturn.backward") }
+                    }
+                    .listRowBackground(Theme.surface)
                     if !disk.recent.isEmpty {
                         Section {
                             ForEach(disk.recent.prefix(6), id: \.self) { link(LaptopPath.name($0), $0, icon: "clock") }
@@ -80,6 +86,8 @@ struct FilesView: View {
                 case .folder(let folder): FolderScreen(folder: folder, path: $path, close: { dismiss() })
                 case .search(let folder, let text): FileSearchScreen(folder: folder, text: text, path: $path)
                 case .sizes(let folder): SizesScreen(folder: folder, path: $path)
+                case .keeps: KeepsView()
+                case .undo: UndoView()
                 }
             }
             .toolbar {
@@ -205,6 +213,7 @@ struct FolderScreen: View {
     @State private var chosen: Set<String> = []
     @State private var editing: DiskItem?
     @State private var details: DiskItem?
+    @State private var asking: DiskItem?
     @State private var renaming: DiskItem?
     @State private var making: Making?
     @State private var newName = ""
@@ -278,6 +287,7 @@ struct FolderScreen: View {
             .sheet(item: $details) { item in
                 FileDetails(item: item).modifier(SheetLook()).presentationDetents([.medium, .large])
             }
+            .sheet(item: $asking) { item in AskFileView(item: item, done: close).modifier(SheetLook()) }
     }
 
     private var withNames: some View {
@@ -337,6 +347,9 @@ struct FolderScreen: View {
                 Task { if await disk.allow(item) { editing = item } }
             }
             Button("Save or share", systemImage: "square.and.arrow.up") { look(item, for: .share) }
+            Button("Ask the model about it", systemImage: "bubble.left.and.text.bubble.right") {
+                Task { if await disk.allow(item) { asking = item } }
+            }
         }
         Button("Open on the laptop", systemImage: "laptopcomputer") {
             attempt {
@@ -390,6 +403,7 @@ struct FolderScreen: View {
                     Button("Search below too", systemImage: "magnifyingglass") { path.append(.search(folder, text: filter)) }
                     Button("What takes up the space", systemImage: "chart.bar") { path.append(.sizes(folder)) }
                     Button("Terminal here", systemImage: "terminal") { openTerminal(folder) }
+                    Button("Take back", systemImage: "arrow.uturn.backward") { path.append(.undo) }
                     Button(disk.favourites.contains(folder) ? "No favourite any more" : "Favourite",
                            systemImage: disk.favourites.contains(folder) ? "star.slash" : "star") { disk.toggleFavourite(folder) }
                     Button("Copy the path", systemImage: "link") { UIPasteboard.general.string = folder }

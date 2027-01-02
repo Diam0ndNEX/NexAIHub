@@ -108,6 +108,71 @@ struct IconTile: View {
     }
 }
 
+/// The top of a page about one thing: a ring, the number in it, and what
+/// else matters next to each other below.
+struct GaugeHeader: View {
+    struct Chip: Identifiable {
+        var title: String
+        var value: String
+        var icon: String
+        var id: String { title }
+    }
+    let share: Double
+    let big: String
+    let small: String
+    var tint: Color = Theme.accent
+    var chips: [Chip] = []
+
+    var body: some View {
+        VStack(spacing: Spacing.md) {
+            ZStack {
+                Circle().fill(RadialGradient(colors: [tint.opacity(0.2), .clear], center: .center, startRadius: 0, endRadius: 88))
+                Circle().inset(by: 7).stroke(Theme.raised, lineWidth: 14)
+                if share > 0 {
+                    Circle().inset(by: 7).trim(from: 0, to: min(1, share))
+                        .stroke(tint, style: StrokeStyle(lineWidth: 14, lineCap: .round))
+                        .rotationEffect(.degrees(-90))
+                }
+                VStack(spacing: 2) {
+                    Text(big).font(NexFont.hero).monospacedDigit()
+                    Text(small).font(.subheadline).foregroundStyle(.secondary)
+                }
+                .lineLimit(1)
+                .minimumScaleFactor(0.5)
+                .padding(.horizontal, 30)
+            }
+            .frame(width: 184, height: 184)
+            .animation(Motion.standardSpring, value: share)
+            if !chips.isEmpty {
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: Spacing.xs), count: min(4, chips.count)), spacing: Spacing.xs) {
+                    ForEach(chips) { HeaderChip(chip: $0) }
+                }
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, Spacing.xs)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+struct HeaderChip: View {
+    let chip: GaugeHeader.Chip
+
+    var body: some View {
+        VStack(spacing: 4) {
+            Image(systemName: chip.icon).font(.footnote).foregroundStyle(.secondary)
+            Text(chip.value).font(.subheadline.weight(.semibold)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.6)
+            Text(chip.title).font(.caption2).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.7)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, Spacing.sm)
+        .padding(.horizontal, 6)
+        .background(Theme.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay { RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Theme.cardStroke, lineWidth: 1) }
+        .accessibilityElement(children: .combine)
+    }
+}
+
 // MARK: - Buttons
 
 struct PrimaryButtonStyle: ButtonStyle {

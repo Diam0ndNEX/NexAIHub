@@ -7,6 +7,7 @@ use crate::chats::{Chats, SharedSettings};
 use crate::chattools::{ChatTools, ScriptPython};
 use crate::config::{exe, Cfg, Places};
 use crate::control::Control;
+use crate::deeds::{self, Deeds};
 use crate::engine::Engine;
 use crate::events::{Hub, Ntfy, Watcher};
 use crate::files::{Files, Trouble};
@@ -75,6 +76,7 @@ pub struct Bridge {
     python: Arc<ScriptPython>,
     jobs: Arc<Jobs>,
     store: Store,
+    deeds: Deeds,
     pin: Pin,
     brake: Brake,
     awake: Arc<KeepAwake>,
@@ -167,6 +169,7 @@ impl Bridge {
             python: Arc::new(ScriptPython::new(data.join("chat-python"), options.fake)),
             jobs: Arc::new(Jobs::new(engine.clone())),
             store: Store::new(&data)?,
+            deeds: Deeds::new(data.join("deeds.json")),
             pin: Pin::new(),
             brake: Brake::default(),
             awake: Arc::new(KeepAwake::new(cfg.clone())),
@@ -263,6 +266,7 @@ impl Bridge {
                 });
             }
         });
+        every("deeds", 30.0, 30.0, |b| b.deeds.save());
         every("keeps", 20.0, 60.0, |b| b.keeps.tick());
         every("addresses", 300.0, 0.0, |b| b.addresses.refresh());
         every("speed", 2.0, 0.0, |b| {
@@ -300,6 +304,7 @@ impl Bridge {
     /// Everything that is only in memory goes to the disk.
     pub fn save(&self) {
         self.store.flush();
+        self.deeds.save();
         self.timeline.save();
         self.usage.save();
         self.sampler.save();
@@ -1365,6 +1370,7 @@ impl Bridge {
                 self.timeline.add("security", &format!("{name} may {}", if look { "only look" } else { "do everything" }), "warn");
                 ok(self.store.devices(&token))
             }
+            ("GET", ["security", "log"]) => ok(self.deeds.recent(req.number("limit", 300, 1, 1000) as usize)),
             ("POST", ["security", "rotate"]) => {
                 req.json()?;
                 let (fresh, removed) = self.store.rotate(&token);
@@ -1425,7 +1431,14 @@ impl App for Front {
         }
         b.brake.reset(&key);
         b.awake.touch();
-        b.authed(req)
+        let what = deeds::words(&req.method, &req.path);
+        let who = || req.token.as_deref().filter(|t| !b.is_own_token(t)).map_or("This laptop".into(), |t| b.store.name(t));
+        let note = what.map(|what| (who(), req.ip.clone(), what));
+        let reply = b.authed(req);
+        if let Some((who, ip, what)) = note {
+            b.deeds.add(&who, &ip, &what, reply.is_ok());
+        }
+        reply
     }
     fn finished(&self, path: &str, took: Duration) {
         let n = &self.0.numbers;

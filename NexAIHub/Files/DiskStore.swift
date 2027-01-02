@@ -144,6 +144,10 @@ final class DiskStore: ObservableObject {
         }
     }
 
+    func takeBack(_ step: String) async throws {
+        try await start(DiskWorkRequest(action: "undo", paths: [], step: step))
+    }
+
     func stop(_ work: DiskWork) {
         Task { try? await connection.call { try await $0.diskStop(work.id) } }
     }

@@ -970,3 +970,24 @@ not work. Nearly every field can be null.
 - `GET /v1/logs/search?errors=1[&q=]`: only lines that are errors, with or without words.
 - `GET /v1/report`: `{text}`. Everything needed to find a fault; secrets are replaced by `****`.
 - Timeline kinds new in 5.3: `files`, `project`, `windows`.
+
+## 5.4
+
+`W` = needs the terminal switch.
+
+- `GET /v1/usage?days=1..400`: each day also has `on_s, battery_s, max_temp_c, down_bytes, up_bytes`.
+- `GET /v1/files/keeps` -> W `{"keeps": [{id, name, paths, to, mode, at, day, copies, enabled, last_run,
+  last_ok, last_message, next_run, made: [{path, t, size, there}], running, share}]}`. `POST` creates one:
+  `{name, paths, to, mode: "daily" | "weekly" | "manual", at: "HH:MM", day: 0 (Sunday) .. 6, copies}`.
+  `DELETE /v1/files/keeps/<id>` (the zips stay), `POST .../run`, `POST .../enable {"enabled"}`.
+- `GET /v1/files/steps` -> W `{"steps": [{id, t, kind: "move" | "rename", what, from, to}]}`, newest first.
+  Take back: `POST /v1/files/work {"action": "undo", "step": <id>}`. Nothing is replaced by it.
+- `GET /v1/files/versions?path=` -> W `{"versions": [{id, t, size}]}`; `GET /v1/files/versions/<id>?path=` -> `{"text"}`.
+- `GET /v1/inside/apps` -> `{"apps": [{name, id}]}`; `POST` W `{"id"}` starts one of them.
+- `GET /v1/inside/windows` -> `{"windows": [{id, title, program, pid, small, front}]}`; `POST` W
+  `{"id", "action": "front" | "small" | "large" | "close"}`.
+- `GET /v1/inside/display` -> `{brightness, mode, modes: [{id, name}]}`; `POST {brightness?, mode?}`.
+- Rights: `GET /v1/security/devices` and `/v1/status` have `rights: "all" | "look"`. `POST
+  /v1/security/devices/<id> {"rights"}` (never the own one), `POST /v1/security/invite {"name", "rights"}`.
+  A device with `look` gets 403 `look_only` for everything but GETs about the laptop's state.
+- `GET /v1/security/log?limit=` -> `{"deeds": [{t, first, device, ip, text, ok, count}]}`.
