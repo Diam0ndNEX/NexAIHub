@@ -499,7 +499,7 @@ private struct BuildsScreen: View {
                 let said = try await connection.call {
                     try await $0.projectBuildAct(id, ProjectBuildAction(action: "start", workflow: String(flow.id), branch: branch))
                 }
-                toaster.show(said.message)
+                toaster.show(said.message ?? "Done")
                 try? await Task.sleep(nanoseconds: 4_000_000_000)
                 await load()
             } catch { toaster.show(error) }
@@ -625,7 +625,7 @@ private struct BuildScreen: View {
         Task {
             do {
                 let said = try await connection.call { try await $0.projectBuildAct(id, ProjectBuildAction(action: what, build: String(build.id))) }
-                toaster.show(said.message)
+                toaster.show(said.message ?? "Done")
                 log = nil
                 try? await Task.sleep(nanoseconds: 3_000_000_000)
                 await load()

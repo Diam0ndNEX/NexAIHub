@@ -312,7 +312,10 @@ struct FolderScreen: View {
             Button("Save or share", systemImage: "square.and.arrow.up") { look(item, for: .share) }
         }
         Button("Open on the laptop", systemImage: "laptopcomputer") {
-            attempt { toaster.show(try await connection.call { try await $0.diskOpen(item.path) }.message) }
+            attempt {
+                let said = try await connection.call { try await $0.diskOpen(item.path) }
+                toaster.show(said.message ?? "Opened on the laptop")
+            }
         }
         Section {
             Button("Copy", systemImage: "doc.on.doc") { disk.carried = .init(paths: [item.path], moving: false) }
