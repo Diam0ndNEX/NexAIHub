@@ -24,7 +24,9 @@ import tempfile
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
+from pathlib import Path
 
 _PIN_RE = re.compile(r"(?<!\d)(\d{6})(?!\d)")
 FAILURES = []
@@ -539,6 +541,132 @@ def v53_inside_tests(token: str) -> None:
     call("DELETE", "/v1/automations/" + ident, token)
     code, _ = call("POST", "/v1/automations", token, dict(rule, metric="x"))
     check("automation about a number: unknown -> 400", code == 400)
+
+
+def v54_tests(token: str) -> None:
+    # --- days ---
+    code, found = call("GET", "/v1/usage?days=30", token)
+    check("days: as many as asked, with all numbers", code == 200
+          and len(found["days"]) == 30
+          and {"on_s", "battery_s", "max_temp_c", "down_bytes",
+               "up_bytes"} <= set(found["days"][-1]), str(found)[:300])
+    # --- apps, windows, display ---
+    _, apps = call("GET", "/v1/inside/apps", token)
+    _, shown = call("GET", "/v1/inside/windows", token)
+    _, display = call("GET", "/v1/inside/display", token)
+    check("apps, windows and display answer", apps["apps"]
+          and shown["windows"] and display["modes"], str(shown)[:300])
+    good = [call("POST", "/v1/inside/" + where, token, body)[0]
+            for where, body in (
+                ("apps", {"id": apps["apps"][0]["id"]}),
+                ("windows", {"id": shown["windows"][0]["id"],
+                             "action": "front"}),
+                ("display", {"brightness": 40, "mode": "saver"}))]
+    check("apps, windows and display can be used", good == [200] * 3, str(good))
+    wrong = [call("POST", "/v1/inside/" + where, token, body)[0]
+             for where, body in (("apps", {"id": "calc.exe & del"}),
+                                 ("apps", {}),
+                                 ("windows", {"id": "5", "action": "close"}))]
+    check("apps and windows: only what is in the lists", wrong == [400] * 3,
+          str(wrong))
+    # --- files: undo, versions, backups ---
+    base = tempfile.mkdtemp(prefix="nex-v54-")
+    for name in ("src", "to"):
+        os.mkdir(os.path.join(base, name))
+    note = os.path.join(base, "src", "note.txt")
+    Path(note).write_text("first", encoding="utf-8")
+    q = "?path=" + urllib.parse.quote(note)
+    _, text = call("GET", "/v1/files/text" + q, token)
+    call("PUT", "/v1/files/text", token, dict(text, text="second"))
+    _, found = call("GET", "/v1/files/versions" + q, token)
+    code, old = call("GET", "/v1/files/versions/%s%s" % (
+        (found.get("versions") or [{}])[0].get("id"), q), token)
+    check("files: what was in a text before", code == 200
+          and old["text"] == "first"
+          and Path(note).read_text(encoding="utf-8") == "second", str(found))
+    call("POST", "/v1/files/rename", token, {"path": note, "name": "b.txt"})
+    step = call("GET", "/v1/files/steps", token)[1]["steps"][0]
+    code, work = call("POST", "/v1/files/work", token,
+                      {"action": "undo", "step": step["id"]})
+    for _ in range(40):
+        if os.path.exists(note):
+            break
+        time.sleep(0.1)
+    check("files: a new name can be taken back", os.path.exists(note),
+          str((step, code, work)))
+    plan = {"paths": [os.path.join(base, "src")], "mode": "daily",
+            "at": "03:00", "copies": 1, "name": "T"}
+    check("backup: not into itself", call("POST", "/v1/files/keeps", token, dict(
+        plan, to=os.path.join(base, "src")))[0] == 400)
+    code, made = call("POST", "/v1/files/keeps", token, dict(
+        plan, to=os.path.join(base, "to")))
+    where = "/v1/files/keeps/" + made["id"]
+    for _ in range(2):
+        call("POST", where + "/run", token, {})
+        for _ in range(80):
+            mine = [k for k in call("GET", "/v1/files/keeps", token)[1]["keeps"]
+                    if k["id"] == made["id"]][0]
+            if not mine["running"]:
+                break
+            time.sleep(0.1)
+    zips = os.listdir(os.path.join(base, "to"))
+    check("backup: runs, and keeps as many as wanted", code == 201
+          and mine["last_ok"] and len(zips) == 1 and len(mine["made"]) == 1,
+          str((mine, zips)))
+    code, found = call("POST", where + "/enable", token, {"enabled": False})
+    check("backup: can be paused", code == 200
+          and found["keeps"][-1]["enabled"] is False, str(found)[:300])
+    call("DELETE", where, token)
+    check("backup: the plan goes, the backups stay",
+          call("GET", "/v1/files/keeps", token)[1]["keeps"] == []
+          and os.listdir(os.path.join(base, "to")) == zips)
+    shutil.rmtree(base, ignore_errors=True)
+    # --- rights ---
+    _, pair = call("POST", "/v1/security/invite", token, {"name": "guest"})
+    guest = pair["token"]
+    _, all_of_them = call("GET", "/v1/security/devices", token)
+    ids = {d["name"]: d["id"] for d in all_of_them["devices"]}
+    check("rights: full at first",
+          call("GET", "/v1/status", guest)[1]["rights"] == "all")
+    code, found = call("POST", "/v1/security/devices/" + ids["guest"], token,
+                       {"rights": "look"})
+    check("rights: another device can be limited", code == 200 and [
+        d["rights"] for d in found["devices"] if d["name"] == "guest"]
+        == ["look"], str(found))
+    seen = {p: call("GET", "/v1/" + p, guest)[0] for p in (
+        "status", "system", "services", "usage", "inside/battery")}
+    check("rights: it sees how the laptop is",
+          set(seen.values()) == {200}, str(seen))
+    shut = {p: call("GET", "/v1/" + p, guest)[0] for p in (
+        "files/places", "screen", "terminals", "chats", "chat/jobs",
+        "clipboard", "backup/export", "projects", "security/devices", "pin",
+        "report", "logs", "logs/search?q=a", "timeline", "commands/history",
+        "services/llm/log", "inside/windows", "laptop-files?path=x", "nope")}
+    check("rights: not what is on it", set(shut.values()) == {403}, str(shut))
+    acts = {p: call("POST", "/v1/" + p, guest, {})[0] for p in (
+        "chat", "terminals", "stack/stop", "power/sleep", "clipboard",
+        "security/devices/" + ids["guest"], "inside/display")}
+    check("rights: and it changes nothing", set(acts.values()) == {403},
+          str(acts))
+    check("rights: nobody changes his own", call(
+        "POST", "/v1/security/devices/" + ids["tester"], token,
+        {"rights": "look"})[0] == 400)
+    check("rights: unknown device -> 404", call(
+        "POST", "/v1/security/devices/0123456789ab", token,
+        {"rights": "look"})[0] == 404)
+    call("POST", "/v1/security/devices/" + ids["guest"], token,
+         {"rights": "all"})
+    check("rights: and back",
+          call("GET", "/v1/files/places", guest)[0] == 200)
+    call("DELETE", "/v1/security/devices/" + ids["guest"], token)
+    _, pair = call("POST", "/v1/security/invite", token,
+                   {"name": "screen", "rights": "look"})
+    check("rights: limited from the first moment",
+          call("GET", "/v1/status", pair["token"])[1]["rights"] == "look"
+          and call("GET", "/v1/files/places", pair["token"])[0] == 403)
+    call("DELETE", "/v1/security/devices/" + next(
+        d["id"] for d in call("GET", "/v1/security/devices", token)[1][
+            "devices"] if d["name"] == "screen"), token)
 
 
 def v4_http_tests(token: str) -> None:
@@ -1382,6 +1510,7 @@ def main() -> int:
         check("empty terminal command -> 400", status_code == 400)
 
         v4_http_tests(token)
+        v54_tests(token)
 
         # --- M21 phase 2: streaming terminal jobs --------------------------
         status_code, tjob = call("POST", "/v1/terminal/run", token,

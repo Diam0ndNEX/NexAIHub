@@ -15,6 +15,7 @@ use crate::http::{bad, err, ok, ApiError, App, Out, Reply, Req, Send};
 use crate::inside::Inside;
 use crate::insights::{checkup, Facts, Timeline, Usage};
 use crate::jobs::{sse, Jobs};
+use crate::keeps::Keeps;
 use crate::logs;
 use crate::laptop::{self, Addresses, KeepAwake, Processes};
 use crate::os;
@@ -30,6 +31,7 @@ use crate::speed::{parse_hhmm, SpeedMonitor, SpeedTest, MAX_TOKENS};
 use crate::updates::Updates;
 use crate::util::*;
 use crate::watchdog::{Watchdog, World};
+use crate::windows;
 use serde_json::json;
 use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
@@ -65,7 +67,8 @@ pub struct Bridge {
     settings: SharedSettings,
     files: PathBuf,
     folders: LaptopFolders,
-    all_files: Files,
+    all_files: Arc<Files>,
+    keeps: Arc<Keeps>,
     projects: Projects,
     screen: Arc<Screen>,
     inside: Inside,
@@ -141,6 +144,7 @@ impl Bridge {
         let port = options.port.unwrap_or_else(|| cfg.int("port", 8765).clamp(1, 65535) as u16);
         let engine = Arc::new(Engine::new(&cfg, options.fake));
         let timeline = Arc::new(Timeline::new(data.join("timeline.json")));
+        let all_files = Arc::new(Files::new(&[&data, &places.cfg_dir.join("config.json")], timeline.clone(), data.join("undo")));
         let hub = Arc::new(Hub::default());
         let services = Services::new(&places);
         let watchdog = Watchdog::new(cfg.clone());
@@ -155,7 +159,8 @@ impl Bridge {
             chats: Chats::new(data.join("chats"), files.clone()),
             settings: SharedSettings::new(&data.join("app-settings.json")),
             folders: LaptopFolders::new(cfg.clone(), &[&data, &places.home]),
-            all_files: Files::new(&[&data, &places.cfg_dir.join("config.json")], timeline.clone()),
+            keeps: Arc::new(Keeps::new(data.join("keeps.json"), all_files.clone(), timeline.clone())),
+            all_files,
             projects: Projects::new(cfg.clone(), timeline.clone()),
             screen: Arc::new(Screen::new(options.fake)),
             inside: Inside::new(options.fake),
@@ -258,6 +263,7 @@ impl Bridge {
                 });
             }
         });
+        every("keeps", 20.0, 60.0, |b| b.keeps.tick());
         every("addresses", 300.0, 0.0, |b| b.addresses.refresh());
         every("speed", 2.0, 0.0, |b| {
             let new = b.speed.poll(b.metrics_url().as_deref(), b.speed_log().as_deref());
@@ -652,6 +658,20 @@ impl Bridge {
         let path = req.text("path").to_string();
         match (req.method.as_str(), rest) {
             ("GET", ["places"]) => ok(files.places()),
+            ("GET", ["steps"]) => ok(files.steps()),
+            ("GET", ["versions"]) => files.versions(&path).map_err(trouble).and_then(ok),
+            ("GET", ["versions", id]) => files.version(&path, id).map_err(trouble).and_then(ok),
+            ("GET", ["keeps"]) => ok(self.keeps.public()),
+            ("POST", ["keeps"]) => self.keeps.create(&req.json()?).map_err(trouble).and_then(|v| Ok(Out::Json(201, v))),
+            ("DELETE", ["keeps", id]) if self.keeps.delete(id) => ok(self.keeps.public()),
+            ("POST", ["keeps", id, "run"]) => {
+                self.keeps.run(id).map_err(trouble)?;
+                ok(self.keeps.public())
+            }
+            ("POST", ["keeps", id, "enable"]) => {
+                let on = flag(&req.json()?, "enabled");
+                if self.keeps.enable(id, on) { ok(self.keeps.public()) } else { Err(missing("backup")) }
+            }
             ("GET", ["list"]) => files.list(&path).map_err(trouble).and_then(ok),
             ("GET", ["info"]) => files.info(&path).map_err(trouble).and_then(ok),
             ("GET", ["content"]) => Self::file(files.file(&path).map_err(trouble)?),
@@ -951,8 +971,27 @@ impl Bridge {
         let dir = &self.places.cfg_dir;
         // "/v1/<area>/<one>/<two>"
         let rest: Vec<&str> = path.strip_prefix("/v1/").unwrap_or("").split('/').collect();
+        // What a device that may only look gets to see: how the laptop is,
+        // never what is on it. What is not in this list stays closed, also
+        // routes that come later.
+        const TO_LOOK_AT: &[&str] = &["status", "system", "bridge", "services", "stack", "model", "usage", "checkup", "updates", "watchdog",
+            "events", "speedtest", "power", "keepawake", "processes", "inside"];
+        let only_looks = self.store.only_looks(&token);
+        let open = || match rest.as_slice() {
+            // Logs and titles can hold anything.
+            ["services", _, "log"] | ["inside", "windows"] => false,
+            [area, ..] => TO_LOOK_AT.contains(area),
+            [] => false,
+        };
+        if only_looks && !(method == "GET" && open()) {
+            return Err(err(403, "look_only", "This device may only look. Another one of your devices can change that, in Settings > Security."));
+        }
         match (method.as_str(), rest.as_slice()) {
-            ("GET", ["status"]) => ok(self.status()),
+            ("GET", ["status"]) => {
+                let mut status = self.status();
+                status["rights"] = json!(if only_looks { "look" } else { "all" });
+                ok(status)
+            }
             ("GET", ["system"]) => ok(self.system()),
             ("GET", ["system", "history"]) => Ok(Out::Text(self.sampler.history(req.number("seconds", 600, 1, 86400) as f64))),
             ("GET", ["system", "stream"]) => {
@@ -1136,6 +1175,18 @@ impl Bridge {
                 let fault = |e: String| err(502, "inside", e);
                 match (method.as_str(), more) {
                     ("GET", ["ports"]) => ok(self.inside.ports()),
+                    ("GET", ["windows"]) => ok(windows::public(self.options.fake && !os::WINDOWS)),
+                    ("POST", ["windows"]) => {
+                        let body = req.json()?;
+                        self.need_terminal()?;
+                        windows::act(&txt(&body, "id"), &txt(&body, "action"), self.options.fake && !os::WINDOWS).map_err(bad).and_then(ok)
+                    }
+                    ("POST", ["apps"]) => {
+                        let body = req.json()?;
+                        self.need_terminal()?;
+                        self.inside.launch(&txt(&body, "id")).map_err(bad).and_then(ok)
+                    }
+                    ("POST", ["display"]) => self.inside.set_display(&req.json()?).map_err(bad).and_then(ok),
                     ("GET", [what]) => self.inside.get(what, req.number("days", 30, 1, 90), req.text("fresh") == "1").ok_or_else(|| missing("endpoint"))?.map_err(fault).and_then(ok),
                     ("POST", ["speed"]) => self.inside.speed().map_err(fault).and_then(ok),
                     ("POST", ["services"]) => {
@@ -1245,14 +1296,16 @@ impl Bridge {
                 let from = self.hub.subscribe();
                 let short: Vec<J> = self.service_cards().0.iter().map(|c| json!({"id": c["id"], "name": c["name"], "running": c["running"], "pid": c["pid"]})).collect();
                 let first = sse("snapshot", &json!({"services": short, "battery": self.sampler.latest()["battery"]}));
-                Ok(Out::Stream(Box::new(move |send: Send| follow(first, from, send))))
+                // The other events tell about terminals, commands and files.
+                let for_all = |text: &str| ["event: snapshot", "event: service_state", "event: battery", ":"].iter().any(|k| text.starts_with(k));
+                Ok(Out::Stream(Box::new(move |send: Send| follow(first, from, &mut |text| if only_looks && !for_all(text) { Ok(()) } else { send(text) }))))
             }
             ("GET", ["timeline"]) => ok(json!({"events": self.timeline.recent(req.number("limit", 100, 1, 500) as usize)})),
             ("DELETE", ["timeline"]) => {
                 self.timeline.clear();
                 ok(json!({"ok": true}))
             }
-            ("GET", ["usage"]) => ok(self.usage.public()),
+            ("GET", ["usage"]) => ok(self.usage.public(req.number("days", 14, 1, 400) as u64)),
             ("GET", ["checkup"]) => ok(self.checkup()),
             ("GET", ["backup", "export"]) => ok(self.export()),
             ("POST", ["backup", "import"]) => self.import(&req.json()?),
@@ -1302,6 +1355,16 @@ impl Bridge {
                 let name = self.store.remove(id).ok_or_else(|| missing("paired device"))?;
                 ok(json!({"ok": true, "removed": id, "message": format!("removed {}", if name.is_empty() { "the device" } else { &name })}))
             }
+            ("POST", ["security", "devices", id]) => {
+                let look = match txt(&req.json()?, "rights").as_str() {
+                    "look" => true,
+                    "all" => false,
+                    _ => return Err(bad("rights must be all or look")),
+                };
+                let name = self.store.set_rights(id, look, &token).map_err(bad)?.ok_or_else(|| missing("paired device"))?;
+                self.timeline.add("security", &format!("{name} may {}", if look { "only look" } else { "do everything" }), "warn");
+                ok(self.store.devices(&token))
+            }
             ("POST", ["security", "rotate"]) => {
                 req.json()?;
                 let (fresh, removed) = self.store.rotate(&token);
@@ -1310,8 +1373,13 @@ impl Bridge {
                 ok(json!({"ok": true, "token": fresh, "removed": removed, "message": format!("token rotated — {removed} other device(s) were signed out; they pair again with a new PIN, this phone keeps working")}))
             }
             ("POST", ["security", "invite"]) => {
-                let name = Some(cut(&txt(&req.json()?, "name"), 80)).filter(|n| !n.is_empty()).unwrap_or("New device".into());
+                let body = req.json()?;
+                let look = body["rights"] == "look";
+                let name = Some(cut(&txt(&body, "name"), 80)).filter(|n| !n.is_empty()).unwrap_or("New device".into());
                 let fresh = self.store.issue(&name, "");
+                if look {
+                    self.store.set_rights(&sha256(fresh.as_bytes()), true, &token).map_err(|e| bad(e))?;
+                }
                 self.timeline.add("security", &format!("Added a device: {name}"), "warn");
                 Ok(Out::Json(201, json!({"token": fresh, "name": self.cfg.get("device_name")})))
             }

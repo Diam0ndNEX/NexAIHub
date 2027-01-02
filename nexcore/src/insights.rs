@@ -85,9 +85,9 @@ fn describe(event: &str, p: &J) -> Option<(String, String, &'static str)> {
 
 // ------------------------------------------------------------------- usage
 
-const FIELDS: [&str; 7] = ["requests", "prompt_tokens", "output_tokens", "gpu_wh", "cpu_wh", "tps_sum", "tps_count"];
+const FIELDS: [&str; 12] = ["requests", "prompt_tokens", "output_tokens", "gpu_wh", "cpu_wh", "tps_sum", "tps_count", "on_s", "battery_s", "max_temp_c", "down_bytes", "up_bytes"];
 struct Days {
-    days: BTreeMap<String, [f64; 7]>,
+    days: BTreeMap<String, [f64; 12]>,
     last_request: f64,
     last_sample: Option<f64>,
     saved: f64,
@@ -135,13 +135,21 @@ impl Usage {
         for (i, power) in [(3, &sample["gpu"]["power_w"]), (4, &sample["cpu_power_w"])] {
             day[i] += power.as_f64().unwrap_or(0.0) * gap / 3600.0;
         }
+        day[7] += gap;
+        if sample["battery"]["on_ac"] == false {
+            day[8] += gap;
+        }
+        day[9] = day[9].max(sample["gpu"]["temp_c"].as_f64().unwrap_or(0.0));
+        for (i, flow) in [(10, "down_bps"), (11, "up_bps")] {
+            day[i] += sample["net"][flow].as_f64().unwrap_or(0.0) * gap;
+        }
         if now() - s.saved > 60.0 {
             self.write(&mut s);
         }
     }
     fn write(&self, s: &mut Days) {
         s.saved = now();
-        while s.days.len() > 60 {
+        while s.days.len() > 400 {
             s.days.pop_first();
         }
         let days: Map = s.days.iter().map(|(k, d)| (k.clone(), J::Object(FIELDS.iter().zip(d).map(|(f, n)| (f.to_string(), json!(n))).collect()))).collect();
@@ -151,14 +159,15 @@ impl Usage {
         self.write(&mut self.inner.lck());
     }
     /// Newest day last, with empty days filled in for the chart.
-    pub fn public(&self) -> J {
+    pub fn public(&self, count: u64) -> J {
         let s = self.inner.lck();
         let today = chrono::Local::now().date_naive();
-        let days: Vec<J> = (0..14).rev().map(|back| {
+        let days: Vec<J> = (0..count).rev().map(|back| {
             let key = (today - chrono::Days::new(back)).format("%Y-%m-%d").to_string();
             let d = s.days.get(&key).copied().unwrap_or_default();
             json!({"day": key, "requests": d[0] as i64, "prompt_tokens": d[1] as i64, "output_tokens": d[2] as i64,
-                   "gpu_wh": r1(d[3]), "cpu_wh": r1(d[4]), "avg_tps": (d[6] > 0.0).then(|| r1(d[5] / d[6]))})
+                   "gpu_wh": r1(d[3]), "cpu_wh": r1(d[4]), "avg_tps": (d[6] > 0.0).then(|| r1(d[5] / d[6])),
+                   "on_s": d[7].round(), "battery_s": d[8].round(), "max_temp_c": (d[9] > 0.0).then_some(d[9]), "down_bytes": d[10].round(), "up_bytes": d[11].round()})
         }).collect();
         json!({"days": days})
     }
@@ -279,7 +288,7 @@ mod tests {
         u.save();
         let again = Usage::new(&path);
         again.requests(&entries);
-        let all = again.public();
+        let all = again.public(14);
         let sum = |k: &str| list(&all, "days").iter().filter_map(|d| d[k].as_f64()).sum::<f64>();
         assert_eq!((sum("requests"), sum("output_tokens"), sum("gpu_wh"), sum("avg_tps")), (1.0, 5.0, 2.0, 50.0));
         assert_eq!(list(&all, "days").len(), 14);

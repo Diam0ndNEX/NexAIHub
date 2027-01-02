@@ -6,6 +6,7 @@
 use crate::chatfiles::{may_hold_passwords, modified, read_all_1252, real, user_folder};
 use crate::insights::Timeline;
 use crate::os;
+use crate::undo::Undo;
 use crate::util::*;
 use serde_json::json;
 use std::collections::HashMap;
@@ -127,14 +128,17 @@ fn secret(path: &Path, own: &[PathBuf]) -> bool {
     may_hold_passwords(path) || own.iter().any(|o| path.starts_with(o))
 }
 
+type Task = Box<dyn FnOnce(&Work) -> Res<String> + Send>;
+
 pub struct Files {
     own: Vec<PathBuf>,
     timeline: Arc<Timeline>,
     works: Mutex<HashMap<String, Arc<Work>>>,
+    undo: Arc<Undo>,
 }
 impl Files {
-    pub fn new(own: &[&Path], timeline: Arc<Timeline>) -> Files {
-        Files { timeline, own: own.iter().map(|p| p.to_path_buf()).collect(), works: Default::default() }
+    pub fn new(own: &[&Path], timeline: Arc<Timeline>, undo: PathBuf) -> Files {
+        Files { undo: Arc::new(Undo::new(undo)), timeline, own: own.iter().map(|p| p.to_path_buf()).collect(), works: Default::default() }
     }
     /// What was done from a phone can be read later.
     fn note(&self, text: String) {
@@ -227,6 +231,7 @@ impl Files {
         // Written beside it and then exchanged, so half a file can't happen.
         let target = fs::canonicalize(&path)?;
         let beside = target.with_file_name(format!(".{}.{}.tmp", name_of(&target), hex(&random(4))));
+        let old = fs::read(&target)?;
         let done = (|| {
             let mut f = fs::File::create_new(&beside)?;
             f.write_all(&data)?;
@@ -238,8 +243,24 @@ impl Files {
             let _ = fs::remove_file(&beside);
             return Err(e.into());
         }
+        // Passwords are not copied to a second place.
+        if old != data && !secret(&path, &self.own) {
+            self.undo.keep(&path, &old);
+        }
         self.note(format!("Edited {}", shown(&path)));
         self.text(&shown(&path))
+    }
+
+    pub fn steps(&self) -> J {
+        self.undo.public()
+    }
+    pub fn versions(&self, raw: &str) -> Res<J> {
+        Ok(self.undo.versions(&place(raw)?))
+    }
+    pub fn version(&self, raw: &str, id: &str) -> Res<J> {
+        let data = self.undo.version(&place(raw)?, id).ok_or(Trouble("not_found", "This version is no longer there.".into()))?;
+        let (text, _) = Letters::read(&data).ok_or(Trouble("binary", "This is not a text.".into()))?;
+        Ok(json!({"text": text.replace("\r\n", "\n")}))
     }
 
     // -------------------------------------------------------- small changes
@@ -270,6 +291,7 @@ impl Files {
             return Err(Trouble("exists", format!("There is already something called \"{name}\".")));
         }
         fs::rename(&from, &to)?;
+        self.undo.moved("rename", &[(from.clone(), to.clone())]);
         self.note(format!("Renamed {} to {name}", shown(&from)));
         self.info(&shown(&to))
     }
@@ -320,6 +342,16 @@ impl Files {
 
     pub fn start(&self, body: &J) -> Res<J> {
         let action = txt(body, "action");
+        if action == "undo" {
+            let id = txt(body, "step");
+            let pairs = self.undo.step(&id).ok_or(Trouble("not_found", "This can no longer be taken back.".into()))?;
+            let undo = self.undo.clone();
+            return self.launch(action, Box::new(move |w| {
+                let text = take_back(w, &pairs)?;
+                undo.forget(&id);
+                Ok(text)
+            }));
+        }
         let paths: Vec<PathBuf> = list(body, "paths").iter().map(|p| place(&text_of(p))).collect::<Res<_>>()?;
         if paths.is_empty() || paths.len() > 5000 {
             return Err(Trouble("bad_request", "paths are required".into()));
@@ -332,7 +364,7 @@ impl Files {
             if to.is_dir() { Ok(to) } else { no("The folder to put it in is no longer there.") }
         };
         let forever = flag(body, "forever");
-        let what: Box<dyn FnOnce(&Work) -> Res<String> + Send> = match action.as_str() {
+        let what: Task = match action.as_str() {
             "copy" | "move" => {
                 let (to, moving) = (to()?, action == "move");
                 let goal = real(&to);
@@ -344,7 +376,8 @@ impl Files {
                         return no(format!("Windows or your account needs \"{}\" where it is.", name_of(p)));
                     }
                 }
-                Box::new(move |w| carry(w, &paths, &to, moving))
+                let undo = self.undo.clone();
+                Box::new(move |w| carry(w, &paths, &to, moving, &undo))
             }
             "delete" => {
                 if let Some(p) = paths.iter().find(|p| precious(p)) {
@@ -373,6 +406,9 @@ impl Files {
             "sizes" => Box::new(move |w| sizes(w, &paths[0])),
             _ => return Err(Trouble("bad_request", "action must be copy, move, delete, zip, unzip, search or sizes".into())),
         };
+        self.launch(action, what)
+    }
+    fn launch(&self, action: String, what: Task) -> Res<J> {
         let work = Arc::new(Work { id: uuid(), action, stop: AtomicBool::new(false), state: Mutex::new(Progress { state: "working", ..Default::default() }) });
         {
             let mut all = self.works.lck();
@@ -560,7 +596,45 @@ fn left_out(left: &[String]) -> String {
         [one, ..] => format!(" {} were left out, the first: {one}", left.len()),
     }
 }
-fn carry(w: &Work, paths: &[PathBuf], to: &Path, moving: bool) -> Res<String> {
+/// The other way round. What can't go back stays, and is named.
+fn take_back(w: &Work, pairs: &[(PathBuf, PathBuf)]) -> Res<String> {
+    let mut left = vec![];
+    let mut done = 0;
+    for (was, is) in pairs.iter().rev() {
+        w.go_on()?;
+        w.at(was);
+        if !there(is) {
+            left.push(format!("{} is no longer there", name_of(is)));
+        } else if there(was) && real(was) != real(is) {
+            left.push(format!("there is another {} now", name_of(was)));
+        } else if let Err(e) = fs::create_dir_all(was.parent().unwrap_or(was)) {
+            left.push(Trouble::from(e).1);
+        } else if fs::rename(is, was).is_ok() {
+            done += 1;
+        } else {
+            // From another drive.
+            let missing = copy_tree(w, is, was)?;
+            if missing.is_empty() {
+                if is_folder(is) { fs::remove_dir_all(is) } else { fs::remove_file(is) }?;
+                done += 1;
+            } else {
+                left.extend(missing);
+            }
+        }
+    }
+    if done == 0 {
+        return no(format!("Nothing could be taken back.{}", left_out(&left)));
+    }
+    Ok(format!("Took back {}.{}", many(done, "item"), left_out(&left)))
+}
+fn carry(w: &Work, paths: &[PathBuf], to: &Path, moving: bool, undo: &Undo) -> Res<String> {
+    let mut moved: Vec<(PathBuf, PathBuf)> = vec![];
+    let done = carry_all(w, paths, to, moving, &mut moved);
+    // Also when it broke off half way: that is when one needs it most.
+    undo.moved("move", &moved);
+    done
+}
+fn carry_all(w: &Work, paths: &[PathBuf], to: &Path, moving: bool, moved: &mut Vec<(PathBuf, PathBuf)>) -> Res<String> {
     let mut rest = vec![];
     for p in paths {
         // Already there: nothing to do for "move".
@@ -570,6 +644,7 @@ fn carry(w: &Work, paths: &[PathBuf], to: &Path, moving: bool) -> Res<String> {
         if moving {
             let goal = free(to, &name_of(p))?;
             if fs::rename(p, &goal).is_ok() {
+                moved.push((p.clone(), goal));
                 w.state.lck().files += 1;
                 continue;
             }
@@ -582,10 +657,12 @@ fn carry(w: &Work, paths: &[PathBuf], to: &Path, moving: bool) -> Res<String> {
     }
     let mut left = vec![];
     for p in &rest {
-        let missing = copy_tree(w, p, &free(to, &name_of(p))?)?;
+        let goal = free(to, &name_of(p))?;
+        let missing = copy_tree(w, p, &goal)?;
         // The original only goes when all of it has arrived.
         if moving && missing.is_empty() {
             if is_folder(p) { fs::remove_dir_all(p) } else { fs::remove_file(p) }.map_err(|e| Trouble("file", format!("Everything was copied, but the original could not be removed: {}", Trouble::from(e).1)))?;
+            moved.push((p.clone(), goal));
         } else if moving {
             left.push(format!("\"{}\" also stays where it was", name_of(p)));
         }
@@ -855,7 +932,7 @@ mod tests {
         fs::create_dir_all(dir.join("to")).unwrap();
         fs::write(dir.join("a/one.txt"), "eins\nzwei Äpfel\n").unwrap();
         fs::write(dir.join("a/b/two.bin"), vec![0u8; 5000]).unwrap();
-        Ground(dir.canonicalize().map(|p| place(p.to_str().unwrap().trim_start_matches(r"\\?\")).unwrap()).unwrap(), Files::new(&[], Arc::new(Timeline::new(dir.join("timeline.json")))))
+        Ground(dir.canonicalize().map(|p| place(p.to_str().unwrap().trim_start_matches(r"\\?\")).unwrap()).unwrap(), Files::new(&[], Arc::new(Timeline::new(dir.join("timeline.json"))), dir.join("undo")))
     }
     impl Ground {
         fn p(&self, rest: &str) -> String {
@@ -977,6 +1054,37 @@ mod tests {
         assert_eq!(r["state"], "done");
         assert!(!Path::new(&g.p("a")).exists());
         assert!(g.1.start(&json!({"action": "delete", "paths": [shown(&user_folder())]})).is_err());
+    }
+    #[test]
+    fn taking_back() {
+        let g = ground();
+        g.run(json!({"action": "move", "paths": [g.p("a/one.txt"), g.p("a/b")], "to": g.p("to")}));
+        g.1.rename(&json!({"path": g.p("to/one.txt"), "name": "uno.txt"})).unwrap();
+        let back = |n: usize| {
+            let id = txt(&list(&g.1.steps(), "steps")[n], "id");
+            g.run(json!({"action": "undo", "step": id}))
+        };
+        // The older step first: one of its two files has another name by now.
+        let r = back(1);
+        assert!(r["state"] == "done" && txt(&r, "message").contains("one.txt"), "{r}");
+        assert!(Path::new(&g.p("a/b/two.bin")).is_file());
+        assert_eq!(back(0)["state"], "done");
+        assert!(Path::new(&g.p("to/one.txt")).is_file() && list(&g.1.steps(), "steps").is_empty());
+        assert!(g.1.start(&json!({"action": "undo", "step": "x"})).is_err());
+        // Something else took the place meanwhile: nothing is replaced.
+        g.run(json!({"action": "move", "paths": [g.p("to/one.txt")], "to": g.p("a")}));
+        fs::write(g.p("to/one.txt"), "new").unwrap();
+        assert_eq!(back(0)["state"], "failed");
+        assert_eq!(fs::read_to_string(g.p("to/one.txt")).unwrap(), "new");
+        // Texts.
+        for words in ["A", "B", "B"] {
+            let mut t = g.1.text(&g.p("to/one.txt")).unwrap();
+            t["text"] = json!(words);
+            g.1.write_text(&t).unwrap();
+        }
+        let v = list(&g.1.versions(&g.p("to/one.txt")).unwrap(), "versions").to_vec();
+        assert_eq!(v.iter().map(|v| txt(&g.1.version(&g.p("to/one.txt"), &txt(v, "id")).unwrap(), "text")).collect::<Vec<_>>(), ["A", "new"]);
+        assert!(g.1.version(&g.p("to/one.txt"), "../steps.json").is_err());
     }
     #[test]
     fn the_bin() {

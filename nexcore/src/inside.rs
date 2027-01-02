@@ -77,6 +77,8 @@ impl Inside {
             "updates" => (1800, what.into()),
             "problems" => (120, format!("problems {days}")),
             "services" | "startup" | "network" => (15, what.into()),
+            "apps" => (600, what.into()),
+            "display" => (3, what.into()),
             _ => return None,
         };
         if self.fake {
@@ -93,6 +95,8 @@ impl Inside {
             "problems" => problems(days),
             "services" => services(),
             "startup" => startup(),
+            "apps" => apps(),
+            "display" => display(),
             _ => network(),
         }))
     }
@@ -136,6 +140,40 @@ impl Inside {
             r["message"] = json!(format!("Windows refused. Most of these need administrator rights, which NexCore does not have.\n{}", cut(text.trim(), 300)));
         }
         Ok(r)
+    }
+    /// Starts what the Start menu has, like a click there.
+    pub fn launch(&self, id: &str) -> Res<J> {
+        let known = self.get("apps", 1, false).ok_or("no apps")??;
+        let Some(app) = list(&known, "apps").iter().find(|a| a["id"] == id).filter(|_| !id.is_empty()) else { return Err("This program is no longer in the Start menu.".into()) };
+        if !self.fake {
+            if !os::has_desktop() {
+                return Err("The bridge was started before login, so it can't open windows. Log in, then restart it from Start Everything.bat.".into());
+            }
+            let r = self.try_it("Start-Process -FilePath ('shell:AppsFolder\\' + $env:NEX_ID)", &[("NEX_ID", id)], "")?;
+            if r["ok"] != true {
+                return Ok(r);
+            }
+        }
+        Ok(json!({"ok": true, "message": format!("{} starts on the laptop", txt(app, "name"))}))
+    }
+    pub fn set_display(&self, body: &J) -> Res<J> {
+        if let Some(mode) = body["mode"].as_str() {
+            if !self.fake {
+                crate::windows::set_mode(mode)?;
+            }
+        }
+        if let Some(b) = body["brightness"].as_i64() {
+            let level = b.clamp(0, 100).to_string();
+            if !self.fake {
+                let r = self.try_it("$m=@(Get-CimInstance -Namespace root/WMI WmiMonitorBrightnessMethods); if (-not $m.Count) { throw 'This screen has no brightness that Windows can change.' }; \
+                    foreach ($x in $m) { Invoke-CimMethod -InputObject $x -MethodName WmiSetBrightness -Arguments @{Timeout=[uint32]0; Brightness=[byte]$env:NEX_LEVEL} | Out-Null }", &[("NEX_LEVEL", &level)], "display")?;
+                if r["ok"] != true {
+                    return Ok(r);
+                }
+            }
+        }
+        self.forget("display");
+        Ok(json!({"ok": true, "message": "Done"}))
     }
     /// Which program listens on which port.
     pub fn ports(&self) -> J {
@@ -438,6 +476,21 @@ fn startup() -> Res<J> {
     Ok(json!({"items": rows}))
 }
 
+fn apps() -> Res<J> {
+    let v = ask("@{apps=@(Get-StartApps | ForEach-Object { @{name=$_.Name; id=$_.AppID} })} | ConvertTo-Json -Depth 3 -Compress", &[], 30.0)?;
+    let mut rows: Vec<J> = all(&v["apps"]).into_iter().filter(|a| !txt(a, "name").is_empty() && !txt(a, "id").is_empty()).collect();
+    rows.sort_by_key(|a| txt(a, "name").to_lowercase());
+    rows.dedup_by_key(|a| txt(a, "id"));
+    Ok(json!({"apps": rows}))
+}
+fn display() -> Res<J> {
+    let v = ask("$b=Get-CimInstance -Namespace root/WMI WmiMonitorBrightness | Select-Object -First 1; @{brightness=$b.CurrentBrightness} | ConvertTo-Json -Compress", &[], 15.0).unwrap_or(json!({}));
+    Ok(json!({"brightness": v["brightness"].as_i64(), "mode": crate::windows::mode(), "modes": modes()}))
+}
+fn modes() -> Vec<J> {
+    crate::windows::MODES.iter().map(|m| json!({"id": m.0, "name": m.1})).collect()
+}
+
 // ----------------------------------------------------------------- network
 
 fn network() -> Res<J> {
@@ -495,6 +548,8 @@ fn example(what: &str) -> J {
         "programs" => json!({"programs": [{"name": "Example Editor", "version": "3.1", "maker": "Example", "bytes": 210000000, "installed": "2026-11-02"}, {"name": "Git", "version": "2.52", "maker": "The Git Development Community", "bytes": 330000000, "installed": null}]}),
         "updates" => json!({"updates": [{"name": "Git", "id": "Git.Git", "version": "2.52", "available": "2.53"}]}),
         "services" => json!({"services": [{"id": "Spooler", "name": "Print Spooler", "running": true, "state": "Running", "start": "Auto", "about": "Prints in the background.", "pid": 4}, {"id": "Fax", "name": "Fax", "running": false, "state": "Stopped", "start": "Manual", "about": "", "pid": null}]}),
+        "apps" => json!({"apps": [{"name": "Calculator", "id": "calc"}, {"name": "Example Editor", "id": "editor"}, {"name": "Settings", "id": "settings"}]}),
+        "display" => json!({"brightness": 60, "mode": "balanced", "modes": modes()}),
         "startup" => json!({"items": [{"place": "user", "name": "Example", "command": "C:\\Example\\example.exe", "on": true, "where": "your account"}, {"place": "folder", "name": "NexBridge.lnk", "command": "C:\\NexBridge.lnk", "on": true, "where": "your Startup folder"}]}),
         _ => json!({"adapters": [{"name": "Wi-Fi", "device": "Example Wi-Fi 7", "bps": 1201000000, "ip": ["192.168.0.20"], "network": "Home"}], "gateway": "192.168.0.1", "dns": ["192.168.0.1"],
             "wifi": {"name": "Home", "signal_pct": 84, "band": "5 GHz"}, "ping_ms": 8.4,
@@ -553,7 +608,7 @@ mod tests {
     fn examples_have_everything() {
         let i = Inside::new(true);
         if !os::WINDOWS {
-            for what in ["battery", "about", "problems", "programs", "updates", "services", "startup", "network"] {
+            for what in ["battery", "about", "problems", "programs", "updates", "services", "startup", "network", "apps", "display"] {
                 assert!(i.get(what, 7, false).unwrap().unwrap().is_object());
             }
         }
@@ -565,7 +620,7 @@ mod tests {
     #[test]
     fn inside_of_this_windows() {
         let i = Inside::new(false);
-        for what in ["battery", "about", "problems", "programs", "services", "startup", "network"] {
+        for what in ["battery", "about", "problems", "programs", "services", "startup", "network", "apps", "display"] {
             let r = i.get(what, 30, false).unwrap();
             println!("INSIDE {what}: {}", cut(&format!("{r:?}"), 900));
             assert!(r.is_ok(), "{what}: {r:?}");

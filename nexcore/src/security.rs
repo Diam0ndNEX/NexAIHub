@@ -91,10 +91,29 @@ impl Store {
         let mut found: Vec<J> = self.inner.lck().0.iter().map(|(k, d)| {
             json!({"id": &k[..12.min(k.len())], "name": if flag(d, "name") { d["name"].clone() } else { json!("iPhone") },
                    "ip": text_of(&d["ip"]), "created": d["created"], "last_used": d["last_used"],
-                   "expires": d["expires"], "current": same_secret(k, &mine)})
+                   "rights": if d["rights"] == "look" { "look" } else { "all" }, "expires": d["expires"], "current": same_secret(k, &mine)})
         }).collect();
         found.sort_by(|a, b| b["last_used"].as_f64().unwrap_or(0.0).total_cmp(&a["last_used"].as_f64().unwrap_or(0.0)));
         json!({"devices": found})
+    }
+    /// May this one only look?
+    pub fn only_looks(&self, given: &str) -> bool {
+        self.inner.lck().0.get(&sha256(given.as_bytes())).is_some_and(|d| d["rights"] == "look")
+    }
+    /// Another device gets full rights or may only look. Its name, or None
+    /// when there is no such device. A device never changes itself: the last
+    /// one with full rights would lock everybody out.
+    pub fn set_rights(&self, prefix: &str, look: bool, current: &str) -> Result<Option<String>, String> {
+        let mine = sha256(current.as_bytes());
+        let mut inner = self.inner.lck();
+        let found: Vec<String> = inner.0.keys().filter(|k| prefix.len() >= 8 && k.starts_with(prefix)).cloned().collect();
+        let [key] = found.as_slice() else { return Ok(None) };
+        if *key == mine {
+            return Err("A device can't change its own rights. Do it from another one.".into());
+        }
+        inner.0[key]["rights"] = json!(if look { "look" } else { "all" });
+        self.save(&mut inner);
+        Ok(Some(text_of(&inner.0[key]["name"])))
     }
     pub fn remove(&self, prefix: &str) -> Option<String> {
         let mut inner = self.inner.lck();

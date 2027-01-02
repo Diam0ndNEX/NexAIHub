@@ -18,6 +18,7 @@ mod http;
 mod inside;
 mod insights;
 mod jobs;
+mod keeps;
 mod laptop;
 mod logs;
 mod os;
@@ -31,9 +32,11 @@ mod services;
 mod shell;
 mod speed;
 mod terminals;
+mod undo;
 mod updates;
 mod util;
 mod watchdog;
+mod windows;
 
 fn main() {
     std::process::exit(cli::main());
