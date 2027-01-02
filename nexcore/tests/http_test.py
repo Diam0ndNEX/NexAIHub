@@ -330,6 +330,169 @@ def v43_chat_file_tests(token: str) -> None:
         shutil.rmtree(share, ignore_errors=True)
 
 
+def request(method: str, path: str, token: str, data: bytes | None = None):
+    req = urllib.request.Request(BASE + path, data=data, method=method,
+                                 headers={"Authorization": "Bearer " + token})
+    try:
+        with urllib.request.urlopen(req, timeout=60) as resp:
+            return resp.status, resp.read(), dict(resp.headers)
+    except urllib.error.HTTPError as exc:
+        return exc.code, exc.read(), dict(exc.headers)
+
+
+def v52_files_tests(token: str) -> None:
+    """Every folder of the laptop."""
+    quote = urllib.parse.quote
+    ground = os.path.realpath(tempfile.mkdtemp(prefix="nex-all-",
+                                               dir=os.path.expanduser("~")))
+
+    def work(body):
+        code, w = call("POST", "/v1/files/work", token, body)
+        end = time.time() + 30
+        while code == 202 and w["state"] == "working" and time.time() < end:
+            time.sleep(0.05)
+            w = call("GET", "/v1/files/work/" + w["id"], token)[1]
+        return w
+
+    def names(folder):
+        return [e["name"] for e in call(
+            "GET", "/v1/files/list?path=" + quote(folder), token)[1]["entries"]]
+
+    try:
+        code, places = call("GET", "/v1/files/places", token)
+        root = "C:\\" if os.name == "nt" else "/"
+        check("files: drives with their space", code == 200 and any(
+            d["path"] == root and 0 < d["free"] < d["total"]
+            for d in places["drives"]), str(places)[:400])
+        code, top = call("GET", "/v1/files/list?path=" + quote(root), token)
+        check("files: the whole drive can be opened",
+              code == 200 and len(top["entries"]) > 3 and top["parent"] is None
+              and any(e["folder"] for e in top["entries"]), str(top)[:300])
+        a, b = os.path.join(ground, "a"), os.path.join(ground, "b")
+        for folder in (a, b):
+            code, made = call("POST", "/v1/files/make", token, {
+                "folder": ground, "name": os.path.basename(folder)})
+            check("files: new folder", code == 201 and made["path"] == folder,
+                  str(made))
+        code, _ = call("POST", "/v1/files/make", token,
+                       {"folder": ground, "name": "../x"})
+        check("files: a name is only a name", code == 400)
+        url = "/v1/files/upload?path=%s&name=%s" % (quote(a), quote("Grüße & co.txt"))
+        up = [json.loads(request("POST", url, token, b"hallo\r\n")[1])["name"]
+              for _ in range(2)]
+        check("files: upload never replaces",
+              up == ["Grüße & co.txt", "Grüße & co (2).txt"], str(up))
+        file = os.path.join(a, up[0])
+        get = "/v1/files/content?path=" + quote(file)
+        check("files: download", request("GET", get, token)[1] == b"hallo\r\n")
+        check("files: not without the token",
+              request("GET", get, "wrong")[0] == 401)
+        text = call("GET", "/v1/files/text?path=" + quote(file), token)[1]
+        check("files: text", text["text"] == "hallo\n" and text["crlf"] is True,
+              str(text))
+        text["text"] = "neu\n"
+        code, _ = call("PUT", "/v1/files/text", token, text)
+        with open(file, "rb") as fh:
+            check("files: edited, with its line ends",
+                  code == 200 and fh.read() == b"neu\r\n")
+        code, clash = call("PUT", "/v1/files/text", token,
+                           dict(text, modified=text["modified"] - 60))
+        check("files: an old version is not written over a newer one",
+              code == 409 and clash["error"] == "changed", str(clash))
+        with open(os.path.join(a, ".env"), "w") as fh:
+            fh.write("x")
+        entry = [e for e in call("GET", "/v1/files/list?path=" + quote(a),
+                                 token)[1]["entries"] if e["name"] == ".env"][0]
+        check("files: what may hold passwords is marked", entry["secret"] is True)
+        done = work({"action": "copy", "paths": [a], "to": b})
+        check("files: copy", done["state"] == "done" and len(
+            names(os.path.join(b, "a"))) == 3, str(done))
+        done = work({"action": "zip", "paths": [a], "to": b, "name": "all"})
+        check("files: zip", done["state"] == "done" and "all.zip" in names(b),
+              str(done))
+        done = work({"action": "unzip", "paths": [os.path.join(b, "all.zip")],
+                     "to": b})
+        check("files: unzip", done["state"] == "done" and "all" in names(b),
+              str(done))
+        found = work({"action": "search", "paths": [ground], "text": "CO (2)"})
+        check("files: search", len(found["results"]) == 3, str(found)[:400])
+        sizes = work({"action": "sizes", "paths": [ground]})
+        check("files: sizes", sizes["results"][0]["name"] == "b"
+              and len(sizes["largest"]) > 3, str(sizes)[:400])
+        code, _ = call("POST", "/v1/files/rename", token,
+                       {"path": a, "name": "b"})
+        check("files: rename onto another one -> 409", code == 409)
+        done = work({"action": "delete", "paths": [a]})
+        check("files: into the Recycle Bin", done["state"] == "done"
+              and not os.path.exists(a), str(done))
+        done = work({"action": "delete", "paths": [b], "forever": True})
+        check("files: deleted for good", done["state"] == "done"
+              and not os.path.exists(b), str(done))
+        code, said = call("POST", "/v1/files/work", token,
+                          {"action": "delete", "paths": [os.path.expanduser("~")]})
+        check("files: the user folder can't be deleted", code == 400, str(said))
+    finally:
+        shutil.rmtree(ground, ignore_errors=True)
+
+
+def v52_screen_tests(token: str) -> None:
+    code, screen = call("GET", "/v1/screen", token)
+    check("screen: state", code == 200 and screen["state"] == "ok"
+          and screen["screens"][0]["main"], str(screen))
+    code, picture, head = request("GET", "/v1/screen/frame?width=640", token)
+    about = json.loads(head.get("X-Frame", "{}"))
+    check("screen: a picture", code == 200 and picture[:2] == b"\xff\xd8"
+          and about["width"] == 1600, str(about))
+    code, picture, head = request(
+        "GET", "/v1/screen/frame?width=640&part=0.5,0.5,0.25,0.25&seen="
+        + about["n"], token)
+    check("screen: a part of it, and only when it is new",
+          code == 200 and len(picture) > 500
+          and json.loads(head["X-Frame"])["part"] == [0.5, 0.5, 0.25, 0.25])
+    code, done = call("POST", "/v1/screen/input", token, {"events": [
+        {"do": "move", "x": 0.5, "y": 0.5}, {"do": "down"}, {"do": "up"},
+        {"do": "text", "text": "Grüße"},
+        {"do": "key", "key": "c", "with": ["ctrl"]}]})
+    check("screen: mouse and keys", code == 200 and done["count"] == 5)
+    code, _ = call("POST", "/v1/screen/input", token,
+                   {"events": [{"do": "key", "key": "nope"}]})
+    check("screen: an unknown key -> 409", code == 409)
+
+
+def v52_project_tests(token: str) -> None:
+    ground = os.path.realpath(tempfile.mkdtemp(prefix="nex-git-",
+                                               dir=os.path.expanduser("~")))
+    try:
+        repo = os.path.join(ground, "demo")
+        for line in (["init", "-b", "main", repo],
+                     ["-C", repo, "config", "user.name", "T"],
+                     ["-C", repo, "config", "user.email", "t@example.com"]):
+            subprocess.run(["git"] + line, check=True, capture_output=True)
+        with open(os.path.join(repo, "x y.txt"), "w") as fh:
+            fh.write("one\n")
+        code, all_ = call("POST", "/v1/projects/folders", token, {"path": ground})
+        mine = [p for p in all_.get("projects", []) if p["name"] == "demo"]
+        check("projects: found in a folder", code == 200 and len(mine) == 1
+              and mine[0]["changes"] == 1 and all_["git"] is True, str(all_)[:500])
+        url = "/v1/projects/" + mine[0]["id"]
+        code, diff = call("GET", url + "/diff?file=x%20y.txt", token)
+        check("projects: what is new", code == 200 and "+one" in diff["text"])
+        code, one = call("POST", url, token,
+                         {"action": "commit", "message": "Erstes"})
+        check("projects: commit", code == 200 and one["changes"] == 0
+              and one["commits"][0]["message"] == "Erstes", str(one)[:400])
+        code, said = call("GET", url + "/builds", token)
+        check("projects: not on GitHub", code == 400 and "GitHub" in said["message"])
+        check("projects: unknown -> 404",
+              call("GET", "/v1/projects/nope", token)[0] == 404)
+        call("DELETE", "/v1/projects/folders", token, {"path": ground})
+    finally:
+        def writable(func, path, _):
+            os.chmod(path, 0o700)
+            func(path)
+        shutil.rmtree(ground, onerror=writable)
+
+
 def v4_http_tests(token: str) -> None:
     """4.0 routes over real HTTP. Runs with the terminal switched on."""
     code, state = call("GET", "/v1/stack", token)
@@ -402,6 +565,9 @@ def v4_http_tests(token: str) -> None:
     check("chats: not without the token", code == 401)
 
     v43_chat_file_tests(token)
+    v52_files_tests(token)
+    v52_screen_tests(token)
+    v52_project_tests(token)
 
     def settings(**values):
         return call("POST", "/v1/app-settings/sync", token,
@@ -652,7 +818,7 @@ def main() -> int:
               status_code == 200 and isinstance(hist.get("samples"), list))
 
         # --- routes removed in M19 --------------------------------------
-        for path in ("/v1/models", "/v1/files/roots", "/v1/conversations?since=0",
+        for path in ("/v1/models", "/v1/git/status", "/v1/conversations?since=0",
                      "/v1/agent/sessions", "/v1/server/start"):
             method = "POST" if path.startswith("/v1/server") else "GET"
             status_code, _body = call(method, path, token)

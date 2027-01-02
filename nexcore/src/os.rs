@@ -168,6 +168,26 @@ mod imp {
         #[allow(clippy::unnecessary_cast)]
         Some((s.f_bavail as u64 * s.f_frsize as u64, s.f_blocks as u64 * s.f_frsize as u64))
     }
+    pub fn drives() -> J {
+        let (free, total) = disk(Path::new("/")).unwrap_or((0, 0));
+        serde_json::json!([{"path": "/", "name": "Disk", "kind": "fixed", "free": free, "total": total}])
+    }
+    pub fn exchange(new: &Path, old: &Path) -> std::io::Result<()> {
+        let _ = std::fs::set_permissions(new, std::fs::metadata(old)?.permissions());
+        std::fs::rename(new, old)
+    }
+    pub fn open_with_default(_path: &Path) -> Result<(), String> {
+        Err("this works on Windows only".into())
+    }
+    pub fn bin_takes(_path: &Path, _size: u64) -> bool {
+        true
+    }
+    /// Only for the tests: into a folder of its own.
+    pub fn recycle(path: &Path) -> Result<(), String> {
+        let bin = std::env::temp_dir().join("nexcore-bin").join(hex(&random(6)));
+        std::fs::create_dir_all(&bin).map_err(|e| e.to_string())?;
+        std::fs::rename(path, bin.join(path.file_name().unwrap_or_default())).map_err(|e| e.to_string())
+    }
     pub fn network() -> Option<(u64, u64)> {
         let mut sum = (0, 0);
         for line in std::fs::read_to_string("/proc/net/dev").ok()?.lines().skip(2) {
@@ -246,6 +266,7 @@ mod imp {
     use windows_sys::Win32::Foundation::*;
     use windows_sys::Win32::NetworkManagement::IpHelper::*;
     use windows_sys::Win32::Storage::FileSystem::*;
+    use windows_sys::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED};
     use windows_sys::Win32::System::DataExchange::*;
     use windows_sys::Win32::System::Diagnostics::ToolHelp::*;
     use windows_sys::Win32::System::LibraryLoader::*;
@@ -258,7 +279,9 @@ mod imp {
     use windows_sys::Win32::System::SystemInformation::*;
     use windows_sys::Win32::System::Threading::*;
     use windows_sys::Win32::System::IO::OVERLAPPED;
+    use windows_sys::Win32::System::Diagnostics::Debug::{SetThreadErrorMode, SEM_FAILCRITICALERRORS};
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::keybd_event;
+    use windows_sys::Win32::UI::Shell::*;
     use windows_sys::Win32::UI::WindowsAndMessaging::PostMessageW;
 
     fn wide(text: &str) -> Vec<u16> {
@@ -429,6 +452,85 @@ mod imp {
         let path = wide(&path.to_string_lossy());
         let (mut free, mut total) = (0, 0);
         unsafe { (GetDiskFreeSpaceExW(path.as_ptr(), &mut free, &mut total, null_mut()) != 0).then_some((free, total)) }
+    }
+    pub fn drives() -> J {
+        let mut found = vec![];
+        // An empty card reader must not open a window that asks for a card.
+        unsafe { SetThreadErrorMode(SEM_FAILCRITICALERRORS, null_mut()) };
+        let all = unsafe { GetLogicalDrives() };
+        for i in 0..26u8 {
+            if all & (1 << i) == 0 {
+                continue;
+            }
+            let path = format!("{}:\\", (b'A' + i) as char);
+            let root = wide(&path);
+            let kind = match unsafe { GetDriveTypeW(root.as_ptr()) } {
+                2 => "removable",
+                3 => "fixed",
+                4 => "network",
+                5 => "disc",
+                6 => "ram",
+                _ => continue,
+            };
+            let Some((free, total)) = disk(Path::new(&path)) else { continue };
+            let mut name = [0u16; 256];
+            unsafe { GetVolumeInformationW(root.as_ptr(), name.as_mut_ptr(), 256, null_mut(), null_mut(), null_mut(), null_mut(), 0) };
+            found.push(json!({"path": path, "name": narrow(&name), "kind": kind, "free": free, "total": total}));
+        }
+        json!(found)
+    }
+    /// Puts `new` in the place of `old`, which keeps its rights and dates.
+    pub fn exchange(new: &Path, old: &Path) -> std::io::Result<()> {
+        let (to, from) = (wide(&old.to_string_lossy()), wide(&new.to_string_lossy()));
+        // 2 | 4: rights that can't be carried over are no reason to fail.
+        if unsafe { ReplaceFileW(to.as_ptr(), from.as_ptr(), null(), 2 | 4, null(), null()) } != 0 {
+            return Ok(());
+        }
+        std::fs::rename(new, old)
+    }
+    /// Like a double click on it.
+    pub fn open_with_default(path: &Path) -> Result<(), String> {
+        let path = wide(&path.to_string_lossy());
+        // On a thread of its own, because some programs are started through COM.
+        let code = std::thread::spawn(move || unsafe {
+            CoInitializeEx(null(), COINIT_APARTMENTTHREADED as u32);
+            let code = ShellExecuteW(null_mut(), null(), path.as_ptr(), null(), null(), 1) as usize;
+            CoUninitialize();
+            code
+        }).join().unwrap_or(0);
+        match code {
+            33.. => Ok(()),
+            31 => Err("Windows has no program for this kind of file.".into()),
+            _ => Err(format!("Windows did not open it (code {code}).")),
+        }
+    }
+    /// The Recycle Bin is only for drives of the laptop, and a file larger than
+    /// the bin would be deleted for good without a word.
+    pub fn bin_takes(path: &Path, size: u64) -> bool {
+        let text = path.to_string_lossy();
+        let Some(root) = text.get(..3).filter(|r| r.ends_with(":\\")) else { return false };
+        let total = disk(Path::new(root)).map_or(0, |d| d.1);
+        const GB40: u64 = 40 << 30;
+        let bin = total.min(GB40) / 10 + total.saturating_sub(GB40) / 20;
+        let fixed = unsafe { GetDriveTypeW(wide(root).as_ptr()) } == 3;
+        fixed && size < bin && text.encode_utf16().count() < 259
+    }
+    pub fn recycle(path: &Path) -> Result<(), String> {
+        // The list of names ends with an empty one.
+        let names: Vec<u16> = path.as_os_str().to_string_lossy().encode_utf16().chain([0, 0]).collect();
+        let mut what: SHFILEOPSTRUCTW = unsafe { zeroed() };
+        what.wFunc = FO_DELETE;
+        what.pFrom = names.as_ptr();
+        what.fFlags = (FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_SILENT | FOF_NOERRORUI) as u16;
+        let code = unsafe { SHFileOperationW(&mut what) };
+        if code != 0 || what.fAnyOperationsAborted != 0 || path.symlink_metadata().is_ok() {
+            return Err(match code {
+                0x78 | 5 => "Windows does not allow it.".into(),
+                0x20 | 0 => "a program has it open.".into(),
+                _ => format!("Windows says code {code:#x}."),
+            });
+        }
+        Ok(())
     }
     pub fn network() -> Option<(u64, u64)> {
         unsafe {

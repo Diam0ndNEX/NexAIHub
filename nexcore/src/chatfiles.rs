@@ -132,7 +132,7 @@ pub fn real(path: &Path) -> PathBuf {
     }
     found
 }
-fn modified(info: &fs::Metadata) -> f64 {
+pub fn modified(info: &fs::Metadata) -> f64 {
     info.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0.0, |d| d.as_secs_f64())
 }
 
@@ -345,6 +345,9 @@ fn sheets(zip: &mut zip::ZipArchive<fs::File>) -> Option<String> {
     Some(out.join("\n"))
 }
 /// The old Windows letters; None for bytes that have no meaning there.
+pub fn read_all_1252(data: &[u8]) -> Option<String> {
+    windows_1252(data)
+}
 fn windows_1252(data: &[u8]) -> Option<String> {
     const HIGH: &str = "€\u{0}‚ƒ„…†‡ˆ‰Š‹Œ\u{0}Ž\u{0}\u{0}‘’“”•–—˜™š›œ\u{0}žŸ";
     let high: Vec<char> = HIGH.chars().collect();
@@ -405,6 +408,12 @@ fn matches(pattern: &str, name: &str) -> bool {
         }
     }
     true
+}
+/// By its name or place: may hold passwords or keys.
+pub fn looks_secret(path: &Path) -> bool {
+    let parts: Vec<String> = path.components().map(|c| c.as_os_str().to_string_lossy().to_lowercase()).collect();
+    parts.iter().any(|p| SECRET_FOLDERS.contains(&p.as_str()))
+        || parts.last().is_some_and(|name| SECRET_NAMES.iter().any(|pattern| matches(pattern, name)))
 }
 pub fn user_folder() -> PathBuf {
     std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).map(PathBuf::from).unwrap_or_default()
@@ -473,9 +482,7 @@ impl LaptopFolders {
         if self.own.iter().any(|own| real.starts_with(own)) {
             return true;
         }
-        let parts: Vec<String> = real.components().map(|c| c.as_os_str().to_string_lossy().to_lowercase()).collect();
-        parts.iter().any(|p| SECRET_FOLDERS.contains(&p.as_str()))
-            || parts.last().is_some_and(|name| SECRET_NAMES.iter().any(|pattern| matches(pattern, name)))
+        looks_secret(real)
     }
     pub fn locate(&self, folder: &str, raw: &str) -> Res<PathBuf> {
         let paths = self.paths();

@@ -38,6 +38,8 @@ pub enum Out {
     Text(String),
     File(PathBuf, &'static str),
     Page(&'static str),
+    /// A JPEG, and what it shows as JSON in the header X-Frame.
+    Picture(String, Vec<u8>),
     Stream(Stream),
 }
 pub fn ok(v: J) -> Reply {
@@ -338,6 +340,7 @@ fn write_reply(to: &mut TcpStream, reply: Reply, req: &Req, close: bool) -> io::
             const SAFE: &str = "Cache-Control: no-cache\r\nX-Content-Type-Options: nosniff\r\nX-Frame-Options: DENY\r\nReferrer-Policy: no-referrer\r\nContent-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; img-src data:; base-uri 'none'; form-action 'none'\r\n";
             write_whole(to, 200, "text/html; charset=utf-8", SAFE, html.as_bytes(), req.gzip, close, req.head).map(|_| false)
         }
+        Ok(Out::Picture(about, jpeg)) => write_whole(to, 200, "image/jpeg", &format!("Cache-Control: no-store\r\nX-Frame: {about}\r\n"), &jpeg, false, close, req.head).map(|_| false),
         Err(e) => {
             let mut body = json!({"error": e.code, "message": e.message});
             for (k, v) in e.extra.as_object().into_iter().flatten() {

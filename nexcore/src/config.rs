@@ -72,7 +72,7 @@ fn defaults() -> J {
         "watchdog_ram_alert_mb": 1024, "watchdog_gpu_alert_c": 87,
         "watchdog_disk_alert_gb": 10, "stack_services": [],
         "updates_check_daily": true, "basalt_repo": "jesdga95/basalt",
-        "nexcore_repo": "Diam0ndNEX/NexCore", "download_folders": [],
+        "nexcore_repo": "Diam0ndNEX/NexCore", "download_folders": [], "project_folders": [],
         "speedtest_daily": false, "speedtest_daily_at": "09:30"
     })
 }

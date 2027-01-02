@@ -9,14 +9,17 @@ use crate::config::{exe, Cfg, Places};
 use crate::control::Control;
 use crate::engine::Engine;
 use crate::events::{Hub, Ntfy, Watcher};
+use crate::files::{Files, Trouble};
 use crate::guard;
 use crate::http::{bad, err, ok, ApiError, App, Out, Reply, Req, Send};
 use crate::insights::{checkup, Facts, Timeline, Usage};
 use crate::jobs::{sse, Jobs};
 use crate::laptop::{self, Addresses, KeepAwake, Processes};
 use crate::os;
+use crate::projects::Projects;
 use crate::sampler::{Sampler, EVERY_S};
 use crate::scheduler::Scheduler;
+use crate::screen::{Screen, Wish};
 use crate::security::{Brake, Pin, PinAnswer, Store};
 use crate::services::{load_list, Problem, Services};
 use crate::shell::{self, Refused};
@@ -60,6 +63,9 @@ pub struct Bridge {
     settings: SharedSettings,
     files: PathBuf,
     folders: LaptopFolders,
+    all_files: Files,
+    projects: Projects,
+    screen: Arc<Screen>,
     python: Arc<ScriptPython>,
     jobs: Arc<Jobs>,
     store: Store,
@@ -112,6 +118,14 @@ fn refused(what: &str, r: Refused) -> ApiError {
 fn missing(what: &str) -> ApiError {
     err(404, "not_found", format!("no such {what}"))
 }
+fn trouble(t: Trouble) -> ApiError {
+    let status = match t.0 {
+        "not_found" => 404,
+        "changed" | "exists" | "encoding" => 409,
+        _ => 400,
+    };
+    err(status, t.0, t.1)
+}
 fn file_problem(text: String) -> ApiError {
     err(400, "file", text)
 }
@@ -138,6 +152,9 @@ impl Bridge {
             chats: Chats::new(data.join("chats"), files.clone()),
             settings: SharedSettings::new(&data.join("app-settings.json")),
             folders: LaptopFolders::new(cfg.clone(), &[&data, &places.home]),
+            all_files: Files::new(&[&data, &places.cfg_dir.join("config.json")]),
+            projects: Projects::new(cfg.clone()),
+            screen: Arc::new(Screen::new(options.fake)),
             python: Arc::new(ScriptPython::new(data.join("chat-python"), options.fake)),
             jobs: Arc::new(Jobs::new(engine.clone())),
             store: Store::new(&data)?,
@@ -594,6 +611,55 @@ impl Bridge {
             _ => Err(missing("endpoint")),
         }
     }
+    fn files_route(&self, req: &mut Req, rest: &[&str]) -> Reply {
+        let files = &self.all_files;
+        let path = req.text("path").to_string();
+        match (req.method.as_str(), rest) {
+            ("GET", ["places"]) => ok(files.places()),
+            ("GET", ["list"]) => files.list(&path).map_err(trouble).and_then(ok),
+            ("GET", ["info"]) => files.info(&path).map_err(trouble).and_then(ok),
+            ("GET", ["content"]) => Self::file(files.file(&path).map_err(trouble)?),
+            ("GET", ["text"]) => files.text(&path).map_err(trouble).and_then(ok),
+            ("PUT", ["text"]) => files.write_text(&req.json()?).map_err(trouble).and_then(ok),
+            ("POST", ["make"]) => files.make(&req.json()?).map_err(trouble).and_then(|v| Ok(Out::Json(201, v))),
+            ("POST", ["rename"]) => files.rename(&req.json()?).map_err(trouble).and_then(ok),
+            ("POST", ["open"]) => files.open(&txt(&req.json()?, "path")).map_err(trouble).and_then(ok),
+            ("POST", ["upload"]) => {
+                let (name, length) = (req.text("name").to_string(), req.length);
+                let mut body = req.body().map_err(|e| file_problem(e.to_string()))?;
+                files.receive(&path, &name, &mut body, length).map_err(trouble).and_then(|v| Ok(Out::Json(201, v)))
+            }
+            ("POST", ["work"]) => files.start(&req.json()?).map_err(trouble).and_then(|v| Ok(Out::Json(202, v))),
+            (method, ["work", id, more @ ..]) => {
+                let work = files.work(id).ok_or_else(|| missing("work"))?;
+                match (method, more) {
+                    ("GET", []) => ok(work.public()),
+                    ("POST", ["cancel"]) => {
+                        work.cancel();
+                        ok(json!({"ok": true}))
+                    }
+                    _ => Err(missing("endpoint")),
+                }
+            }
+            _ => Err(missing("endpoint")),
+        }
+    }
+    fn projects_route(&self, req: &mut Req, rest: &[&str]) -> Reply {
+        let all = &self.projects;
+        let method = req.method.clone();
+        match (method.as_str(), rest) {
+            ("GET", []) => ok(all.list(req.text("fresh") == "1")),
+            ("POST" | "DELETE", ["folders"]) => all.folder(&txt(&req.json()?, "path"), method == "POST").map_err(trouble).and_then(ok),
+            ("GET", [id]) => all.one(id).map_err(trouble).and_then(ok),
+            ("POST", [id]) => all.act(id, &req.json()?).map_err(trouble).and_then(ok),
+            ("GET", [id, "diff"]) => all.diff(id, req.text("file"), req.text("commit")).map_err(trouble).and_then(ok),
+            ("GET", [id, "builds"]) => all.builds(id).map_err(trouble).and_then(ok),
+            ("POST", [id, "builds"]) => all.build_act(id, &req.json()?).map_err(trouble).and_then(ok),
+            ("GET", [id, "builds", build]) => all.build(id, build).map_err(trouble).and_then(ok),
+            ("GET", [id, "builds", build, "log"]) => all.build_log(id, build).map_err(trouble).and_then(ok),
+            _ => Err(missing("endpoint")),
+        }
+    }
     fn terminal_command(&self, body: &J) -> Result<String, ApiError> {
         self.need_terminal()?;
         let line = txt(body, "command");
@@ -1009,6 +1075,33 @@ impl Bridge {
             }
 
             (_, ["terminals", more @ ..]) => self.terminal_route(req, more),
+            // All three can do what the terminal can, so they need the same switch.
+            (_, ["files", more @ ..]) => {
+                self.need_terminal()?;
+                self.files_route(req, more)
+            }
+            (_, ["projects", more @ ..]) => {
+                self.need_terminal()?;
+                self.projects_route(req, more)
+            }
+            ("GET", ["screen"]) => {
+                self.need_terminal()?;
+                ok(self.screen.public())
+            }
+            ("GET", ["screen", "frame"]) => {
+                self.need_terminal()?;
+                let part: Vec<f64> = req.text("part").split(',').filter_map(|n| n.parse().ok()).filter(|n: &f64| n.is_finite()).collect();
+                let wish = Wish {
+                    screen: req.number("screen", 0, 0, 99) as usize, width: req.number("width", 1280, 200, 3840) as usize, quality: req.number("quality", 55, 10, 95) as u8,
+                    part: part.try_into().unwrap_or([0.0, 0.0, 1.0, 1.0]), seen: req.text("seen").into(),
+                };
+                let p = self.screen.next(&wish).map_err(|e| err(502, "screen", e))?;
+                Ok(Out::Picture(p.about.to_string(), p.jpeg))
+            }
+            ("POST", ["screen", "input"]) => {
+                self.need_terminal()?;
+                self.screen.input(&req.json()?).map_err(|e| err(409, "screen", e)).and_then(ok)
+            }
 
             // the laptop
             ("GET", ["power"]) => ok(json!({"system_uptime_s": os::uptime(), "supported": os::WINDOWS, "actions": ["sleep", "restart", "shutdown"], "sleep_note": laptop::sleep_note(), "pending": laptop::pending(), "longest_delay_s": laptop::LONGEST_S})),
@@ -1144,7 +1237,7 @@ impl Bridge {
                 self.timeline.add("security", &format!("Added a device: {name}"), "warn");
                 Ok(Out::Json(201, json!({"token": fresh, "name": self.cfg.get("device_name")})))
             }
-            (_, ["models" | "files" | "git" | "conversations" | "agent" | "server", ..]) => Err(err(404, "not_found", format!("no such endpoint: {method} {path} (removed in M19)"))),
+            (_, ["models" | "git" | "conversations" | "agent" | "server", ..]) => Err(err(404, "not_found", format!("no such endpoint: {method} {path} (removed in M19)"))),
             _ => Err(err(404, "not_found", format!("no such endpoint: {method} {path}"))),
         }
     }
