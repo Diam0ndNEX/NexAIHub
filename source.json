@@ -16,12 +16,21 @@
       "iconURL": "https://raw.githubusercontent.com/Diam0ndNEX/NexAIHub/source/icon.png",
       "tintColor": "#3B82F6",
       "category": "utilities",
-      "version": "5.4.0",
-      "versionDate": "2027-01-02T09:28:04Z",
-      "versionDescription": "- New: Days. How many hours the laptop was on, electricity and what it cost, the\n  hottest moment, what the model wrote and how much internet it used, for every day\n  up to a year, also as a table.\n- New: folder backups. Choose folders, and the laptop zips them every day or week and\n  keeps the last few. Only zips made here are ever removed again.\n- New: take back. What you moved or renamed from the phone goes back where it was, and\n  each text you save keeps its older versions (not files that may hold passwords).\n- New: apps and windows. Start any program of the Start menu, see which…",
-      "downloadURL": "https://github.com/Diam0ndNEX/NexAIHub/releases/download/build-216/NexAIHub.ipa",
-      "size": 5978524,
+      "version": "5.5.0",
+      "versionDate": "2027-01-02T12:39:04Z",
+      "versionDescription": "- New: at home it works without Tailscale. On the same Wi-Fi the app goes straight to\n  the laptop, encrypted, also when Tailscale is off on the laptop or another VPN is on\n  on your iPhone or iPad. The app learns the way the first time it is connected.\n- It finds the laptop again when it gets a new address in your Wi-Fi.\n- New: Tailscale on the laptop is opened by itself and kept on, so you don't have to\n  open it there first. If it is off, turn it on from the phone: Settings > Connection.\n- Windows asks once whether your phone may connect at home: click Yes on the laptop.\n  Only devices on…",
+      "downloadURL": "https://github.com/Diam0ndNEX/NexAIHub/releases/download/build-220/NexAIHub.ipa",
+      "size": 6016675,
       "versions": [
+        {
+          "version": "5.5.0",
+          "buildVersion": "220",
+          "date": "2027-01-02T12:39:04Z",
+          "localizedDescription": "- New: at home it works without Tailscale. On the same Wi-Fi the app goes straight to\n  the laptop, encrypted, also when Tailscale is off on the laptop or another VPN is on\n  on your iPhone or iPad. The app learns the way the first time it is connected.\n- It finds the laptop again when it gets a new address in your Wi-Fi.\n- New: Tailscale on the laptop is opened by itself and kept on, so you don't have to\n  open it there first. If it is off, turn it on from the phone: Settings > Connection.\n- Windows asks once whether your phone may connect at home: click Yes on the laptop.\n  Only devices on…",
+          "downloadURL": "https://github.com/Diam0ndNEX/NexAIHub/releases/download/build-220/NexAIHub.ipa",
+          "size": 6016675,
+          "minOSVersion": "18.0"
+        },
         {
           "version": "5.4.0",
           "buildVersion": "216",
