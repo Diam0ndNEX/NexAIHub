@@ -457,6 +457,35 @@ final class LiveBridgeTests: XCTestCase {
         XCTAssertTrue(canvas.canBecomeFirstResponder)
     }
 
+    /// The whole page, as it is opened by hand: it has to ask, connect, and
+    /// really show the picture.
+    func testLaptopScreenIsVisible() async throws {
+        UserDefaults.standard.set(true, forKey: "screen.helpSeen")
+        let sizes: [(String, CGSize)] = [("screen-live", CGSize(width: 402, height: 874)),
+                                         ("screen-live-wide", CGSize(width: 1210, height: 834))]
+        for (name, size) in sizes {
+            let screen = ScreenStore()
+            let image = try await draw(AnyView(LaptopScreenView(store: screen)), named: name, size: size, dark: true,
+                                       router: AppRouter()) { screen.whole != nil }
+            XCTAssertNil(screen.problem)
+            // The pretended desktop is blue, and nothing else on this page is.
+            let blue = try share(of: image) { $0.b > 70 && Int($0.b) > Int($0.r) + 25 }
+            XCTAssertGreaterThan(blue, 0.08, "the picture can't be seen")
+        }
+    }
+
+    private func share(of image: UIImage, where fits: ((r: UInt8, g: UInt8, b: UInt8)) -> Bool) throws -> Double {
+        let picture = try XCTUnwrap(image.cgImage)
+        let width = 200, height = 200
+        var points = [UInt8](repeating: 0, count: width * height * 4)
+        let context = try XCTUnwrap(CGContext(
+            data: &points, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        context.draw(picture, in: CGRect(x: 0, y: 0, width: width, height: height))
+        let hits = stride(from: 0, to: points.count, by: 4).filter { fits((points[$0], points[$0 + 1], points[$0 + 2])) }
+        return Double(hits.count) / Double(width * height)
+    }
+
     /// 5.2: a project with a change, from the phone into a commit.
     func testProjects() async throws {
         let home = try await client.diskPlaces().places.first { $0.name == "Home" }?.path ?? ""
@@ -762,7 +791,7 @@ final class LiveBridgeTests: XCTestCase {
 
     @discardableResult
     private func draw(_ view: AnyView, named name: String, size: CGSize, dark: Bool,
-                      router: AppRouter) async throws -> UIImage {
+                      router: AppRouter, until ready: (() -> Bool)? = nil) async throws -> UIImage {
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.first as? UIWindowScene)
         let window = UIWindow(windowScene: scene)
         window.frame = CGRect(origin: .zero, size: size)
@@ -773,6 +802,7 @@ final class LiveBridgeTests: XCTestCase {
             .environment(\.horizontalSizeClass, size.width > 700 ? .regular : .compact))
         window.rootViewController = host
         window.makeKeyAndVisible()
+        if let ready { try await wait(name, seconds: 40, until: ready) }
         try await Task.sleep(nanoseconds: 1_200_000_000)
         window.layoutIfNeeded()
         let image = UIGraphicsImageRenderer(size: size).image { _ in

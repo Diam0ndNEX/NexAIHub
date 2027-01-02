@@ -531,6 +531,15 @@ fn copy_tree(w: &Work, from: &Path, to: &Path) -> Res<Vec<String>> {
     }
     Ok(left)
 }
+fn large(bytes: u64) -> String {
+    let b = bytes as f64;
+    match bytes {
+        0..=999 => format!("{bytes} bytes"),
+        1_000..=999_999 => format!("{:.0} KB", b / 1e3),
+        1_000_000..=999_999_999 => format!("{:.0} MB", b / 1e6),
+        _ => format!("{:.1} GB", b / 1e9),
+    }
+}
 fn many(n: usize, what: &str) -> String {
     if n == 1 { format!("1 {what}") } else { format!("{n} {what}s") }
 }
@@ -769,7 +778,7 @@ fn sizes(w: &Work, root: &Path) -> Res<String> {
         let at = p.results.partition_point(|r| r["size"].as_u64() >= Some(size));
         p.results.insert(at, json!({"name": name_of(&item), "path": shown(&item), "size": size, "files": files, "folder": is_folder(&item)}));
     }
-    Ok(format!("{:.1} GB in {} files.", sum as f64 / 1e9, w.state.lck().files))
+    Ok(format!("{} in {}.", large(sum), many(w.state.lck().files as usize, "file")))
 }
 
 // ----------------------------------------------------------------- letters
@@ -914,6 +923,7 @@ mod tests {
         let r = g.run(json!({"action": "search", "paths": [g.p("")], "text": "äpfel", "inside": true}));
         assert_eq!(r["results"][0]["hit"], json!({"line": 2, "text": "zwei Äpfel"}), "{r}");
         let r = g.run(json!({"action": "sizes", "paths": [g.p("a")]}));
+        assert_eq!(txt(&r, "message"), "5 KB in 2 files.");
         assert_eq!((txt(&r["results"][0], "name"), r["results"][0]["size"].as_u64(), txt(&r["largest"][0], "name")), ("b".into(), Some(5000), "two.bin".into()), "{r}");
     }
     #[test]
