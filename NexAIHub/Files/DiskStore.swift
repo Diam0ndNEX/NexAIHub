@@ -27,6 +27,8 @@ final class DiskStore: ObservableObject {
     @Published private(set) var recent: [String] { didSet { defaults.set(recent, forKey: "disk.recent") } }
 
     var onDone: ((String, Bool) -> Void)?
+    /// After moving or renaming: what was done, and the step that undoes it.
+    var onMoved: ((String, String) -> Void)?
     private let connection: ConnectionManager
     private let defaults: UserDefaults
     private var unlocked = Date.distantPast
@@ -97,6 +99,11 @@ final class DiskStore: ObservableObject {
         if let index = favourites.firstIndex(of: path) { favourites[index] = new.path }
         recent.removeAll { $0 == path }
         changed()
+        if let step = await newestStep() { onMoved?("It is called \(name) now", step) }
+    }
+
+    private func newestStep() async -> String? {
+        (try? await connection.client?.undoSteps())?.first?.id
     }
 
     func upload(_ files: [(url: URL, name: String)], to folder: String) async throws {
@@ -139,6 +146,8 @@ final class DiskStore: ObservableObject {
         changed()
         if work.working {
             onDone?("\(work.title): the connection was lost, so look whether it is complete.", true)
+        } else if first.action == "move", work.state == "done", let step = await newestStep() {
+            onMoved?(work.message, step)
         } else {
             onDone?(work.message, work.state == "failed")
         }

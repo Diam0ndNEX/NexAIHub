@@ -2,26 +2,26 @@ import Foundation
 import Combine
 
 enum AppTab: String, CaseIterable, Identifiable {
-    case home, control, monitor, run, chat
+    case now, chat, model, laptop, search
     var id: String { rawValue }
 
     var title: String {
         switch self {
-        case .home: "Home"
-        case .control: "Control"
-        case .monitor: "Monitor"
-        case .run: "Run"
+        case .now: "Now"
         case .chat: "Chat"
+        case .model: "Model"
+        case .laptop: "Laptop"
+        case .search: "Search"
         }
     }
 
     var systemImage: String {
         switch self {
-        case .home: "circle.hexagongrid"
-        case .control: "switch.2"
-        case .monitor: "waveform.path.ecg"
-        case .run: "terminal"
-        case .chat: "bubble.left.and.text.bubble.right"
+        case .now: "waveform.path.ecg"
+        case .chat: "bubble.left"
+        case .model: "cube"
+        case .laptop: "laptopcomputer"
+        case .search: "magnifyingglass"
         }
     }
 }
@@ -62,12 +62,12 @@ enum SettingsPage: String, Hashable, CaseIterable, Identifiable {
 /// Navigation state of one window.
 @MainActor
 final class AppRouter: ObservableObject {
-    @Published var tab: AppTab = .home
+    @Published var tab: AppTab = .now
+    /// What is open in the Laptop tab.
+    @Published var laptopPath: [LaptopPage] = []
     @Published var showSettings = false
     @Published var settingsPath: [SettingsPage] = []
     @Published var showPalette = false
-    /// A service whose page Control should open.
-    @Published var openServiceID: String?
     @Published var showSpeedTest = false
     @Published var showProcesses = false
     @Published var showCheckup = false
@@ -90,8 +90,15 @@ final class AppRouter: ObservableObject {
     }
 
     func openService(_ id: String) {
-        tab = .control
-        openServiceID = id
+        tab = .laptop
+        laptopPath = [.services, .service(id)]
+    }
+
+    /// The terminals; `draft` is text for the input line.
+    func openTerminal(_ draft: String = "") {
+        tab = .laptop
+        laptopPath = [.run]
+        terminalDraft = draft
     }
 }
 

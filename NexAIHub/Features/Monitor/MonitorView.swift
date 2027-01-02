@@ -65,7 +65,8 @@ enum StatsChartSeries: String, CaseIterable, Identifiable {
     }
 }
 
-struct MonitorView: View {
+/// Every number of the laptop as a meter and a graph.
+struct MonitorPage: View {
     @EnvironmentObject private var connection: ConnectionManager
     @EnvironmentObject private var system: SystemMonitor
     @EnvironmentObject private var speed: ModelSpeedStore
@@ -74,7 +75,7 @@ struct MonitorView: View {
     @State private var series: StatsChartSeries = .gpuLoad
 
     var body: some View {
-        NavigationStack {
+        Group {
             Page {
                 if connection.linkState.isConnected {
                     MetersCard(show: { series = $0 })
@@ -92,11 +93,10 @@ struct MonitorView: View {
                         Button("Checkup") { router.showCheckup = true }
                     }
                     .buttonStyle(.nexSecondary)
-                    InsideCard()
                 }
             }
-            .navigationTitle("Monitor")
-            .modifier(RootToolbar())
+            .navigationTitle("Graphs")
+            .navigationBarTitleDisplayMode(.inline)
             .refreshable {
                 await system.refresh()
                 await laptop.refreshUsage()
@@ -111,32 +111,6 @@ struct MonitorView: View {
             system.removeConsumer()
             speed.removeConsumer()
         }
-    }
-}
-
-/// The way to battery, crashes, programs and the rest.
-private struct InsideCard: View {
-    @EnvironmentObject private var router: AppRouter
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            CardHeader(title: "Inside the laptop").padding(.bottom, Spacing.xs)
-            ForEach(InsidePage.allCases) { page in
-                Button { router.inside = InsideStart(page: page) } label: {
-                    HStack(spacing: Spacing.sm) {
-                        IconTile(icon: page.icon, tint: page.tint, size: 30)
-                        Text(page.title)
-                        Spacer()
-                        Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
-                    }
-                    .frame(minHeight: 44)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                if page != InsidePage.allCases.last { Divider() }
-            }
-        }
-        .nexCard()
     }
 }
 

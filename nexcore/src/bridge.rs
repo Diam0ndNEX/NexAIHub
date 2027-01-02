@@ -274,6 +274,7 @@ impl Bridge {
                 });
             }
         });
+        every("weigh", 15.0, 3.0, |_| LIVE.weigh());
         every("deeds", 30.0, 30.0, |b| b.deeds.save());
         every("keeps", 20.0, 60.0, |b| b.keeps.tick());
         every("addresses", 60.0, 0.0, |b| b.addresses.refresh());

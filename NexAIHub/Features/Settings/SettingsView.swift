@@ -323,7 +323,7 @@ private struct LookSettings: View {
             }
             .listRowBackground(Theme.surface)
             Section {
-                NavigationLink("Cards on Home") { HomeCardsEditor() }
+                NavigationLink("What Now shows") { HomeCardsEditor() }
             }
             .listRowBackground(Theme.surface)
         }
@@ -336,12 +336,12 @@ private struct HomeCardsEditor: View {
     var body: some View {
         List {
             Section("Shown, in this order") {
-                ForEach(settings.homeCards) { Text($0.title) }
+                ForEach(settings.homeCards) { if $0 != .tools { Text($0.title) } }
                     .onMove { settings.homeCards.move(fromOffsets: $0, toOffset: $1) }
                     .onDelete { settings.homeCards.remove(atOffsets: $0) }
             }
             .listRowBackground(Theme.surface)
-            let hidden = HomeCard.allCases.filter { !settings.homeCards.contains($0) }
+            let hidden = HomeCard.allCases.filter { $0 != .tools && !settings.homeCards.contains($0) }
             if !hidden.isEmpty {
                 Section("Hidden") {
                     ForEach(hidden) { card in

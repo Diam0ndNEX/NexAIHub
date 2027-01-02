@@ -185,6 +185,8 @@ struct SystemSample: Codable, Hashable, Identifiable {
     var diskIo: DiskActivity?
     /// How long the laptop is on; only in the newest sample.
     var uptimeS: Double?
+    /// 6.0: what the model does; only in the newest sample.
+    var model: ModelLive?
 
     /// Graphics card and processor together.
     var powerW: Double? {

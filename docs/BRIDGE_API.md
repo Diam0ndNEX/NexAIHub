@@ -1010,3 +1010,21 @@ home" exists, which `nexcore up`, `nexcore doctor` or `POST /v1/access/allow` as
   `tailscale` says why not (for example a sign-in is needed).
 
 Config: `home_access` (true), `home_port` (8766), `tailscale_keep` (true).
+
+
+## The model (6.0)
+
+- `GET /v1/engines` -> `{"engines": [{"id", "name", "running", "state", "why", "settings": [{"key",
+  "name", "about", "help", "group", "unit", "kind": "switch|onoff|choice|number|text", "options",
+  "value"}], "model", "changed", "command"}], "models": [...], "presets": {"active", "list"}, "run"}`.
+  The settings come from the start command in services.json (or the script it runs) and from the
+  program's own `--help`. `value: null` = the program's own default.
+- `POST /v1/engines/<id>/apply` `{"values": {"max-context": "65536", "kv": null}, "model"?: path}` ->
+  the run. The new command is saved, the model restarted and asked a test question; when that
+  fails, the old command comes back. `GET /v1/engines/run` and the event `engine` say how it goes.
+- `POST /v1/engines/presets` (save), `DELETE /v1/engines/presets/<id>`, `POST .../<id>/use`.
+- `GET /v1/live` -> `{"asks": [{"id", "who", "since", "tokens", "tps", "state", "can_stop"}], "line",
+  "last", "memory", "gate"}`, also as `model` in `/v1/system` and its stream.
+  `POST /v1/live/<id>/stop` cuts an answer off.
+- Port 8090 (`gate_port`, 0 = off), only on the laptop itself: passes every byte on to the model and
+  counts the pieces of the answer. Nothing of the content is kept.

@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// One look at the whole setup, and one button to bring it up.
-struct HomeView: View {
+/// What the model does right now, what needs you, and what was.
+struct NowView: View {
     @EnvironmentObject private var connection: ConnectionManager
     @EnvironmentObject private var services: ServiceStore
     @EnvironmentObject private var system: SystemMonitor
@@ -11,13 +11,31 @@ struct HomeView: View {
     @EnvironmentObject private var events: EventsStore
     @EnvironmentObject private var settings: SettingsStore
     @EnvironmentObject private var terminal: TerminalStore
+    @EnvironmentObject private var router: AppRouter
+
+    private var model: ServiceInfo? {
+        let candidates = services.services.filter { $0.port == 8080 || $0.id == "basalt" }
+        return candidates.first(where: \.running) ?? candidates.first
+    }
+    private var mood: Glow.Mood {
+        guard connection.linkState.isConnected, let model, model.running else { return .cold }
+        return .warm
+    }
+    /// Something of the start list is off, or being started.
+    private var showsStack: Bool {
+        guard let stack = laptop.stack, !laptop.onlyLooks else { return false }
+        let ids = stack.services.filter(\.included).map(\.id)
+        return stack.running || ids.contains { id in services.services.first { $0.id == id }?.running == false }
+    }
 
     var body: some View {
         NavigationStack {
-            Page {
+            Page(mood: mood) {
                 if connection.linkState.isConnected {
-                    CoreCard()
-                    StackCard()
+                    NowHeader(model: model)
+                    MemoryCard()
+                    facts
+                    if showsStack { StackCard() }
                 } else {
                     OfflineCard()
                 }
@@ -27,19 +45,19 @@ struct HomeView: View {
                     if laptop.onlyLooks {
                         Notice(level: "info", text: "This device may only look. Another of your devices can change that, in Settings > Security.").nexCard()
                     }
-                    UpdatesHomeCard()
                 }
                 ForEach(settings.homeCards) { card in
                     switch card {
-                    case .tools: if connection.linkState.isConnected, !laptop.onlyLooks { ToolsCard() }
-                    case .problems: if connection.linkState.isConnected, !laptop.problems.isEmpty { ProblemsCard() }
-                    case .terminals: if connection.linkState.isConnected { TerminalsCard() }
+                    case .tools: EmptyView()
+                    case .problems: if connection.linkState.isConnected { NeedsYouCard() }
+                    case .terminals: if connection.linkState.isConnected, !laptop.onlyLooks { TerminalsCard() }
                     case .pinned: if connection.linkState.isConnected, !settings.pinnedCommands.isEmpty { PinnedCommandsCard() }
                     case .recent: RecentCard()
                     }
                 }
             }
             .navigationTitle(connection.activeConnection?.name ?? "NexCore")
+            .navigationBarTitleDisplayMode(.inline)
             .modifier(RootToolbar())
             .refreshable {
                 await connection.probe()
@@ -70,6 +88,23 @@ struct HomeView: View {
         }
     }
 
+    /// Each number opens the page about it.
+    private var facts: some View {
+        let s = system.latest
+        func go(_ page: LaptopPage) {
+            router.tab = .laptop
+            router.laptopPath = [page]
+        }
+        return HStack(spacing: Spacing.xs) {
+            Button { go(.monitor) } label: { Fact(value: s?.gpu?.utilPct.map { String(format: "%.0f %%", $0) } ?? "–", name: "Graphics") }
+            Button { go(.monitor) } label: { Fact(value: s?.gpu?.tempC.map { String(format: "%.0f°", $0) } ?? "–", name: "Heat") }
+            Button { go(.inside(.days)) } label: { Fact(value: s?.powerW.map { String(format: "%.0f W", $0) } ?? "–", name: "Power") }
+            Button { go(.inside(.battery)) } label: { Fact(value: s?.battery?.percent.map { String(format: "%.0f %%", $0) } ?? "–", name: s?.battery?.onAc == true ? "Charging" : "Battery") }
+        }
+        .buttonStyle(.plain)
+        .nexCard(padding: 14)
+    }
+
     private var oldBridge: some View {
         VStack(alignment: .leading, spacing: Spacing.sm) {
             CardHeader(title: "Update the laptop side")
@@ -81,203 +116,77 @@ struct HomeView: View {
     }
 }
 
-// MARK: - Core
+// MARK: - Now
 
-/// Three rings around the model: video memory, RAM and GPU load.
-private struct CoreCard: View {
+/// For whom it writes, how fast, and the line of the last two minutes.
+private struct NowHeader: View {
+    let model: ServiceInfo?
     @EnvironmentObject private var services: ServiceStore
     @EnvironmentObject private var system: SystemMonitor
     @EnvironmentObject private var speed: ModelSpeedStore
-    @EnvironmentObject private var router: AppRouter
+    @EnvironmentObject private var laptop: LaptopStore
+    @EnvironmentObject private var toaster: Toaster
+    @EnvironmentObject private var connection: ConnectionManager
 
-    private var model: ServiceInfo? {
-        let candidates = services.services.filter { $0.port == 8080 || $0.id == "basalt" }
-        return candidates.first(where: \.running) ?? candidates.first
-    }
+    private var live: ModelLive? { system.latest?.model }
+    private var ask: ModelLive.Ask? { live?.asks.first { $0.state == "writing" } ?? live?.asks.first }
+    private var state: String { model.map { $0.state ?? ($0.running ? "ready" : "stopped") } ?? "unknown" }
+    /// Programs on the model's own port are not seen one by one, but the
+    /// graphics card tells that it works.
+    private var busy: Bool { state == "ready" && (system.latest?.gpu?.utilPct ?? 0) >= 40 }
 
-    private var state: String {
-        guard let model else { return services.services.isEmpty ? "unknown" : "stopped" }
-        return model.state ?? (model.running ? "ready" : "stopped")
-    }
-
-    private var headline: String {
+    private var title: String {
+        if let ask { return ask.state == "writing" ? "Writing for \(ask.who)" : "Reading for \(ask.who)" }
         switch state {
-        case "ready": "Ready"
-        case "loading", "starting": "Loading"
-        case "crashed": "Crashed"
-        case "stopped": "Off"
-        default: "–"
+        case "ready": return busy ? "Working" : "Ready"
+        case "loading", "starting", "restarting": return "Starting"
+        case "crashed": return "It crashed"
+        case "stopping": return "Stopping"
+        case "stopped": return "Asleep"
+        default: return services.services.isEmpty ? "One moment" : "No model"
         }
     }
-
-    private var caption: String {
-        if ["loading", "starting"].contains(state), let elapsed = model?.stateElapsedS {
-            return "\(Int(elapsed)) s"
-        }
-        if state == "ready", let tps = speed.latest?.tgTps {
-            return String(format: "%.0f tok/s", tps)
-        }
+    private var detail: String {
+        if let tps = ask?.tps { return "\(Int(tps.rounded())) tokens a second" }
+        if let ask { return ask.tokens > 0 ? "\(ask.tokens.formatted()) tokens so far" : "Since \(Format.span(Date().timeIntervalSince1970 - ask.since))" }
+        if ["loading", "starting"].contains(state), let elapsed = model?.stateElapsedS { return "For \(Int(elapsed)) seconds" }
+        if state == "ready", let tps = speed.latest?.tgTps { return "\(Int(tps.rounded())) tokens a second in the last answer" }
+        if state == "stopped" { return "The model takes no memory now" }
         return model.map { Format.shortName($0.name) } ?? ""
     }
-
-    private var rings: [CoreDial.Ring] {
-        let sample = system.latest
-        let gpu = sample?.gpu
-        return [
-            .init(name: "Video memory", short: "VRAM",
-                  value: ratio(gpu?.vramUsedMb, gpu?.vramTotalMb),
-                  text: Format.gigabytes(gpu?.vramUsedMb), strength: 1),
-            .init(name: "RAM", short: "RAM",
-                  value: ratio(sample?.ramUsedMb, sample?.ramTotalMb),
-                  text: "\(Format.gigabytes(sample?.ramAvailableMb)) free", strength: 0.7),
-            .init(name: "GPU load", short: "GPU",
-                  value: (gpu?.utilPct ?? 0) / 100,
-                  text: gpu?.tempC.map { String(format: "%.0f °C", $0) } ?? "–", strength: 0.45),
-        ]
-    }
-
-    private func ratio(_ part: Double?, _ whole: Double?) -> Double {
-        guard let part, let whole, whole > 0 else { return 0 }
-        return part / whole
+    /// The model's own line; before it has one, the load of the graphics card.
+    private var line: (values: [Double], top: Double?) {
+        if let own = live?.line, own.contains(where: { $0 > 0 }) { return (own, nil) }
+        return (system.history.suffix(60).map { $0.gpu?.utilPct ?? 0 }, 100)
     }
 
     var body: some View {
-        Button { router.tab = .monitor } label: {
-            VStack(spacing: Spacing.lg) {
-                CoreDial(rings: rings, headline: headline, caption: caption, state: state)
-                    .frame(maxWidth: 260)
-                    .padding(.top, Spacing.xs)
-                HStack(alignment: .top) {
-                    ForEach(rings) { ring in
-                        VStack(spacing: 4) {
-                            HStack(spacing: 5) {
-                                Circle().fill(Theme.accent.opacity(ring.strength))
-                                    .frame(width: 7, height: 7)
-                                Text(ring.short).foregroundStyle(.secondary)
-                            }
-                            .font(.caption)
-                            Text(ring.text)
-                                .font(.subheadline.weight(.semibold))
-                                .monospacedDigit()
-                                .lineLimit(1)
-                                .minimumScaleFactor(0.7)
-                        }
-                        .frame(maxWidth: .infinity)
-                    }
-                }
-                if let sample = system.latest { NumbersStrip(sample: sample) }
-                if let name = model?.details?.model, state == "ready" {
-                    Text(name)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(title).font(NexFont.hero).lineLimit(1).minimumScaleFactor(0.6).contentTransition(.opacity)
+                Spacer(minLength: Spacing.xs)
+                if let ask, ask.canStop, !laptop.onlyLooks {
+                    Button("Stop") { stop(ask) }.buttonStyle(.nexRow)
                 }
             }
-            .frame(maxWidth: .infinity)
-            .nexCard()
-        }
-        .buttonStyle(.plain)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Model \(headline) \(caption). "
-            + rings.map { "\($0.name) \($0.text)" }.joined(separator: ", "))
-        .accessibilityHint("Opens Monitor")
-    }
-}
-
-/// The other numbers of the laptop, each only when it is known.
-private struct NumbersStrip: View {
-    let sample: SystemSample
-
-    private struct Number: Identifiable {
-        var id: String
-        var icon: String
-        var text: String
-        var tint: Color = .secondary
-    }
-
-    private var numbers: [Number] {
-        var all: [Number] = []
-        if let battery = sample.battery, let percent = battery.percent {
-            let low = percent < 20 && battery.onAc != true
-            all.append(Number(id: "Battery", icon: battery.onAc == true ? "battery.100percent.bolt" : low ? "battery.25percent" : "battery.75percent",
-                              text: String(format: "%.0f %%", percent), tint: low ? Theme.danger : .secondary))
-        }
-        if let cpu = sample.cpuPct { all.append(Number(id: "CPU", icon: "cpu", text: String(format: "%.0f %%", cpu))) }
-        if let watts = sample.powerW { all.append(Number(id: "Power", icon: "bolt", text: String(format: "%.0f W", watts))) }
-        if let free = sample.disk?.freeGb {
-            all.append(Number(id: "Free space", icon: "internaldrive", text: String(format: "%.0f GB", free), tint: free < 20 ? Theme.warning : .secondary))
-        }
-        return all
-    }
-
-    var body: some View {
-        if !numbers.isEmpty {
-            HStack(spacing: Spacing.xs) {
-                ForEach(numbers) { number in
-                    Label(number.text, systemImage: number.icon)
-                        .labelStyle(.titleAndIcon)
-                        .foregroundStyle(number.tint)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.7)
-                        .frame(maxWidth: .infinity)
-                        .accessibilityLabel("\(number.id) \(number.text)")
-                }
-            }
-            .font(.caption.weight(.medium))
-            .monospacedDigit()
-            .padding(.vertical, Spacing.xs)
-            .background(Theme.raised.opacity(0.6), in: Capsule())
-        }
-    }
-}
-
-/// Everything that has its own page, one tap away.
-private struct ToolsCard: View {
-    @EnvironmentObject private var router: AppRouter
-
-    private struct Tool: Identifiable {
-        var id: String
-        var icon: String
-        var tint: Color
-        var open: () -> Void
-    }
-
-    private var tools: [Tool] {
-        [
-            Tool(id: "Files", icon: "folder.fill", tint: Theme.blue) { router.showLaptopFiles = true },
-            Tool(id: "Screen", icon: "display", tint: Theme.violet) { router.showScreen = true },
-            Tool(id: "Projects", icon: "arrow.triangle.branch", tint: Theme.teal) { router.showProjects = true },
-            Tool(id: "Terminal", icon: "terminal.fill", tint: Theme.accent) {
-                router.tab = .run
-                router.terminalDraft = ""
-            },
-            Tool(id: "Battery", icon: "battery.75percent", tint: Theme.success) { router.inside = InsideStart(page: .battery) },
-            Tool(id: "Days", icon: "calendar", tint: Theme.blue) { router.inside = InsideStart(page: .days) },
-            Tool(id: "Apps", icon: "macwindow.on.rectangle", tint: Theme.violet) { router.inside = InsideStart(page: .apps) },
-            Tool(id: "Power", icon: "sun.max.fill", tint: Theme.amber) { router.inside = InsideStart(page: .display) },
-            Tool(id: "Backups", icon: "archivebox.fill", tint: Theme.teal) { router.showKeeps = true },
-            Tool(id: "Programs", icon: "square.stack.3d.up.fill", tint: Theme.rose) { router.inside = InsideStart(page: .programs) },
-            Tool(id: "Logs", icon: "doc.text.magnifyingglass", tint: Theme.amber) { router.showLogSearch = true },
-            Tool(id: "Inside", icon: "laptopcomputer", tint: Theme.blue) { router.inside = InsideStart(page: nil) },
-        ]
-    }
-
-    var body: some View {
-        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: Spacing.xs), count: 4), spacing: Spacing.md) {
-            ForEach(tools) { tool in
-                Button(action: tool.open) {
-                    VStack(spacing: 7) {
-                        IconTile(icon: tool.icon, tint: tool.tint, size: 50)
-                        Text(tool.id).font(.caption.weight(.medium)).lineLimit(1).minimumScaleFactor(0.8)
-                    }
-                    .frame(maxWidth: .infinity)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
+            Text(detail).font(.subheadline).foregroundStyle(.secondary).monospacedDigit()
+            LightLine(values: line.values, top: line.top, tint: model?.running == true ? Theme.accent : Theme.other)
+                .frame(height: 92)
+                .padding(.horizontal, -Spacing.md)
+                .padding(.top, 4)
+            if (live?.asks.count ?? 0) > 1 {
+                Text("\((live?.asks.count ?? 1) - 1) more in line").font(.caption).foregroundStyle(.secondary)
             }
         }
-        .nexCard()
+        .accessibilityElement(children: .contain)
+    }
+    private func stop(_ ask: ModelLive.Ask) {
+        Task {
+            do {
+                _ = try await connection.call { try await $0.stopAnswer(ask.id) }
+                toaster.show("Stopped")
+            } catch { toaster.show(error) }
+        }
     }
 }
 
@@ -537,35 +446,44 @@ enum ServiceIcon {
 
 // MARK: - Problems, pinned commands, recent
 
-private struct ProblemsCard: View {
+/// Everything that waits for the owner, in one place.
+private struct NeedsYouCard: View {
     @EnvironmentObject private var laptop: LaptopStore
+    @EnvironmentObject private var chat: ChatStore
     @EnvironmentObject private var router: AppRouter
 
+    /// Chats in which a script waits for a yes.
+    private var waiting: [Conversation] {
+        chat.conversations.filter { $0.messages.last?.steps?.contains { $0.state == "waiting" } == true }
+    }
+
     var body: some View {
-        Button { router.showCheckup = true } label: {
-            VStack(alignment: .leading, spacing: Spacing.sm) {
-                CardHeader(title: "Needs a look") {
-                    Image(systemName: "chevron.right")
-                        .font(.footnote.weight(.semibold))
-                        .foregroundStyle(.tertiary)
+        let updates = laptop.updates?.available ?? []
+        if !laptop.problems.isEmpty || !updates.isEmpty || !waiting.isEmpty || laptop.updates?.job?.running == true {
+            RowGroup(title: "Needs you") {
+                ForEach(waiting) { one in
+                    Button {
+                        router.tab = .chat
+                        router.openChat = one.id
+                    } label: { RowLabel(icon: "hand.raised", title: "A script wants to run", detail: one.title, tint: Theme.accent, chevron: true) }
                 }
-                ForEach(laptop.problems.prefix(3)) { check in
-                    HStack(alignment: .firstTextBaseline, spacing: Spacing.xs) {
-                        StateDot(state: check.level)
-                        Text(check.title)
-                            .font(.subheadline)
-                            .multilineTextAlignment(.leading)
+                ForEach(laptop.problems.prefix(4)) { check in
+                    Button { router.showCheckup = true } label: {
+                        RowLabel(icon: check.level == "bad" ? "exclamationmark.triangle.fill" : "exclamationmark.triangle", title: check.title, chevron: true)
                     }
                 }
-                if laptop.problems.count > 3 {
-                    Text("\(laptop.problems.count - 3) more")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                if laptop.problems.count > 4 {
+                    Button { router.showCheckup = true } label: { RowLabel(title: "\(laptop.problems.count - 4) more", chevron: true) }
+                }
+                if let job = laptop.updates?.job, job.running {
+                    Button { router.openSettings(.update) } label: { RowLabel(icon: "arrow.down.circle", title: "Updating", detail: job.currentStep?.title ?? "", value: "\(Int(job.progress * 100)) %", chevron: true) }
+                } else {
+                    ForEach(updates) { one in
+                        Button { router.openSettings(.update) } label: { RowLabel(icon: "arrow.down.circle", title: "\(one.name) has an update", detail: one.latest ?? "", chevron: true) }
+                    }
                 }
             }
-            .nexCard()
         }
-        .buttonStyle(.plain)
     }
 }
 
@@ -582,8 +500,7 @@ private struct TerminalsCard: View {
                 ForEach(terminal.terminals.prefix(4)) { info in
                     Button {
                         terminal.selectedID = info.id
-                        router.tab = .run
-                        router.terminalDraft = ""
+                        router.openTerminal()
                     } label: {
                         HStack(spacing: Spacing.xs) {
                             TerminalStateIcon(info: info, news: terminal.hasNews(info)).frame(width: 16)

@@ -48,6 +48,7 @@ final class AppStores: ObservableObject {
     let speedTest: SpeedTestStore
     let keepAwake: KeepAwakeStore
     let laptop: LaptopStore
+    let model: ModelStore
     let terminal: TerminalStore
     let chat: ChatStore
     let events: EventsStore
@@ -68,6 +69,7 @@ final class AppStores: ObservableObject {
         speedTest = SpeedTestStore(connectionManager: connection)
         keepAwake = KeepAwakeStore(connectionManager: connection)
         laptop = LaptopStore(connectionManager: connection)
+        model = ModelStore(connectionManager: connection)
         terminal = TerminalStore(connectionManager: connection)
         chat = ChatStore(connectionManager: connection)
         events = EventsStore(connectionManager: connection, settings: settings)
@@ -82,6 +84,9 @@ final class AppStores: ObservableObject {
             laptop.restore(seen)
         }
         disk.onDone = { [toaster] text, failed in toaster.show(text, failed: failed) }
+        disk.onMoved = { [toaster, disk] text, step in
+            toaster.show(text) { Task { do { try await disk.takeBack(step) } catch { toaster.show(error) } } }
+        }
     }
 
     /// Called when the app leaves the screen: keep what is shown, and use
@@ -143,6 +148,7 @@ extension View {
             .environmentObject(stores.speedTest)
             .environmentObject(stores.keepAwake)
             .environmentObject(stores.laptop)
+            .environmentObject(stores.model)
             .environmentObject(stores.terminal)
             .environmentObject(stores.chat)
             .environmentObject(stores.events)

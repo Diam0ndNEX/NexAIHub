@@ -47,17 +47,20 @@ struct QuickActionHandler: ViewModifier {
         for _ in 0..<20 where !connection.linkState.isConnected { try? await Task.sleep(nanoseconds: 300_000_000) }
         switch action {
         case "terminal":
-            router.tab = .run
-            router.terminalDraft = ""
+            router.openTerminal()
             guard await terminal.unlock() else { return }
             do { try await terminal.open() } catch { toaster.show(error) }
         case "start":
-            router.tab = .home
+            router.tab = .now
             do { try await laptop.run("start") } catch { toaster.show(error) }
         case "chat":
             router.tab = .chat
             AskNexRequestStore.shared.submit(prompt: "", sendNow: false)
-        default: router.tab = AppTab(rawValue: action) ?? .home
+        // The entry of the Home Screen menu has kept its old name.
+        case "monitor":
+            router.tab = .laptop
+            router.laptopPath = [.monitor]
+        default: router.tab = AppTab(rawValue: action) ?? .now
         }
     }
 }

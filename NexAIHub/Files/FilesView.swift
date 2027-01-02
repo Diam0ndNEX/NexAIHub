@@ -573,8 +573,7 @@ struct FolderScreen: View {
             guard await terminal.unlock() else { return }
             _ = try await terminal.open(cwd: folder)
             close()
-            router.tab = .run
-            router.terminalDraft = ""
+            router.openTerminal()
         }
     }
 

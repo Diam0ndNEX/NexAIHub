@@ -2,6 +2,8 @@ import SwiftUI
 
 /// Search for anything the app can do. ⌘K on a keyboard.
 struct CommandPalette: View {
+    /// Its own tab, or a sheet (⌘K).
+    var inTab = false
     struct Item: Identifiable {
         var id: String
         var title: String
@@ -45,6 +47,14 @@ struct CommandPalette: View {
                 open { router.openSettings(.update) }
                 Task { try? await laptop.checkForUpdates() }
             },
+            Item(id: "controls", title: "Controls", group: "Laptop", icon: "switch.2",
+                 keywords: "volume mute lock sleep restart shut down power clipboard ring link") { open { go(.controls) } },
+            Item(id: "graphs", title: "Graphs and heat", group: "Laptop", icon: "chart.xyaxis.line",
+                 keywords: "monitor temperature gpu cpu ram history usage") { open { go(.monitor) } },
+            Item(id: "services", title: "All services", group: "Laptop", icon: "server.rack",
+                 keywords: "basalt hermes bridge start stop") { open { go(.services) } },
+            Item(id: "model", title: "Model, presets and its settings", group: "Go to", icon: "cube",
+                 keywords: "basalt llama context vram preset switch") { open { router.tab = .model } },
             Item(id: "speed", title: "Speed test", group: "Laptop", icon: "speedometer",
                  keywords: "benchmark tokens") { open { router.showSpeedTest = true } },
             Item(id: "processes", title: "Processes", group: "Laptop", icon: "list.bullet.rectangle",
@@ -70,16 +80,14 @@ struct CommandPalette: View {
             Item(id: "terminal", title: "Terminal", group: "Go to", icon: "terminal",
                  keywords: "powershell shell") {
                 open {
-                    router.tab = .run
-                    router.terminalDraft = ""
+                    router.openTerminal()
                 }
             },
         ]
         if terminal.enabled == true {
             result.append(Item(id: "newterminal", title: "New terminal", group: "Go to", icon: "plus.rectangle", keywords: "powershell shell console") {
                 open {
-                    router.tab = .run
-                    router.terminalDraft = ""
+                    router.openTerminal()
                 }
                 Task {
                     guard await terminal.unlock() else { return }
@@ -97,8 +105,7 @@ struct CommandPalette: View {
                  keywords: "\(info.cwd) \(info.command ?? "") \(info.shellName)") {
                 open {
                     terminal.selectedID = info.id
-                    router.tab = .run
-                    router.terminalDraft = ""
+                    router.openTerminal()
                 }
             }
         }
@@ -157,8 +164,10 @@ struct CommandPalette: View {
             .navigationTitle("Search")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Close") { dismiss() }
+                if !inTab {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("Close") { dismiss() }
+                    }
                 }
             }
             .confirmationDialog("Run “\(askRun?.name ?? "")”?", isPresented: Binding(
@@ -170,8 +179,14 @@ struct CommandPalette: View {
         .task { if commands.commands.isEmpty { await commands.refresh() } }
     }
 
+    private func go(_ page: LaptopPage) {
+        router.tab = .laptop
+        router.laptopPath = [page]
+    }
+
     /// Two sheets can't swap in one step: close this one first.
     private func open(_ action: @escaping () -> Void) {
+        if inTab { return action() }
         dismiss()
         Task {
             try? await Task.sleep(nanoseconds: 450_000_000)
@@ -180,7 +195,7 @@ struct CommandPalette: View {
     }
 
     private func act(_ done: String? = nil, _ action: @escaping () async throws -> Void) {
-        dismiss()
+        if !inTab { dismiss() }
         Task {
             do {
                 try await action()
@@ -192,7 +207,7 @@ struct CommandPalette: View {
     }
 
     private func run(_ command: CommandInfo) {
-        dismiss()
+        if !inTab { dismiss() }
         Task {
             let ok = await commands.run(id: command.id)
             toaster.show(ok ? "\(command.name) is done" : (commands.error ?? "\(command.name) failed"),

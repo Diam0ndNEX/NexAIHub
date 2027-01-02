@@ -246,6 +246,8 @@ final class LiveBridgeTests: XCTestCase {
         await stores.laptop.refreshAll()
         await stores.services.refresh()
         await stores.commands.refresh()
+        await stores.model.refresh()
+        XCTAssertFalse(stores.model.tooOld)
         XCTAssertEqual(stores.services.services.count, 3, "the screens would be drawn empty")
         XCTAssertNotNil(stores.laptop.stack)
         let router = AppRouter()
@@ -254,10 +256,11 @@ final class LiveBridgeTests: XCTestCase {
             try await wait("reply") { self.stores.chat.activeID == nil }
         }
         let screens: [(String, AnyView)] = [
-            ("home", AnyView(HomeView())), ("control", AnyView(ControlView())),
+            ("now", AnyView(NowView())), ("model", AnyView(ModelView())), ("laptop", AnyView(LaptopView())),
+            ("services", AnyView(NavigationStack { ServicesPage() })), ("controls", AnyView(NavigationStack { ControlsPage() })),
             ("service", AnyView(NavigationStack { ServiceScreen(serviceID: "fake1") })),
             ("log", AnyView(NavigationStack { LogScreen(serviceID: "fake1", serviceName: "Fake") })),
-            ("monitor", AnyView(MonitorView())), ("run", AnyView(RunView())),
+            ("monitor", AnyView(NavigationStack { MonitorPage() })), ("run", AnyView(RunView())),
             ("chat", AnyView(ChatListView())), ("settings", AnyView(SettingsView())),
             ("search", AnyView(CommandPalette())), ("checkup", AnyView(CheckupView())),
             ("laptop-files", AnyView(FilesView())), ("screen", AnyView(LaptopScreenView())),

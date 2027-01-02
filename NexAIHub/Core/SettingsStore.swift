@@ -66,7 +66,7 @@ enum AccentPreset: String, Codable, CaseIterable, Identifiable {
     /// Bright on dark stone, deeper on light stone, so text stays readable.
     var color: Color {
         switch self {
-        case .ember: Color(dark: 0xFF7A3D, light: 0xC2410C)
+        case .ember: Color(dark: 0xFFA270, light: 0xC2410C)
         case .ice: Color(dark: 0x5CC8FF, light: 0x0369A1)
         case .moss: Color(dark: 0x8FD46A, light: 0x3F7A1E)
         case .iris: Color(dark: 0xA99BFF, light: 0x5B45D6)
@@ -80,7 +80,7 @@ enum HomeCard: String, CaseIterable, Identifiable {
     var title: String {
         switch self {
         case .tools: "Tools"
-        case .problems: "Needs a look"
+        case .problems: "Needs you"
         case .terminals: "Terminals"
         case .pinned: "Pinned commands"
         case .recent: "Recently"

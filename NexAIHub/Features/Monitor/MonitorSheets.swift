@@ -63,7 +63,7 @@ struct SpeedTestView: View {
                 Task { await speedTest.run() }
             } label: {
                 if speedTest.isRunning {
-                    ProgressView().tint(Theme.onAccent)
+                    ProgressView().tint(Theme.onButton)
                 } else {
                     Text("Run speed test")
                 }

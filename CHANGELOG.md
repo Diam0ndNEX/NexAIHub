@@ -4,6 +4,22 @@ Plain lines for you as the user — newest version first. This same file
 is bundled into the app: Settings > What's new shows it, and after an
 update the newest entry is shown once on first launch.
 
+## 6.0.0 - 2027-01-02
+
+- A new look and four tabs: Now, Chat, Model and Laptop, with the search beside them.
+  Nothing was taken away; everything you knew is in one of them.
+- Now: what the model is doing, as one line of light, its memory, and everything that
+  waits for you in one list: scripts, problems and updates.
+- New: Model. Switch between presets (Everyday, Fast, Very long, Save power, and your
+  own), use another model file, and see how full the memory is.
+- New: all settings of Basalt and llama.cpp, exactly those your version knows, in plain
+  words and with their real names. Changes are tried at once: if the model does not
+  start or answer, your old settings come back by themselves.
+- New: see how fast an answer is being written while it is written, and stop it. For
+  other programs, use http://127.0.0.1:8090/v1 as their address instead of port 8080.
+- Laptop: what you can do and how it is, on one screen.
+- New: "Undo" right after moving or renaming a file.
+
 ## 5.5.0 - 2027-01-02
 
 - New: at home it works without Tailscale. On the same Wi-Fi the app goes straight to

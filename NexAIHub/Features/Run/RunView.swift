@@ -1,8 +1,13 @@
 import SwiftUI
 import UIKit
 
-/// Saved commands, schedules and the terminal.
+/// Saved commands, schedules and the terminal, on its own.
 struct RunView: View {
+    var body: some View { NavigationStack { RunPage() } }
+}
+
+/// The same inside the Laptop tab.
+struct RunPage: View {
     private enum Part: String, CaseIterable, Identifiable {
         case commands = "Commands", terminal = "Terminal"
         var id: String { rawValue }
@@ -14,13 +19,12 @@ struct RunView: View {
     @State private var whole = false
 
     var body: some View {
-        NavigationStack {
-            Group {
-                switch part {
-                case .commands: CommandsPage()
-                case .terminal: TerminalPage(whole: $whole)
-                }
+        Group {
+            switch part {
+            case .commands: CommandsPage()
+            case .terminal: TerminalPage(whole: $whole)
             }
+        }
             .nexCanvas()
             .navigationTitle("Run")
             .navigationBarTitleDisplayMode(.inline)
@@ -34,9 +38,7 @@ struct RunView: View {
                     .frame(width: 210)
                 }
             }
-            .modifier(RootToolbar())
             .toolbar(whole && part == .terminal ? .hidden : .automatic, for: .navigationBar, .tabBar)
-        }
         .onChange(of: router.terminalDraft, initial: true) { _, draft in
             if draft != nil { part = .terminal }
         }

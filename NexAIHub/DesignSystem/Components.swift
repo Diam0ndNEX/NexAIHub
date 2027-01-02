@@ -10,10 +10,6 @@ extension View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(Theme.surface,
                         in: RoundedRectangle(cornerRadius: Radii.card, style: .continuous))
-            .overlay {
-                RoundedRectangle(cornerRadius: Radii.card, style: .continuous)
-                    .strokeBorder(Theme.cardStroke, lineWidth: 1)
-            }
     }
 
     /// For things that float above the content: Liquid Glass on iOS 26,
@@ -37,6 +33,7 @@ extension View {
 /// A scrolling page of cards: one column on iPhone, two on iPad.
 struct Page<Leading: View, Trailing: View>: View {
     @Environment(\.horizontalSizeClass) private var sizeClass
+    var mood: Glow.Mood = .none
     @ViewBuilder var leading: Leading
     @ViewBuilder var trailing: Trailing
 
@@ -63,7 +60,13 @@ struct Page<Leading: View, Trailing: View>: View {
             .padding(.bottom, Spacing.xl)
             .frame(maxWidth: .infinity)
         }
-        .nexCanvas()
+        .background {
+            ZStack {
+                Theme.canvas
+                Glow(mood: mood)
+            }
+            .ignoresSafeArea()
+        }
     }
 }
 
@@ -178,13 +181,13 @@ struct HeaderChip: View {
 
 struct PrimaryButtonStyle: ButtonStyle {
     @Environment(\.isEnabled) private var isEnabled
-    var tint: Color = Theme.accent
+    var tint: Color = Theme.button
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(.body.weight(.semibold))
-            .foregroundStyle(Theme.onAccent)
-            .frame(maxWidth: .infinity, minHeight: 52)
+            .font(.callout.weight(.semibold))
+            .foregroundStyle(Theme.onButton)
+            .frame(maxWidth: .infinity, minHeight: 44)
             .padding(.horizontal, Spacing.sm)
             .background(tint, in: RoundedRectangle(cornerRadius: Radii.button,
                                                    style: .continuous))
@@ -201,7 +204,7 @@ struct SecondaryButtonStyle: ButtonStyle {
         configuration.label
             .font(.subheadline.weight(.semibold))
             .foregroundStyle(tint)
-            .frame(maxWidth: .infinity, minHeight: 46)
+            .frame(maxWidth: .infinity, minHeight: 44)
             .padding(.horizontal, Spacing.xs)
             .background(Theme.raised, in: RoundedRectangle(cornerRadius: Radii.button,
                                                            style: .continuous))
@@ -365,17 +368,20 @@ final class Toaster: ObservableObject {
         let id = UUID()
         var text: String
         var failed: Bool
+        /// Takes it back; the button goes with the message.
+        var undo: (@MainActor () -> Void)?
+        static func == (a: Toast, b: Toast) -> Bool { a.id == b.id }
     }
 
     @Published private(set) var toast: Toast?
 
-    func show(_ text: String, failed: Bool = false) {
-        let next = Toast(text: text, failed: failed)
+    func show(_ text: String, failed: Bool = false, undo: (@MainActor () -> Void)? = nil) {
+        let next = Toast(text: text, failed: failed, undo: undo)
         toast = next
         failed ? Haptics.error() : Haptics.success()
         UIAccessibility.post(notification: .announcement, argument: text)
         Task {
-            try? await Task.sleep(nanoseconds: failed ? 6_000_000_000 : 3_000_000_000)
+            try? await Task.sleep(nanoseconds: failed || undo != nil ? 6_000_000_000 : 3_000_000_000)
             if toast?.id == next.id { toast = nil }
         }
     }
@@ -394,10 +400,19 @@ struct ToastOverlay: ViewModifier {
     func body(content: Content) -> some View {
         content.overlay(alignment: .bottom) {
             if let toast = toaster.toast {
-                Label(toast.text, systemImage: toast.failed
-                      ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
+                HStack(spacing: Spacing.sm) {
+                    Label(toast.text, systemImage: toast.failed
+                          ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
+                        .foregroundStyle(toast.failed ? Theme.danger : Color.primary)
+                    if let undo = toast.undo {
+                        Button("Undo") {
+                            toaster.dismiss()
+                            undo()
+                        }
+                        .foregroundStyle(Theme.accent)
+                    }
+                }
                     .font(.subheadline.weight(.medium))
-                    .foregroundStyle(toast.failed ? Theme.danger : Color.primary)
                     .padding(.horizontal, Spacing.md)
                     .padding(.vertical, Spacing.sm)
                     .nexFloating()

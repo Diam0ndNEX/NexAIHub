@@ -75,8 +75,7 @@ struct RootView: View {
             UNUserNotificationCenter.current().delegate = NotificationTaps.shared
             NotificationTaps.shared.openTerminal = { id in
                 terminal.selectedID = id
-                router.tab = .run
-                router.terminalDraft = ""
+                router.openTerminal()
             }
         }
         .environmentObject(router)
@@ -122,7 +121,7 @@ private struct LockScreen: View {
     }
 }
 
-/// Five tabs: a bar on iPhone, a sidebar on iPad.
+/// Four tabs and the search: a bar on iPhone, a sidebar on iPad.
 struct AppShell: View {
     @EnvironmentObject private var router: AppRouter
     @EnvironmentObject private var settings: SettingsStore
@@ -133,29 +132,30 @@ struct AppShell: View {
 
     var body: some View {
         TabView(selection: $router.tab) {
-            Tab(AppTab.home.title, systemImage: AppTab.home.systemImage, value: AppTab.home) {
-                HomeView()
-            }
-            Tab(AppTab.control.title, systemImage: AppTab.control.systemImage, value: AppTab.control) {
-                ControlView()
-            }
-            Tab(AppTab.monitor.title, systemImage: AppTab.monitor.systemImage, value: AppTab.monitor) {
-                MonitorView()
-            }
-            Tab(AppTab.run.title, systemImage: AppTab.run.systemImage, value: AppTab.run) {
-                RunView()
+            Tab(AppTab.now.title, systemImage: AppTab.now.systemImage, value: AppTab.now) {
+                NowView()
             }
             Tab(AppTab.chat.title, systemImage: AppTab.chat.systemImage, value: AppTab.chat) {
                 ChatListView()
             }
+            Tab(AppTab.model.title, systemImage: AppTab.model.systemImage, value: AppTab.model) {
+                ModelView()
+            }
+            Tab(AppTab.laptop.title, systemImage: AppTab.laptop.systemImage, value: AppTab.laptop) {
+                LaptopView()
+            }
+            Tab(AppTab.search.title, systemImage: AppTab.search.systemImage, value: AppTab.search, role: .search) {
+                CommandPalette(inTab: true)
+            }
         }
         .tabViewStyle(.sidebarAdaptable)
+        .tint(Theme.accent)
         .background { shortcuts }
         .modifier(AskNexHandoff())
         .modifier(QuickActionHandler())
         .onChange(of: router.tab) { _, tab in savedTab = tab.rawValue }
         .onAppear {
-            if let tab = AppTab(rawValue: savedTab), AskNexRequestStore.shared.pending == nil {
+            if let tab = AppTab(rawValue: savedTab), tab != .search, AskNexRequestStore.shared.pending == nil {
                 router.tab = tab
             }
             guard let latest = Changelog.latest, latest.version != lastSeenVersion else { return }
@@ -170,10 +170,10 @@ struct AppShell: View {
         }
     }
 
-    /// Hardware keyboard: ⌘1–5 tabs, ⌘K search, ⌘, settings.
+    /// Hardware keyboard: ⌘1–4 tabs, ⌘K search, ⌘, settings.
     private var shortcuts: some View {
         ZStack {
-            ForEach(Array(AppTab.allCases.enumerated()), id: \.element) { index, tab in
+            ForEach(Array(AppTab.allCases.filter { $0 != .search }.enumerated()), id: \.element) { index, tab in
                 Button(tab.title) { router.tab = tab }
                     .keyboardShortcut(KeyEquivalent(Character("\(index + 1)")), modifiers: .command)
             }
@@ -199,16 +199,13 @@ private struct AskNexHandoff: ViewModifier {
     }
 }
 
-/// Search and settings, on every main screen.
+/// Settings, on every main screen; the search has its own place in the bar.
 struct RootToolbar: ViewModifier {
     @EnvironmentObject private var router: AppRouter
 
     func body(content: Content) -> some View {
         content.toolbar {
-            ToolbarItemGroup(placement: .topBarTrailing) {
-                Button { router.showPalette = true } label: {
-                    Label("Search", systemImage: "magnifyingglass")
-                }
+            ToolbarItem(placement: .topBarTrailing) {
                 Button { router.openSettings() } label: {
                     Label("Settings", systemImage: "gearshape")
                 }

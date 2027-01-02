@@ -1,68 +1,38 @@
 import SwiftUI
 import UIKit
 
-/// Services, laptop controls, clipboard and power.
-struct ControlView: View {
+/// Everything that runs on the laptop, with start, stop and logs.
+struct ServicesPage: View {
     @EnvironmentObject private var connection: ConnectionManager
     @EnvironmentObject private var services: ServiceStore
     @EnvironmentObject private var laptop: LaptopStore
     @EnvironmentObject private var events: EventsStore
     @EnvironmentObject private var router: AppRouter
-    @State private var path: [String] = []
     @State private var editStack = false
     @State private var asking: ServiceQuickMenu.Ask?
     @EnvironmentObject private var toaster: Toaster
 
     var body: some View {
-        NavigationStack(path: $path) {
             Page {
                 if connection.linkState.isConnected {
+                    StackCard()
                     servicesCard
                 } else {
                     OfflineCard()
                 }
             } trailing: {
                 if connection.linkState.isConnected {
-                    QuickControlsCard()
-                    VStack(alignment: .leading, spacing: Spacing.sm) {
-                        CardHeader(title: "On the laptop")
-                        Text("Every drive and folder, what its screen shows, and your Git projects.")
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                        HStack(spacing: Spacing.sm) {
-                            Button("Files") { router.showLaptopFiles = true }
-                            Button("Screen") { router.showScreen = true }
-                            Button("Projects") { router.showProjects = true }
-                        }
-                        .buttonStyle(.nexSecondary)
-                    }
-                    .nexCard()
-                    ClipboardCard()
-                    VStack(alignment: .leading, spacing: Spacing.sm) {
-                        CardHeader(title: "By itself")
-                        Text("When something happens on the laptop, it can react without you.")
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                        Button("Automations") { router.showAutomations = true }
-                            .buttonStyle(.nexSecondary)
-                    }
-                    .nexCard()
-                    PowerCard()
                     VersionsCard()
                 }
             }
-            .navigationTitle("Control")
-            .modifier(RootToolbar())
+            .navigationTitle("Services")
+            .navigationBarTitleDisplayMode(.inline)
             .refreshable { await services.refresh() }
-            .navigationDestination(for: String.self) { ServiceScreen(serviceID: $0) }
-        }
         .onAppear {
             services.addConsumer()
-            openRequested()
             Task { await laptop.refreshStatus() }
         }
         .onDisappear { services.removeConsumer() }
-        .onChange(of: router.openServiceID) { _, _ in openRequested() }
         .onChange(of: events.serviceStateVersion) { _, _ in
             Task { await services.refresh() }
         }
@@ -88,12 +58,6 @@ struct ControlView: View {
         }
     }
 
-    private func openRequested() {
-        guard let id = router.openServiceID else { return }
-        path = [id]
-        router.openServiceID = nil
-    }
-
     private var servicesCard: some View {
         VStack(alignment: .leading, spacing: Spacing.xs) {
             CardHeader(title: "Services") {
@@ -110,13 +74,33 @@ struct ControlView: View {
                 ProgressView().frame(maxWidth: .infinity, minHeight: 80)
             }
             ForEach(services.services) { service in
-                NavigationLink(value: service.id) { ServiceRow(service: service) }
+                NavigationLink(value: LaptopPage.service(service.id)) { ServiceRow(service: service) }
                     .buttonStyle(.plain)
                     .contextMenu { ServiceQuickMenu(service: service, confirm: { asking = $0 }) }
                 if service.id != services.services.last?.id { Divider() }
             }
         }
         .nexCard()
+    }
+}
+
+/// Volume, lock, clipboard, power.
+struct ControlsPage: View {
+    @EnvironmentObject private var connection: ConnectionManager
+    @EnvironmentObject private var laptop: LaptopStore
+
+    var body: some View {
+        Page {
+            if connection.linkState.isConnected { QuickControlsCard() } else { OfflineCard() }
+        } trailing: {
+            if connection.linkState.isConnected {
+                ClipboardCard()
+                PowerCard()
+            }
+        }
+        .navigationTitle("Controls")
+        .navigationBarTitleDisplayMode(.inline)
+        .task { await laptop.refreshStatus() }
     }
 }
 
@@ -307,7 +291,7 @@ struct ServiceScreen: View {
             HStack(spacing: Spacing.sm) {
                 if actions.contains("start"), !service.running, service.state != "loading" {
                     Button { perform("start") } label: {
-                        if busy { ProgressView().tint(Theme.onAccent) } else { Text("Start") }
+                        if busy { ProgressView().tint(Theme.onButton) } else { Text("Start") }
                     }
                     .buttonStyle(.nexPrimary)
                 } else {
@@ -565,7 +549,7 @@ private struct QuickControlsCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: Spacing.sm) {
-            CardHeader(title: "Laptop")
+            CardHeader(title: "Sound and screen")
             Grid(horizontalSpacing: Spacing.xs, verticalSpacing: Spacing.xs) {
                 ForEach(rows.indices, id: \.self) { index in
                     GridRow {

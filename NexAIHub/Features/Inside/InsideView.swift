@@ -458,8 +458,7 @@ private struct ProgramsPage: View {
                 let shell = terminal.shells.first { $0.id == "pwsh" || $0.id == "powershell" }?.id
                 _ = try await terminal.open(shell: shell, name: String(name.prefix(40)), command: command)
                 close()
-                router.tab = .run
-                router.terminalDraft = ""
+                router.openTerminal()
             } catch { toaster.show(error) }
         }
     }

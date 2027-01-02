@@ -35,6 +35,8 @@ struct State {
     line: VecDeque<f64>,
     since: u64,
     last: Option<J>,
+    /// What the engine itself takes, looked up now and then.
+    memory: J,
 }
 #[derive(Default)]
 pub struct Live {
@@ -98,7 +100,16 @@ impl Live {
             let tps = (fresh && span > 0.3).then(|| r1((a.lately.len() - 1) as f64 / span));
             json!({"id": a.id, "who": a.who, "since": a.began, "tokens": a.tokens, "tps": tps, "state": if a.first.is_some() { "writing" } else { "reading" }, "can_stop": a.line.is_some()})
         }).collect();
-        json!({"asks": asks, "line": s.line, "last": s.last, "gate": self.gate.load(Ordering::Relaxed)})
+        json!({"asks": asks, "line": s.line, "last": s.last, "memory": s.memory, "gate": self.gate.load(Ordering::Relaxed)})
+    }
+    /// Adds up the programs that hold a model.
+    pub fn weigh(&self) {
+        let own = |name: &str| ["basalt", "llama-server", "basalt.exe", "llama-server.exe"].contains(&name.to_lowercase().as_str());
+        let all: Vec<(u32, u64)> = os::usage().into_iter().filter(|u| own(&u.name)).map(|u| (u.pid, u.ram)).collect();
+        let mb = |b: u64| r1(b as f64 / 1048576.0);
+        let video: Vec<u64> = if all.is_empty() { vec![] } else { os::gpu_processes().into_iter().filter(|(p, _)| all.iter().any(|(a, _)| a == p)).map(|(_, b)| b).collect() };
+        let memory = if all.is_empty() { J::Null } else { json!({"ram_mb": mb(all.iter().map(|a| a.1).sum()), "vram_mb": (!video.is_empty()).then(|| mb(video.iter().sum()))}) };
+        self.state.lck().memory = memory;
     }
     /// Cuts the line; the model then stops writing.
     pub fn stop(&self, id: u64) -> bool {

@@ -1,9 +1,9 @@
 import SwiftUI
 import UIKit
 
-// The 4.0 look: dark basalt with one glowing colour. Surfaces are flat
-// stone, the accent marks what is alive or what to press, and only things
-// that float above the content (composer, toasts) are glass.
+// The 6.0 look: quiet grey surfaces and one colour, which only marks the
+// model and what is alive. Buttons are white in the dark and black by day,
+// and only things that float above the content are glass.
 
 extension Color {
     init(hex: UInt32) {
@@ -28,10 +28,17 @@ enum Theme {
     /// Text on an accent-coloured button.
     static let onAccent = Color(dark: 0x170A03, light: 0xFFFFFF)
 
-    static let canvas = Color(dark: 0x0C0E11, light: 0xF3F2EF)
-    static let surface = Color(dark: 0x16191E, light: 0xFFFFFF)
-    static let raised = Color(dark: 0x22262D, light: 0xE9E7E2)
-    static let cardStroke = Color(dark: 0x2A2F37, light: 0xDEDBD4)
+    static let canvas = Color(dark: 0x0D0D0F, light: 0xF2F2F4)
+    static let surface = Color(dark: 0x1C1C1F, light: 0xFFFFFF)
+    static let raised = Color(dark: 0x303034, light: 0xE9E9EC)
+    static let cardStroke = Color(dark: 0x2C2C30, light: 0xE2E2E6)
+    /// The one important button, and a chosen tile.
+    static let button = Color(dark: 0xF5F5F7, light: 0x111113)
+    static let onButton = Color(dark: 0x111113, light: 0xFFFFFF)
+    /// Memory that is not the model's.
+    static let other = Color(dark: 0x75757F, light: 0x8E8E96)
+    /// The newest end of the line of light.
+    static let lineEnd = Color(dark: 0xFFFFFF, light: 0xC2410C)
 
     static let success = Color(dark: 0x5BD6A0, light: 0x0F7B52)
     static let warning = Color(dark: 0xF5B84B, light: 0x8F5A06)
@@ -67,15 +74,14 @@ enum Spacing {
 
 enum Radii {
     static let chip: CGFloat = 10
-    static let button: CGFloat = 16
-    static let card: CGFloat = 22
+    static let button: CGFloat = 21
+    static let card: CGFloat = 20
 }
 
-/// Wide letters for headings and numbers; everything else is the system
-/// font. All of them scale with Dynamic Type.
+/// The system font in few sizes. All of them scale with Dynamic Type.
 enum NexFont {
-    static let hero = Font.system(.largeTitle).weight(.semibold).width(.expanded)
-    static let heading = Font.system(.headline).weight(.semibold).width(.expanded)
-    static let number = Font.system(.title3).weight(.semibold).width(.expanded).monospacedDigit()
+    static let hero = Font.system(.title).weight(.bold)
+    static let heading = Font.system(.headline).weight(.semibold)
+    static let number = Font.system(.headline).weight(.semibold).monospacedDigit()
     static let mono = Font.system(.footnote, design: .monospaced)
 }

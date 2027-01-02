@@ -113,7 +113,7 @@ struct ConnectView: View {
                 .modifier(InputLook())
             if let error { Notice(level: "bad", text: error) }
             Button(action: connect) {
-                if busy { ProgressView().tint(Theme.onAccent) } else { Text("Connect") }
+                if busy { ProgressView().tint(Theme.onButton) } else { Text("Connect") }
             }
             .buttonStyle(.nexPrimary)
             .disabled(!ready)
