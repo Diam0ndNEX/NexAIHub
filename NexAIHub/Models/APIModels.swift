@@ -1336,4 +1336,10 @@ struct AlertEvent: Codable, Hashable {
     var message: String
 }
 
+/// The laptop sent files to this device.
+struct SentEvent: Codable, Hashable {
+    var count: Int
+    var name: String
+}
+
 struct EmptyBody: Encodable {}

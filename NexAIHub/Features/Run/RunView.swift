@@ -128,7 +128,7 @@ private struct CommandResultView: View {
             .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { ShareLink(item: output) }
+                ToolbarItem(placement: .cancellationAction) { HandOverButton(name: "\(title).txt") { output } }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done") { dismiss() }
                 }

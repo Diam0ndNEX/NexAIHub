@@ -19,7 +19,11 @@ struct EngineSettingsView: View {
     /// As it would be with the changes.
     private func with(_ setting: EngineSetting) -> EngineSetting {
         var one = setting
-        if let new = changes[setting.key] { one.value = new }
+        if let new = changes[setting.key] {
+            one.value = new
+            // Back to standard: what was there before you set it is not known.
+            if new == nil { (one.now, one.from) = setting.from == "you" ? (setting.normal, setting.normal == nil ? "itself" : "normal") : (setting.now, setting.from) }
+        }
         return one
     }
     private func found(_ group: String) -> [EngineSetting] {
@@ -42,7 +46,8 @@ struct EngineSettingsView: View {
                 Section {
                     Button("Open the start script's folder", systemImage: "folder") { router.showLaptopFiles = true }
                 } footer: {
-                    Text("These are exactly the settings that the installed version knows. “Normal” leaves the choice to \(engine?.name ?? "it").")
+                    Text("The values are the ones in use now. Coloured ones are set by you, grey ones are the standard of \(engine?.name ?? "the program") or come from the model. “Not set” means that the program decides at the start."
+                         + (engine?.file.map { " Some come from \(LaptopPath.name($0))." } ?? ""))
                 }
                 .listRowBackground(Theme.surface)
             }
@@ -71,14 +76,15 @@ struct EngineSettingsView: View {
     private func row(_ setting: EngineSetting) -> some View {
         let changed = changes[setting.key] != nil
         if setting.kind == "switch" {
-            Toggle(isOn: Binding(get: { setting.value != nil }, set: { set(setting, $0 ? "true" : nil) })) { text(setting) }
-                .disabled(engine?.why != nil)
+            Toggle(isOn: Binding(get: { setting.isOn }, set: { set(setting, $0 ? "true" : nil) })) { text(setting) }
+                // A start command can switch it on, but not off again.
+                .disabled(engine?.why != nil || (setting.value == nil && setting.from == "file" && setting.isOn))
         } else {
             Button { editing = setting } label: {
                 HStack {
                     text(setting)
                     Spacer(minLength: Spacing.xs)
-                    Text(setting.shown).font(.subheadline.weight(changed ? .semibold : .regular)).foregroundStyle(changed ? Theme.accent : Color.secondary).lineLimit(1)
+                    Text(setting.shown).font(.subheadline.weight(changed ? .semibold : .regular)).foregroundStyle(changed || setting.value != nil ? Theme.accent : Color.secondary).lineLimit(1).monospacedDigit()
                 }
                 .contentShape(Rectangle())
             }
@@ -139,23 +145,24 @@ struct SettingEditor: View {
                 Section {
                     Text([setting.about, setting.help == setting.about ? "" : setting.help].filter { !$0.isEmpty }.joined(separator: "\n\n"))
                         .font(.subheadline).foregroundStyle(.secondary).textSelection(.enabled)
+                    LabeledContent("Now") { Text(setting.shown + (setting.origin.isEmpty ? "" : ", \(setting.origin.prefix(1).lowercased() + setting.origin.dropFirst())")).multilineTextAlignment(.trailing) }
                     LabeledContent("Real name") { Text("--" + setting.key).font(.footnote.monospaced()).textSelection(.enabled) }
                 }
                 .listRowBackground(Theme.surface)
                 Section("Value") {
-                    choice("Normal", value: nil)
-                    if options.isEmpty {
+                    choice("Standard" + (setting.normal.map { " (\(setting.words($0)))" } ?? ""), value: nil,
+                           note: setting.normal == nil ? "The program decides at the start" : "")
+                    ForEach(options, id: \.self) { choice(setting.words($0) == "Automatic" ? "Automatic" : $0, value: $0, note: setting.notes?[$0] ?? "") }
+                    if options.isEmpty || setting.free == true {
                         ForEach(quick, id: \.self) { value in choice("\((Int(value) ?? 0) / 1024)K", value: value) }
                         HStack {
-                            TextField(setting.kind == "number" ? "Number" : "Value", text: $text)
+                            TextField(setting.kind == "number" ? "Number" : options.isEmpty ? "Value" : "Another value", text: $text)
                                 .keyboardType(setting.kind == "number" ? .numbersAndPunctuation : .asciiCapable)
                                 .autocorrectionDisabled().textInputAutocapitalization(.never)
                                 .onSubmit(save)
                             if !setting.unit.isEmpty { Text(setting.unit).foregroundStyle(.secondary) }
                             Button("Set", action: save).buttonStyle(.nexRow).disabled(text.trimmingCharacters(in: .whitespaces).isEmpty)
                         }
-                    } else {
-                        ForEach(options, id: \.self) { choice($0, value: $0) }
                     }
                 }
                 .listRowBackground(Theme.surface)
@@ -166,16 +173,22 @@ struct SettingEditor: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } } }
         }
-        .onAppear { text = setting.value ?? "" }
+        .onAppear {
+            let value = setting.value ?? setting.now ?? ""
+            text = options.contains(value) ? "" : value
+        }
     }
 
-    private func choice(_ name: String, value: String?) -> some View {
+    private func choice(_ name: String, value: String?, note: String = "") -> some View {
         Button {
             done(value)
             dismiss()
         } label: {
             HStack {
-                Text(name).foregroundStyle(Color.primary)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(name).foregroundStyle(Color.primary)
+                    if !note.isEmpty { Text(note).font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.leading) }
+                }
                 Spacer()
                 if setting.value == value { Image(systemName: "checkmark").foregroundStyle(Theme.accent) }
             }

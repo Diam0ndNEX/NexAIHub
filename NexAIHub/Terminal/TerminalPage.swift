@@ -363,7 +363,6 @@ struct TerminalPane<MenuItems: View>: View {
     @State private var photo: PhotosPickerItem?
     @State private var fetching = false
     @State private var fetchPath = ""
-    @State private var fetched: SharedFile?
     @State private var uploading = false
     /// The line is really gone, not only being set up.
     @State private var lost = false
@@ -419,7 +418,6 @@ struct TerminalPane<MenuItems: View>: View {
             Button("Get") { fetch() }
             Button("Cancel", role: .cancel) {}
         } message: { Text("From \(session.info.cwd) on the laptop.") }
-        .sheet(item: $fetched) { ShareSheet(items: [$0.url]).presentationDetents([.medium, .large]) }
         .background {
             Button("Find") { searching.toggle() }.keyboardShortcut("f", modifiers: .command).opacity(0).accessibilityHidden(true)
         }
@@ -597,13 +595,13 @@ struct TerminalPane<MenuItems: View>: View {
         let file = FileManager.default.temporaryDirectory.appendingPathComponent("terminal-\(name.isEmpty ? "output" : name).txt")
         do {
             try session.screen.allText.write(to: file, atomically: true, encoding: .utf8)
-            fetched = SharedFile(url: file)
+            HandOver.share([file])
         } catch { toaster.show(error) }
     }
     private func fetch() {
         let path = fetchPath.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !path.isEmpty else { return }
-        work { fetched = SharedFile(url: try await store.download(path, from: session.id)) }
+        work { HandOver.save([try await store.download(path, from: session.id)]) }
     }
     private func upload(_ file: URL, _ name: String) {
         uploading = true
@@ -634,10 +632,6 @@ struct TerminalPane<MenuItems: View>: View {
     }
 }
 
-struct SharedFile: Identifiable {
-    let url: URL
-    var id: String { url.path }
-}
 // MARK: - Keys
 
 private struct TerminalKeyBar<More: View>: View {

@@ -8,7 +8,7 @@ import WebKit
 /// Downloads a file once and shows it. One per screen that lists files.
 @MainActor
 final class FileOpener: ObservableObject {
-    enum Purpose { case look, share }
+    enum Purpose { case look, share, save }
 
     struct Shared: Identifiable {
         let id = UUID()
@@ -19,7 +19,6 @@ final class FileOpener: ObservableObject {
     @Published private(set) var loading: String?
     @Published var preview: URL?
     @Published var page: Shared?
-    @Published var share: Shared?
 
     func open(_ key: String, for purpose: Purpose, toaster: Toaster,
               download: @escaping () async throws -> URL) {
@@ -31,14 +30,16 @@ final class FileOpener: ObservableObject {
                 let url = try await download()
                 switch purpose {
                 case .share:
-                    share = Shared(url: url)
+                    HandOver.share([url])
+                case .save:
+                    HandOver.save([url])
                 case .look:
                     if ["html", "htm"].contains(url.pathExtension.lowercased()) {
                         page = Shared(url: url)
                     } else if QLPreviewController.canPreview(url as NSURL) {
                         preview = url
                     } else {
-                        share = Shared(url: url)
+                        HandOver.share([url])
                     }
                 }
             } catch {
@@ -60,20 +61,7 @@ private struct FileOpenerSheets: ViewModifier {
         content
             .quickLookPreview($opener.preview)
             .sheet(item: $opener.page) { PageView(url: $0.url) }
-            .sheet(item: $opener.share) { item in
-                ShareSheet(items: [item.url]).presentationDetents([.medium, .large])
-            }
     }
-}
-
-struct ShareSheet: UIViewControllerRepresentable {
-    let items: [Any]
-
-    func makeUIViewController(context: Context) -> UIActivityViewController {
-        UIActivityViewController(activityItems: items, applicationActivities: nil)
-    }
-
-    func updateUIViewController(_ controller: UIActivityViewController, context: Context) {}
 }
 
 /// A web page the model made, running for real.
@@ -91,7 +79,12 @@ struct PageView: View {
                     ToolbarItem(placement: .cancellationAction) {
                         Button("Close") { dismiss() }
                     }
-                    ToolbarItem(placement: .primaryAction) { ShareLink(item: url) }
+                    ToolbarItem(placement: .primaryAction) {
+                        Menu {
+                            Button("Save to Files", systemImage: "folder") { HandOver.save([url]) }
+                            Button("Share", systemImage: "square.and.arrow.up") { HandOver.share([url]) }
+                        } label: { Label("Save or share", systemImage: "square.and.arrow.up") }
+                    }
                 }
         }
     }
@@ -150,13 +143,13 @@ struct FileCard: View {
             if busy {
                 ProgressView().frame(width: 44, height: 44)
             } else {
-                Button { onOpen(.share) } label: {
+                Button { onOpen(.save) } label: {
                     Image(systemName: "square.and.arrow.down")
                         .frame(width: 44, height: 44)
                         .contentShape(Rectangle())
                 }
                 .foregroundStyle(Theme.accent)
-                .accessibilityLabel("Save or share \(path)")
+                .accessibilityLabel("Save \(path) to Files")
             }
         }
         .nexCard(padding: 10)
@@ -316,7 +309,7 @@ struct ChatFilesView: View {
                     Button("Save all") {
                         let name = title.components(separatedBy: CharacterSet(charactersIn: "/\\:?*\"<>|\n"))
                             .joined(separator: " ").prefix(60) + ".zip"
-                        opener.open("zip", for: .share, toaster: toaster) {
+                        opener.open("zip", for: .save, toaster: toaster) {
                             try await connection.call {
                                 try await $0.downloadAllChatFiles(chat: chatID, name: String(name))
                             }
@@ -388,9 +381,9 @@ struct FileRow: View {
             if busy {
                 ProgressView()
             } else {
-                Button { onOpen(.share) } label: { Image(systemName: "square.and.arrow.down") }
+                Button { onOpen(.save) } label: { Image(systemName: "square.and.arrow.down") }
                     .buttonStyle(.borderless)
-                    .accessibilityLabel("Save or share \(name)")
+                    .accessibilityLabel("Save \(name) to Files")
             }
         }
     }

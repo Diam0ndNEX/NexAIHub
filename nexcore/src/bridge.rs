@@ -465,13 +465,12 @@ impl Bridge {
             }
             all.extend(last_lines(&text, 5000));
         }
-        // Without the pairing PINs: the app can share a log.
-        for line in &mut all {
-            let inner = line.trim_matches(['|', ' ']);
-            if line.starts_with('|') && inner.len() == 6 && inner.bytes().all(|b| b.is_ascii_digit()) {
-                *line = line.replace(&inner.to_string(), "******");
-            }
-        }
+        // Without the boxes with the pairing PIN: nobody else may read them,
+        // and up to 6.0 a new one every ten minutes hid everything else.
+        all.retain(|l| {
+            let l = l.trim();
+            !(l.len() > 2 && (l.starts_with('|') && l.ends_with('|') || l.starts_with("+-") && l.ends_with("-+")))
+        });
         let more = all.len() > lines;
         json!({"id": "bridge", "name": "Nex Bridge", "log": self.places.data.join("bridge.log"), "lines": all[all.len().saturating_sub(lines)..], "truncated": more})
     }
@@ -1098,7 +1097,12 @@ impl Bridge {
 
             // services
             ("GET", ["services"]) => {
-                let (cards, error) = self.service_cards();
+                let (mut cards, error) = self.service_cards();
+                // Asked every few seconds: only the lines a page shows.
+                for c in &mut cards {
+                    let tail = list(c, "log_tail");
+                    c["log_tail"] = json!(tail[tail.len().saturating_sub(12)..].iter().map(|l| cut(&text_of(l), 300)).collect::<Vec<_>>());
+                }
                 ok(json!({"services": cards, "config_error": error}))
             }
             ("POST", ["services", id, action @ ("start" | "stop" | "restart")]) => {

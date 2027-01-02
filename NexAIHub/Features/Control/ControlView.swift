@@ -420,7 +420,7 @@ struct LogScreen: View {
                     Button("Larger", systemImage: "plus.magnifyingglass") { size = min(size + 1, 20) }
                     Button("Smaller", systemImage: "minus.magnifyingglass") { size = max(size - 1, 7) }
                     Button("Explain with the model", systemImage: "bubble.left.and.text.bubble.right", action: explain).disabled(shown.isEmpty)
-                    ShareLink(item: shown.joined(separator: "\n"))
+                    HandOverItems(name: "\(serviceName) log.txt") { shown.joined(separator: "\n") }
                 } label: { Label("More", systemImage: "ellipsis.circle") }
             }
         }

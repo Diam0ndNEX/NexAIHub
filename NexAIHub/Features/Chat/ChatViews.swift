@@ -146,7 +146,7 @@ struct ChatListView: View {
             Button("Duplicate", systemImage: "plus.square.on.square") {
                 if let copy = chat.duplicate(item.id) { selected = copy }
             }
-            ShareLink(item: ChatExport(chat: item), preview: SharePreview(item.title))
+            HandOverItems(name: "\(item.title.prefix(60)).md") { ChatStore.markdown(item) }
             Button("Delete", systemImage: "trash", role: .destructive) { remove(item) }
         }
     }
@@ -174,15 +174,6 @@ struct ChatListView: View {
                 toaster.show("Not sent: the laptop can't be reached", failed: true)
             }
         }
-    }
-}
-
-/// Written out only when it is really shared.
-struct ChatExport: Transferable {
-    let chat: Conversation
-
-    static var transferRepresentation: some TransferRepresentation {
-        ProxyRepresentation { ChatStore.markdown($0.chat) }
     }
 }
 
@@ -350,8 +341,7 @@ struct ChatScreen: View {
                         match = 0
                         query = ""
                     }
-                    ShareLink(item: ChatExport(chat: conversation),
-                              preview: SharePreview(conversation.title))
+                    HandOverItems(name: "\(conversation.title.prefix(60)).md") { ChatStore.markdown(conversation) }
                 }
             } label: {
                 Label("Chat options", systemImage: "ellipsis")

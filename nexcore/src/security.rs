@@ -167,6 +167,7 @@ impl Pin {
     pub fn new() -> Pin {
         let pin = Pin(Mutex::new(PinState { pin: String::new(), expires: 0.0, wrong: 0, locked_until: 0.0 }));
         pin.rotate();
+        say(&pin_box(&pin.0.lck().pin));
         pin
     }
     pub fn rotate(&self) {
@@ -185,7 +186,6 @@ impl Pin {
         state.pin = format!("{n:06}");
         state.expires = now() + 600.0;
         state.wrong = 0;
-        say(&pin_box(&state.pin));
     }
     pub fn check(&self, given: &str) -> PinAnswer {
         let mut s = self.0.lck();

@@ -40,18 +40,46 @@ struct EngineSetting: Codable, Hashable, Identifiable {
     /// switch, onoff, choice, number or text.
     var kind: String
     var options: [String]
-    /// nil = the normal one of the program.
+    /// What you set; nil = nothing.
     var value: String?
+    /// What it is right now, whoever said so (6.1).
+    var now: String?
+    /// you, file (Basalt's settings file), model, normal or itself.
+    var from: String?
+    /// What it is when nobody says anything, if the program tells.
+    var normal: String?
+    /// Something else than the options is possible too.
+    var free: Bool?
+    /// What each option means.
+    var notes: [String: String]?
     var id: String { key }
+
+    /// On or off, for the kind "switch".
+    var isOn: Bool { (value ?? now) == "true" || (value ?? now) == "on" }
+    /// Who chose the value that is shown.
+    var origin: String {
+        if value != nil { return "Set by you" }
+        switch from {
+        case "file": return "From Basalt's settings file"
+        case "model": return "From the model"
+        case "normal": return "Standard"
+        default: return ""
+        }
+    }
 
     /// Short, for the end of a row.
     var shown: String {
-        guard let value else { return "Normal" }
-        if kind == "switch" { return "On" }
+        words(value ?? now)
+    }
+    func words(_ value: String?) -> String {
+        guard let value else { return kind == "switch" ? "Off" : "Not set" }
+        if kind == "switch" { return value == "true" || value == "on" ? "On" : "Off" }
         if kind == "onoff" { return value == "on" ? "On" : "Off" }
+        if value == "auto" { return "Automatic" }
         guard let number = Double(value) else { return value }
         if unit == "MB" { return number >= 1024 ? String(format: "%g GB", (number / 1024 * 10).rounded() / 10) : "\(value) MB" }
         if unit == "tokens", number >= 1024 { return "\(Int((number / 1024).rounded()))K" }
+        if unit == "s", number >= 120 { return "\(Int((number / 60).rounded())) min" }
         return unit.isEmpty || unit == "tokens" ? value : "\(value) \(unit)"
     }
 }
@@ -72,6 +100,8 @@ struct EngineInfo: Codable, Hashable, Identifiable {
     var settings: [EngineSetting]
     var model: EngineModel?
     var changed: Int
+    /// Basalt's own settings file, when it starts with one.
+    var file: String?
 }
 
 struct ModelFile: Codable, Hashable, Identifiable {

@@ -51,12 +51,15 @@ final class EventsStore: ObservableObject {
         // (Re)connect the stream on every link-state change: probes,
         // reconnects, manual disconnects. removeDuplicates() keeps the
         // sink from firing when the state does not actually change.
+        // Only when the way to the laptop changed: each look at the network
+        // measures a new latency, and the stream was cut off every time.
         linkCancellable = connectionManager.$linkState
+            .map { state -> Endpoint? in if case .connected(let endpoint, _) = state { endpoint } else { nil } }
             .removeDuplicates()
-            .sink { [weak self] state in
+            .sink { [weak self] endpoint in
                 guard let self else { return }
                 Task { @MainActor in
-                    if case .connected = state {
+                    if endpoint != nil {
                         self.startStream()
                     } else {
                         self.stopStream()
@@ -92,8 +95,10 @@ final class EventsStore: ObservableObject {
                     // or the next iteration takes over from there.
                 }
                 if Task.isCancelled { break }
+                // Soon when it worked until now (the app was in the background).
+                let soon = self.streamUp
                 self.streamUp = false
-                try? await Task.sleep(nanoseconds: 10_000_000_000)
+                try? await Task.sleep(nanoseconds: soon ? 1_000_000_000 : 10_000_000_000)
             }
         }
     }

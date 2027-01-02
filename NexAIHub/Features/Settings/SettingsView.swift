@@ -833,7 +833,8 @@ private struct BackupSettings: View {
             Section {
                 Button("Create a backup", action: export)
                 if let exported {
-                    ShareLink("Save or share it", item: exported)
+                    Button("Save it to Files", systemImage: "folder") { HandOver.save([exported]) }
+                    Button("Share it", systemImage: "square.and.arrow.up") { HandOver.share([exported]) }
                 }
             } footer: {
                 Text("Holds the laptop's services, commands and schedules. No tokens or chats.")
@@ -980,7 +981,7 @@ struct ActivityLogView: View {
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
                 Button(onlyErrors ? "All" : "Errors") { onlyErrors.toggle() }
-                ShareLink(item: lines.joined(separator: "\n"))
+                HandOverButton(name: "NexCore app log.txt") { lines.joined(separator: "\n") }
                 Button("Clear") {
                     ActivityLog.shared.clear()
                     all = []

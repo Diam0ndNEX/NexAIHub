@@ -10,10 +10,6 @@ struct SentFile: Codable, Hashable, Identifiable {
     var there: Bool
 }
 struct SentFiles: Codable { var items: [SentFile] }
-struct SentEvent: Codable, Hashable {
-    var count: Int
-    var name: String
-}
 
 extension BridgeClient {
     func outbox() async throws -> [SentFile] {
@@ -191,7 +187,10 @@ struct SentFilesCard: View {
                             ProgressView().frame(width: 36)
                         } else {
                             Menu {
-                                if file.there { Button("Save or share", systemImage: "square.and.arrow.up") { get(file, .share) } }
+                                if file.there {
+                                    Button("Save to Files", systemImage: "folder") { get(file, .save) }
+                                    Button("Share", systemImage: "square.and.arrow.up") { get(file, .share) }
+                                }
                                 Button("Put away", systemImage: "checkmark") { putAway(file) }
                             } label: { Image(systemName: "ellipsis").foregroundStyle(.secondary).frame(width: 36, height: 36) }
                                 .accessibilityLabel("More for \(file.name)")

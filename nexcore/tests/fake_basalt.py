@@ -1,16 +1,26 @@
 """A stand-in for Basalt: its help, its health, and answers, streamed or not."""
 import http.server, json, sys, time
+if "--help" in sys.argv and "serve" not in sys.argv:
+    # The engine's own list, the way the real one writes it.
+    print("""basalt --model FILE.basalt [options]
+  --kv fp16|int8       K/V storage: int8 is half the VRAM; default fp16
+  --kv nvfp4           4-bit K/V: about half of int8's memory
+  --max-context N      K/V capacity (default 8192)
+  --spec N             windows of at most N tokens (default: the pack's drafter decides)
+  --prompt-cache N     --serve: keep N conversation checkpoints (default 6, 118 MB each)
+  --dump-routing PATH  for tests
+  --brand-new-thing N  only this version knows it (default 3)""")
+    raise SystemExit
 if "--help" in sys.argv:
-    print("""usage: basalt serve MODEL
+    print("""usage: server.py [-h] [--lazy]
 
 options:
-  -h, --help                 show this
-  --max-context N            longest context in tokens
-  --kv {fp16,int8,nvfp4}     format of the context
-  --parallel N               answers at once
-  --lazy                     load on demand
-  --port PORT                where it listens
-  --brand-new-thing N        only this version knows it""")
+  -h, --help            show this help message and exit
+  --port PORT           the TCP port to listen on (default 8080)
+  --max-running N       the most requests that run at once, 1..64 (default 1)
+  --grammar, --no-grammar
+                        hold every tool call to a grammar (on by default)
+  --lazy                load on first request""")
     raise SystemExit
 args = sys.argv[1:]
 get = lambda k, d: args[args.index(k) + 1] if k in args else d
@@ -20,6 +30,8 @@ if int(get("--max-context", "0")) > 300000:
 class H(http.server.BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     def do_GET(self):
+        if self.path == "/props":
+            return self.say(json.dumps({"default_generation_settings": {"n_ctx": int(get("--max-context", "0")), "params": {"temperature": 0.7}}, "args": args}).encode())
         self.say(json.dumps({"loaded": True, "status": "ok", "n_ctx": int(get("--max-context", "0")), "args": args}).encode())
     def say(self, data):
         self.send_response(200); self.send_header("Content-Type", "application/json"); self.send_header("Content-Length", str(len(data))); self.end_headers(); self.wfile.write(data)

@@ -102,7 +102,7 @@ struct DaysPage: View {
                         Text("A year").tag(365)
                     }
                     Button("Electricity price", systemImage: "eurosign") { ask() }
-                    if let days, !days.isEmpty { ShareLink(item: Self.table(days), subject: Text("Days of the laptop")) { Label("Export as a table", systemImage: "tablecells") } }
+                    if let days, !days.isEmpty { Section("As a table") { HandOverItems(name: "Days of the laptop.csv") { Self.table(days) } } }
                 } label: { Text(count == 365 ? "A year" : "\(count) days") }
             }
         }

@@ -74,6 +74,11 @@ def main():
         check("only what this version knows", "vision" not in keys and "port" not in keys, sorted(keys))
         if not NT:    # a .cmd is not asked for its help
             check("... and all it knows", keys["brand-new-thing"]["group"] == "Everything else" and keys["kv"]["options"] == ["fp16", "int8", "nvfp4"] and keys["lazy"]["kind"] == "switch", keys)
+            show = {k: (v["now"], v["from"], v["normal"], v["kind"]) for k, v in keys.items()}
+            check("what nobody set shows its real value", show["prompt-cache"] == ("6", "normal", "6", "number") and show["max-running"] == ("1", "normal", "1", "number")
+                  and show["spec"][:2] == (None, "itself") and show["max-context"] == ("262144", "you", "8192", "number"), show)
+            check("each choice is explained, and nothing for tests is offered", keys["kv"]["notes"]["nvfp4"].startswith("4-bit") and "dump-routing" not in keys and "port" not in keys, keys["kv"])
+            check("on by default can be switched off", show["grammar"] == ("on", "normal", "on", "onoff"), show["grammar"])
         check("both models are found", sorted(m["name"] for m in all_["models"]) == ["Agnes 3.1 Flash", "Qwen4 35B"], all_["models"])
         code, out = call("POST", "/v1/engines/basalt/apply", {"values": {"max-context": "65536", "kv": None}})
         run = finished()

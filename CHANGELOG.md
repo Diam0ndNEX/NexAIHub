@@ -15,6 +15,14 @@ update the newest entry is shown once on first launch.
   NexCore, then the folder. Several at once work too, and one can be opened there.
 - New: send files to your phone. On the laptop, right-click a file, then Send to, then
   "My phone (NexCore)". They wait under Now.
+- The settings of Basalt and llama.cpp show the values that are really in use, and who
+  chose them: you, Basalt's settings file, the model, or the standard. Every setting of
+  Basalt is there now, the choices are complete, and each one is explained.
+- "Save to Files" works, and is offered wherever something can be shared: reports, logs,
+  chats, tables and files from the laptop. Texts are saved as real files.
+- The live connection is no longer cut off each time the app looks at the network, the
+  app asks for much less data, and the log of Nex Bridge shows what happened instead of
+  one pairing box after the other.
 - After changing a model setting, the new value always shows, also when the connection
   was gone for a moment.
 

@@ -285,7 +285,7 @@ struct ReportButton: View {
                             UIPasteboard.general.string = report
                             toaster.show("Copied")
                         }
-                        ShareLink(item: report ?? "")
+                        HandOverButton(name: "NexCore report.txt") { report ?? "" }
                     }
                 }
             }

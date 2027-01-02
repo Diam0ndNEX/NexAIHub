@@ -232,7 +232,6 @@ private struct HistoryCard: View {
     @State private var second: StatsChartSeries?
     @State private var window = 1800
     @State private var selected: Date?
-    @State private var export: ExportedTable?
 
     private struct Point: Identifiable {
         var date: Date
@@ -279,7 +278,7 @@ private struct HistoryCard: View {
                             item != series && system.latest.map { item.value(for: $0) != nil } ?? true
                         }) { Text($0.label).tag(StatsChartSeries?.some($0)) }
                     }
-                    Button("Export as a table", systemImage: "tablecells") { export = ExportedTable(system.history) }
+                    Button("Export as a table", systemImage: "tablecells") { if let table = ExportedTable(system.history) { HandOver.save([table.url]) } }
                 } label: { Image(systemName: "ellipsis.circle").frame(minWidth: 40, minHeight: 40) }
                     .accessibilityLabel("Compare or export")
                 Spacer()
@@ -330,7 +329,6 @@ private struct HistoryCard: View {
         .nexCard()
         .task(id: window) { await system.loadHistory(seconds: window) }
         .onChange(of: series) { _, new in if second == new { second = nil } }
-        .sheet(item: $export) { ShareSheet(items: [$0.url]).presentationDetents([.medium, .large]) }
     }
 
     private func fact(_ title: String, _ value: Double) -> some View {

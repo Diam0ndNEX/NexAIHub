@@ -133,7 +133,10 @@ struct BridgeClient {
             let detail = (error as? URLError)
                 .map { "URLError \($0.code.rawValue) (\($0.localizedDescription))" }
                 ?? String(describing: error)
-            ActivityLog.shared.log("<- FAIL after \(ms) ms: \(detail)", level: "err")
+            // Stopped by the app itself, for example because another address
+            // was faster, or a look whether an address answers at all.
+            let harmless = error.isCancelled || path == "/ping"
+            ActivityLog.shared.log("<- \(harmless ? "no answer" : "FAIL") after \(ms) ms: \(detail)", level: harmless ? "net" : "err")
             throw mapError(error)
         }
         let ms = Int(Date().timeIntervalSince(start) * 1000)
@@ -576,8 +579,7 @@ struct BridgeClient {
                     }
                     continuation.finish()
                 } catch {
-                    ActivityLog.shared.log("<- STREAM /v1/events FAILED: \(error)",
-                                           level: "err")
+                    ActivityLog.shared.log("<- STREAM /v1/events ended: \(error.localizedDescription)", level: error.isCancelled ? "net" : "err")
                     continuation.finish(throwing: mapError(error))
                 }
             }

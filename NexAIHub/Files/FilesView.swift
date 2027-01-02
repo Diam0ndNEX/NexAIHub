@@ -346,7 +346,8 @@ struct FolderScreen: View {
             Button("Edit as text", systemImage: "pencil") {
                 Task { if await disk.allow(item) { editing = item } }
             }
-            Button("Save or share", systemImage: "square.and.arrow.up") { look(item, for: .share) }
+            Button("Save to this device", systemImage: "square.and.arrow.down") { look(item, for: .save) }
+            Button("Share", systemImage: "square.and.arrow.up") { look(item, for: .share) }
             Button("Ask the model about it", systemImage: "bubble.left.and.text.bubble.right") {
                 Task { if await disk.allow(item) { asking = item } }
             }

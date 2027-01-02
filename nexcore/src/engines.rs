@@ -24,28 +24,51 @@ type Known = (&'static str, &'static str, &'static str, &'static str, &'static s
 const BASALT: &[Known] = &[
     ("max-context", "Context", "How much it can remember of a chat", "Memory", "tokens"),
     ("kv", "Context format", "Smaller formats need less memory and are a little less exact", "Memory", ""),
+    ("kv-pool", "Context memory", "Grows with the chats, or is taken whole at the start", "Memory", ""),
+    ("kv-resident", "Part of the context on the graphics card", "The rest waits in RAM: very long chats fit, but get slower", "Memory", ""),
     ("vram-reserve-mib", "Keep free on the graphics card", "For Windows and your screen", "Memory", "MB"),
+    ("expert-cache", "Busy parts on the graphics card", "More is faster", "Memory", ""),
     ("resident-budget-gib", "Model in RAM, at most", "The busiest parts stay, the rest is read again", "Memory", "GB"),
-    ("kv-resident", "Part of the context in RAM", "Very long chats fit, but get slower", "Memory", ""),
+    ("ram-reserve-mib", "Keep free in RAM", "For Windows and your programs", "Memory", "MB"),
     ("mmap-experts", "Read from the drive", "Saves RAM, costs speed", "Memory", ""),
+    ("ple-io", "Word table", "Read from the drive, or kept in RAM", "Memory", ""),
     ("vision", "See pictures", "Loads the picture part too", "Memory", ""),
-    ("vram-elastic", "Lend memory to games", "The model shrinks while you play", "Memory", ""),
-    ("drafter", "Guess ahead", "A second, small model guesses the next words", "Speed", ""),
-    ("expert-profile-save", "Learn the busy parts", "Gets faster the more you use it", "Speed", ""),
+    ("vram-elastic", "Lend memory to games", "The model gives graphics memory back when asked", "Memory", ""),
+    ("spec", "Guess ahead, at most", "Words that are guessed and checked at once; 0 is off", "Speed", ""),
+    ("drafter", "Who guesses ahead", "", "Speed", ""),
+    ("suffix-draft", "Guess from what was said before", "0 is off", "Speed", ""),
     ("relaxed-drafting", "Guess ahead more freely", "Faster, but answers change a little", "Speed", ""),
-    ("parallel", "Answers at once", "For Hermes and chat together", "Chats", ""),
+    ("route-tail-skip", "Leave out unimportant parts", "Faster, but less exact", "Speed", ""),
+    ("route-prior", "Prefer parts that are loaded", "Faster, but less exact", "Speed", ""),
+    ("prefill", "Read in pieces of", "For long questions", "Speed", ""),
+    ("prefill-cpu-share", "Processor's share while reading", "0 to 1", "Speed", ""),
+    ("pool-workers", "Processor cores", "", "Speed", ""),
+    ("pool-affinity", "Which processor cores", "", "Speed", ""),
+    ("expert-profile-save", "Learn the busy parts", "A file; gets faster the more you use it", "Speed", ""),
+    ("max-running", "Answers at once", "For Hermes and chat together; more takes more memory", "Chats", ""),
     ("prompt-cache", "Chats kept ready", "They go on without reading everything again", "Chats", ""),
-    ("conversation-cache-mib", "Park old chats in RAM", "", "Chats", "MB"),
     ("checkpoint-pool-mib", "Memory for going back in a chat", "", "Chats", "MB"),
+    ("conversation-cache-mib", "Park old chats in RAM", "0 is off", "Chats", "MB"),
+    ("conversation-cache-disk-mib", "Park old chats on the drive", "0 is off", "Chats", "MB"),
+    ("conversation-idle-seconds", "Put a quiet chat away after", "0 is never", "Chats", "s"),
+    ("max-output-tokens", "Longest answer", "0 is no limit", "Chats", "tokens"),
     ("lazy", "Load only when asked", "", "Start and sleep", ""),
-    ("idle-unload", "Unload after", "Frees all memory; the next answer waits", "Start and sleep", ""),
+    ("idle-unload", "Unload after", "Frees all memory; the next answer waits", "Start and sleep", "s"),
+    ("idle-sleep", "Sleep after", "Frees the graphics card; wakes in seconds", "Start and sleep", "s"),
     ("min-free-vram-mib", "Load only with this much free", "", "Start and sleep", "MB"),
+    ("reasoning-effort", "How hard it thinks", "", "Answers", ""),
+    ("reasoning-budget-tokens", "Think at most", "0 is no limit", "Answers", "tokens"),
     ("temperature", "How free", "0 is always the same, 1 is lively", "Answers", ""),
     ("top-p", "Choose from the likeliest", "", "Answers", ""),
     ("top-k", "Choose from this many words", "", "Answers", ""),
     ("min-p", "Leave out the unlikely", "", "Answers", ""),
-    ("repetition-penalty", "Don't repeat", "", "Answers", ""),
+    ("presence-penalty", "Bring up new things", "", "Answers", ""),
+    ("repetition-penalty", "Don't repeat", "1 is off", "Answers", ""),
     ("seed", "Same answer each time", "Any number", "Answers", ""),
+    ("grammar", "Tool calls always well formed", "", "Answers", ""),
+    ("script-filter", "No foreign letters by mistake", "", "Answers", ""),
+    // Up to 0.8 under other names.
+    ("parallel", "Answers at once", "For Hermes and chat together", "Chats", ""),
 ];
 const LLAMA: &[Known] = &[
     ("ctx-size", "Context", "How much it can remember of a chat", "Memory", "tokens"),
@@ -81,7 +104,21 @@ const LLAMA: &[Known] = &[
 ];
 /// Would cut off the app or the other programs, or are not settings.
 const HIDDEN: &[&str] = &["host", "port", "model", "config", "help", "version", "api-key", "api-key-file", "hf-token", "ssl-key-file", "ssl-cert-file", "usage", "license",
-    "completion-bash", "list-devices", "cache-list", "log-file", "path", "api-prefix"];
+    "completion-bash", "list-devices", "cache-list", "log-file", "path", "api-prefix",
+    "web-host", "web-port", "listen-fd", "allowed-host", "cors-origin", "session-headers", "image-url-host", "image-dir", "image-remote-only", "engine-bin", "alias",
+    // For tests, for one run without the server, and for who builds it.
+    "mock-engine", "script", "tokenizer", "tokens", "tokens-file", "serve", "exp", "gpu-plan", "plan-reclaim-mib", "stop-eos", "eos-ids", "max-new", "greedy", "no-capture",
+    "vision-external", "turn-token", "tail-role-token", "stage-timing", "graph-only", "gpu-only-full", "gpu-stages", "stats", "profile", "wait-stats", "gap-warnings",
+    "decode-timing", "draft-log", "force-zero-doorbell", "reproducible", "ple-delay-us", "image", "image-at", "image-pad-id", "spec-corrupt", "spec-oracle", "prefill-until", "request-lines", "debug", "open", "totals-reset", "python", "json"];
+const HIDDEN_KINDS: &[&str] = &["dump-", "trace-", "ppl-", "cost-"];
+fn hidden(key: &str) -> bool {
+    HIDDEN.contains(&key) || HIDDEN_KINDS.iter().any(|k| key.starts_with(k))
+}
+/// Choices that the help only tells in its text. Each is offered only when
+/// this version's text really names it.
+const IN_TEXT: &[(&str, &[&str])] = &[("prefill", &["auto"]), ("vision", &["off", "dynamic", "cpu"]), ("drafter", &["dmtp", "dflash2", "mtp"]), ("pool-affinity", &["auto", "all", "p-cores"]),
+    ("script-filter", &["off", "auto", "ban-cjk", "ban-latin"]), ("conversation-cache-eviction", &["lru", "value"]), ("conversation-cache-park-mode", &["auto", "stream", "image"]),
+    ("dmtp-weights", &["nvfp4", "bf16"]), ("rope-scaling", &["none", "linear", "yarn"]), ("gpu-mode", &["peer", "split", "tensor", "pool"]), ("gpu", &["all"])];
 /// Other spellings of the same setting.
 const SAME: &[(&str, &str)] = &[("c", "ctx-size"), ("ngl", "gpu-layers"), ("n-gpu-layers", "gpu-layers"), ("ncmoe", "n-cpu-moe"), ("cmoe", "cpu-moe"), ("ctk", "cache-type-k"), ("ctv", "cache-type-v"),
     ("fa", "flash-attn"), ("t", "threads"), ("b", "batch-size"), ("ub", "ubatch-size"), ("np", "parallel"), ("m", "model"), ("s", "seed"), ("md", "model-draft"), ("mm", "mmproj")];
@@ -247,26 +284,47 @@ fn safe(value: &str) -> bool {
 struct Can {
     takes: bool,
     options: Vec<String>,
+    /// Another value than the options is possible too: "N|auto".
+    free: bool,
+    /// Has a --no- form: on or off can both be said.
+    no: bool,
     about: String,
+    /// What it is when nobody says anything, if the help tells.
+    normal: Option<String>,
+    /// What each option means, if the help tells.
+    notes: BTreeMap<String, String>,
+}
+/// "fp16|int8", "N|host|auto", "{on,off}", "[P]": the choices, and whether
+/// something of one's own can stand there (written in capitals).
+fn choices(value: &str) -> (Vec<String>, bool) {
+    let inner = value.trim().trim_matches(['[', ']', '{', '}', '<', '>', '(', ')']);
+    let parts: Vec<&str> = inner.split(['|', ',']).map(str::trim).filter(|p| !p.is_empty()).collect();
+    let own = |p: &&&str| p.chars().any(|c| c.is_ascii_uppercase()) || p.contains(['[', '.', ' ', '=']) && p.parse::<f64>().is_err();
+    let free = parts.iter().any(|p| own(&p));
+    let options: Vec<String> = parts.iter().filter(|p| !own(p)).map(|p| p.to_string()).collect();
+    if parts.len() == 1 && !free {
+        return (options, false); // "--kv nvfp4": one of several, each on its own line
+    }
+    if parts.len() > 1 && options.len() <= 24 { (options, free) } else { (vec![], true) }
 }
 /// Reads `--help` of both programs: names, whether a value follows, the
-/// allowed values and the explanation.
+/// allowed values, the normal one and the explanation.
 fn read_help(text: &str) -> BTreeMap<String, Can> {
     static NAME: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(-{1,2}[A-Za-z0-9][\w-]*)(,?\s*)").unwrap());
-    static SETS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[\[{(<]([\w.-]+(?:\s*[|,]\s*[\w.-]+)+)[\]})>]").unwrap());
-    static VALUES: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)(?:possible values|one of|allowed values)\s*:?\s*([\w.-]+(?:\s*(?:,|\|)\s*[\w.-]+)+)").unwrap());
-    let mut out: BTreeMap<String, Can> = BTreeMap::new();
-    let mut last: Vec<String> = vec![];
+    static VALUES: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)(?:possible values|one of|allowed values)\s*:\s*([\w.-]+(?:\s*(?:,|\|)\s*[\w.-]+)+)").unwrap());
+    static SETS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[\[{<]([a-z0-9_.-]+(?:\s*[|,]\s*[a-z0-9_.-]+)+)[\]}>]").unwrap());
+    // (names, about, options of this entry) in the order of the text
+    let mut entries: Vec<(Vec<String>, Can)> = vec![];
+    let mut open = false;
     for line in text.lines() {
         let inner = line.trim_start();
         if !inner.starts_with('-') || inner.starts_with("---") || line.len() - inner.len() > 12 {
             // Goes on with the explanation of the one before.
             if inner.is_empty() || line == inner {
-                last.clear();
+                open = false;
             }
-            for name in &last {
-                let c = out.get_mut(name).unwrap();
-                if c.about.len() < 400 {
+            if let Some((_, c)) = entries.last_mut().filter(|_| open) {
+                if c.about.len() < 1500 {
                     c.about = format!("{} {inner}", c.about).trim().to_string();
                 }
             }
@@ -274,9 +332,8 @@ fn read_help(text: &str) -> BTreeMap<String, Can> {
         }
         let (mut rest, mut names, mut gap) = (inner, vec![], String::new());
         while let Some(m) = NAME.captures(rest) {
-            let name = m[1].trim_start_matches('-').to_string();
             if m[1].starts_with("--") {
-                names.push(name);
+                names.push(m[1].trim_start_matches('-').to_string());
             }
             gap = m[2].to_string();
             rest = &rest[m[0].len()..];
@@ -284,32 +341,162 @@ fn read_help(text: &str) -> BTreeMap<String, Can> {
                 break;
             }
         }
-        if names.is_empty() {
-            last.clear();
+        open = !names.is_empty();
+        if !open {
             continue;
         }
         // One space or "=" and then the value; more space and it is a switch.
         let rest = rest.strip_prefix('=').map_or((rest, gap == " "), |r| (r, true));
-        let (value, about) = if rest.1 { rest.0.split_once("  ").unwrap_or((rest.0, "")) } else { ("", rest.0) };
-        let can = Can { takes: !value.trim().is_empty(), options: split_set(&SETS, value), about: about.trim().into() };
-        last = names.iter().filter(|n| !n.starts_with("no-") || names.len() == 1).cloned().collect();
-        for n in &last {
-            out.insert(n.clone(), can.clone());
+        let (mut value, mut about) = if rest.1 { rest.0.split_once("  ").unwrap_or((rest.0, "")) } else { ("", rest.0) };
+        // Several in one line: "--top-k N --top-p F".
+        for more in value.split(" --").skip(1) {
+            let (name, v) = more.split_once(' ').unwrap_or((more, ""));
+            entries.push((vec![name.to_string()], Can { takes: !v.is_empty(), free: true, ..Default::default() }));
+        }
+        value = value.split(" --").next().unwrap_or("").trim();
+        if value.split(' ').count() > 3 {
+            // No wide gap before the explanation.
+            about = value.split_once(' ').map_or("", |v| v.1);
+            value = value.split(' ').next().unwrap_or("");
+        }
+        let (options, free) = if value.is_empty() { (vec![], false) } else { choices(value) };
+        let about = about.trim().trim_start_matches("--serve (opt-in): ").trim_start_matches("--serve: ");
+        let no = names.len() > 1 && names.iter().any(|n| n.starts_with("no-"));
+        if names.len() > 1 {
+            names.retain(|n| !n.starts_with("no-"));
+        }
+        entries.push((names, Can { takes: !value.is_empty(), options, free, no, about: about.into(), ..Default::default() }));
+    }
+    let mut out: BTreeMap<String, Can> = BTreeMap::new();
+    for (names, c) in entries {
+        for name in names {
+            let one = out.entry(name).or_insert_with(|| Can { no: c.no, ..Default::default() });
+            // The same one again with other choices: each line tells about its own.
+            for o in &c.options {
+                if !one.options.contains(o) {
+                    one.options.push(o.clone());
+                }
+            }
+            if one.takes && !c.options.is_empty() || !one.about.is_empty() && !c.about.is_empty() {
+                let first = one.options.iter().filter(|o| !c.options.contains(o) && !one.notes.contains_key(*o)).cloned().collect::<Vec<_>>();
+                let before = one.about.clone();
+                for o in first {
+                    one.notes.insert(o, before.clone());
+                }
+                for o in &c.options {
+                    one.notes.insert(o.clone(), c.about.clone());
+                }
+            }
+            one.takes |= c.takes;
+            one.free |= c.free;
+            one.no |= c.no;
+            one.about = [one.about.as_str(), c.about.as_str()].iter().filter(|a| !a.is_empty()).copied().collect::<Vec<_>>().join("\n");
         }
     }
-    for c in out.values_mut() {
+    out.retain(|name, _| name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_'));
+    for (name, c) in out.iter_mut() {
+        if c.options.len() == 1 && !c.free {
+            (c.options, c.free) = (vec![], true);
+        }
         if c.takes && c.options.is_empty() {
-            c.options = VALUES.captures(&c.about).map(|m| parts(&m[1])).unwrap_or_else(|| split_set(&SETS, &c.about));
+            let told = VALUES.captures(&c.about).or_else(|| SETS.captures(&c.about)).map(|m| choices(&m[1]).0).unwrap_or_default();
+            if told.len() > 1 {
+                (c.options, c.free) = (told, false);
+            } else if let Some((_, all)) = IN_TEXT.iter().find(|t| t.0 == name) {
+                c.options = all.iter().filter(|o| names_it(&c.about, o)).map(|o| o.to_string()).collect();
+            }
+        }
+        c.normal = normal(c).filter(|n| {
+            let number = n.parse::<f64>().is_ok();
+            // A number in the text of a switch or a file is about something else.
+            if !c.takes { !number } else { !(number && ["save", "file", "dir", "profile"].iter().any(|e| name.ends_with(e))) }
+        });
+        for o in c.options.clone() {
+            if let (None, Some(n)) = (c.notes.get(&o), note(&c.about, &o, &c.options)) {
+                c.notes.insert(o, n);
+            }
         }
     }
     out
 }
-fn split_set(sets: &Regex, text: &str) -> Vec<String> {
-    sets.captures(text).map(|m| parts(&m[1])).unwrap_or_default()
+fn names_it(text: &str, word: &str) -> bool {
+    Regex::new(&format!(r"(?i)(?:^|[^\w-]){}(?:$|[^\w-])", regex::escape(word))).is_ok_and(|r| r.is_match(text))
 }
-fn parts(text: &str) -> Vec<String> {
-    let all: Vec<String> = text.split([',', '|']).map(|p| p.trim().to_string()).filter(|p| !p.is_empty()).collect();
-    if all.len() > 1 && all.len() <= 24 { all } else { vec![] }
+/// "(default 6; ...)", "[default: 1]", "direct (default): ...", "on by default".
+fn normal(c: &Can) -> Option<String> {
+    static BEFORE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"([\w.-]+) \((?:the )?default[,);]").unwrap());
+    static AFTER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"(?i)\bdefaults?(?: is| to)?\s*[:=]?\s*['"`]?([\w.+-]+)"#).unwrap());
+    static BY: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\b(on|off|enabled|disabled) by default").unwrap());
+    let good = |v: &str| {
+        let v = v.trim_end_matches(['.', '-']);
+        let v = match v.to_lowercase().as_str() { "enabled" => "on".to_string(), "disabled" => "off".into(), _ => v.to_string() };
+        (v.parse::<f64>().is_ok() || c.options.contains(&v) || (c.options.is_empty() && matches!(v.as_str(), "on" | "off" | "auto" | "none" | "true" | "false"))).then_some(v)
+    };
+    BY.captures(&c.about).and_then(|m| good(&m[1])).or_else(|| BEFORE.captures(&c.about).and_then(|m| good(&m[1])))
+        .or_else(|| AFTER.captures(&c.about).and_then(|m| good(&m[1])))
+}
+/// "direct (default): reads from the drive; ram: all of it in RAM"
+fn note(about: &str, option: &str, all: &[String]) -> Option<String> {
+    let start = Regex::new(&format!(r"(?:^|[\s(;]){}(?: \([^)]*\))?(?:: | = )", regex::escape(option))).ok()?;
+    let from = start.find(about)?.end();
+    let rest = &about[from..];
+    let mut end = rest.find("; ").unwrap_or(rest.len());
+    for other in all.iter().filter(|o| *o != option) {
+        if let Some(m) = Regex::new(&format!(r"[;.,]? {}(?: \([^)]*\))?(?:: | = )", regex::escape(other))).ok()?.find(rest) {
+            end = end.min(m.start());
+        }
+    }
+    let text = cut(rest[..end].trim().trim_end_matches([';', ',', '.']), 160);
+    (text.len() > 2).then_some(text)
+}
+/// A JSON file with // and /* */ in it.
+fn without_comments(text: &str) -> String {
+    let (mut out, mut c, mut quote) = (String::new(), text.chars().peekable(), false);
+    while let Some(x) = c.next() {
+        match x {
+            '\\' if quote => {
+                out.push(x);
+                out.extend(c.next());
+            }
+            '"' => {
+                quote = !quote;
+                out.push(x);
+            }
+            '/' if !quote && c.peek() == Some(&'/') => while c.peek().is_some_and(|n| *n != '\n') {
+                c.next();
+            },
+            '/' if !quote && c.peek() == Some(&'*') => {
+                c.next();
+                let mut last = ' ';
+                for n in c.by_ref() {
+                    if last == '*' && n == '/' {
+                        break;
+                    }
+                    last = n;
+                }
+            }
+            _ => out.push(x),
+        }
+    }
+    out
+}
+/// What Basalt's own settings file says for its (first) model.
+fn from_file(text: &str) -> BTreeMap<String, String> {
+    let all = parse_json(without_comments(text).as_bytes()).unwrap_or(J::Null);
+    let first = list(&all, "models").iter().find(|m| m["base"].is_null()).cloned().unwrap_or(J::Null);
+    let mut out = BTreeMap::new();
+    // The later ones win: Basalt does it the same way.
+    for part in [&all["server"], &all["engine"], &first] {
+        for (k, v) in part.as_object().into_iter().flatten() {
+            let value = match v {
+                J::Array(a) => a.iter().map(text_of).collect::<Vec<_>>().join(","),
+                J::Null | J::Object(_) => continue,
+                v => text_of(v),
+            };
+            out.insert(k.trim().to_lowercase().replace('_', "-").trim_start_matches("--").to_string(), value);
+        }
+    }
+    out
 }
 
 // --------------------------------------------------------------- the whole
@@ -368,9 +555,25 @@ impl Engines {
                 return c.clone();
             }
         }
-        let args: &[&str] = if id == "basalt" { &["serve", "--help"] } else { &["--help"] };
-        let text = capture(Command::new(&path).args(args), 20.0).map(|r| r.1).unwrap_or_default();
-        let can = read_help(&text);
+        let ask = |args: &[&str]| capture(Command::new(&path).args(args), 30.0).map(|r| read_help(&r.1)).unwrap_or_default();
+        // Basalt has two lists: what its server knows, and the engine below.
+        let mut can = if id == "basalt" { ask(&["--help"]) } else { BTreeMap::new() };
+        for (name, mut c) in ask(if id == "basalt" { &["serve", "--help"] } else { &["--help"] }) {
+            if let Some(engine) = can.get(&name) {
+                // The server's words, completed with what only the engine tells.
+                c.normal = c.normal.or(engine.normal.clone());
+                if c.options.is_empty() {
+                    c.options = engine.options.clone();
+                }
+                for (o, n) in &engine.notes {
+                    c.notes.entry(o.clone()).or_insert(n.clone());
+                }
+            }
+            can.insert(name, c);
+        }
+        if can.is_empty() {
+            return can; // asked again the next time
+        }
         self.help.lck().insert(key, (stamp, can.clone()));
         can
     }
@@ -395,45 +598,90 @@ impl Engines {
             }
         };
         let can = self.can(id, &found.line.program());
-        if let Some((_, model)) = found.line.model() {
+        // Basalt can also have its settings in a file.
+        let file_name = found.line.get("config").flatten().filter(|_| id == "basalt");
+        let file = file_name.as_ref().and_then(|f| std::fs::read_to_string(self.model_path(id, f)).ok()).map(|t| from_file(&t)).unwrap_or_default();
+        if let Some(f) = &file_name {
+            out["file"] = json!(self.model_path(id, f).to_string_lossy());
+        }
+        let model = found.line.model().map(|m| m.1).or_else(|| {
+            // Seen from the file's own folder.
+            let m = file.get("model")?;
+            Some(self.model_path(id, file_name.as_ref()?).parent()?.join(m).to_string_lossy().into_owned())
+        });
+        if let Some(model) = model {
             let path = self.model_path(id, &model);
             out["model"] = json!({"path": model, "name": model_name(&model), "gb": std::fs::metadata(path).ok().map(|m| r1(m.len() as f64 / 1e9))});
         }
+        let live = if out["running"] == true { self.live_values(id) } else { BTreeMap::new() };
         let mut settings = vec![];
         let mut set = 0;
         let mut add = |key: &str, k: Option<&Known>| {
-            let now = found.line.get(key);
             let c = can.get(key);
-            if now.is_none() && c.is_none() {
+            let mine = value_of(&found.line, c, key);
+            let filed = file.get(key).cloned().map(|v| match (c.is_some_and(|c| c.no), v.as_str()) { (true, "true") => "on".into(), (true, "false") => "off".into(), _ => v });
+            if mine.is_none() && filed.is_none() && c.is_none() {
                 return;
             }
-            set += now.is_some() as i32;
-            let value = now.as_ref().map(|v| v.clone().unwrap_or("true".into()));
-            let takes = c.map_or(!matches!(now, Some(None)), |c| c.takes);
-            let mut options = c.map(|c| c.options.clone()).unwrap_or_default();
-            if let (false, Some(v)) = (options.is_empty(), &value) {
-                if !options.contains(v) {
+            set += mine.is_some() as i32;
+            let normal = c.and_then(|c| c.normal.clone());
+            let takes = c.map_or(mine.as_deref() != Some("true"), |c| c.takes);
+            // What it is right now, and who said so.
+            let (now, from) = if let Some(v) = &mine { (Some(v.clone()), "you") }
+                else if let Some(v) = &filed { (Some(v.clone()), "file") }
+                else if let Some(v) = live.get(key) { (Some(v.clone()), "model") }
+                else if let Some(v) = &normal { (Some(v.clone()), "normal") }
+                else { (None, "itself") };
+            let on_off = c.is_some_and(|c| c.no);
+            let mut options = if on_off { vec!["on".to_string(), "off".into()] } else { c.map(|c| c.options.clone()).unwrap_or_default() };
+            if let (false, Some(v)) = (options.is_empty(), &now) {
+                if !options.contains(v) && !c.is_some_and(|c| c.free) {
                     options.push(v.clone()); // what runs now is allowed
                 }
             }
-            let number = value.as_deref().is_some_and(|v| v.parse::<f64>().is_ok()) || k.is_some_and(|k| !k.4.is_empty());
-            let on_off = options.iter().any(|o| o == "on") && options.iter().any(|o| o == "off") && options.len() == 2;
-            settings.push(json!({"key": key, "name": k.map_or(plain(key), |k| k.1.to_string()), "about": k.map(|k| k.2).filter(|a| !a.is_empty()).map(str::to_string).unwrap_or_else(|| cut(&c.map(|c| c.about.clone()).unwrap_or_default(), 220)),
-                "help": c.map(|c| cut(&c.about, 400)).unwrap_or_default(), "group": k.map_or("Everything else", |k| k.3), "unit": k.map_or("", |k| k.4),
-                "kind": if !takes { "switch" } else if on_off { "onoff" } else if !options.is_empty() { "choice" } else if number { "number" } else { "text" },
-                "options": options, "value": value}));
+            let two = options.len() == 2 && options.iter().any(|o| o == "on") && options.iter().any(|o| o == "off");
+            let unit = k.map_or("", |k| k.4);
+            let unit = if !unit.is_empty() { unit } else if key.ends_with("-mib") { "MB" } else if key.ends_with("-gib") { "GB" } else if key.ends_with("-seconds") { "s" } else { "" };
+            let number = now.as_deref().is_some_and(|v| v.parse::<f64>().is_ok()) || !unit.is_empty();
+            let help = c.map(|c| c.about.clone()).unwrap_or_default();
+            settings.push(json!({"key": key, "name": k.map_or(plain(key), |k| k.1.to_string()), "about": k.map(|k| k.2).filter(|a| !a.is_empty()).map(str::to_string).unwrap_or_else(|| cut(&help, 160)),
+                "help": cut(&help, 900), "group": k.map_or("Everything else", |k| k.3), "unit": unit,
+                "kind": if on_off || two { "onoff" } else if !takes { "switch" } else if !options.is_empty() { "choice" } else if number { "number" } else { "text" },
+                "options": options, "free": c.is_some_and(|c| c.free && c.takes), "notes": c.map(|c| json!(c.notes)).unwrap_or(json!({})),
+                "value": mine, "now": now, "from": from, "normal": normal}));
         };
         for k in known {
             add(k.0, Some(k));
         }
         let more: Vec<String> = can.keys().cloned().chain(found.line.flags().into_iter().map(|f| f.0)).collect::<std::collections::BTreeSet<_>>().into_iter()
-            .filter(|k| !HIDDEN.contains(&k.as_str()) && !known.iter().any(|n| n.0 == k)).collect();
+            .filter(|k| !hidden(k) && !known.iter().any(|n| n.0 == k) && !k.strip_prefix("no-").is_some_and(|k| can.get(k).is_some_and(|c| c.no))).collect();
         for key in more {
             add(&key, None);
         }
         out["settings"] = json!(settings);
         out["changed"] = json!(set);
         out["command"] = json!(found.line.text);
+        out
+    }
+    /// What the running model itself says: some values come from its file.
+    fn live_values(&self, id: &str) -> BTreeMap<String, String> {
+        let port = self.control.services.find(id).ok().and_then(|d| d.port).unwrap_or(8080);
+        let Ok((200, data)) = client::fetch("GET", &format!("http://127.0.0.1:{port}/props"), &[], None, 2.0) else { return BTreeMap::new() };
+        let all = parse_json(&data).unwrap_or(J::Null);
+        let all = &all["default_generation_settings"];
+        // llama.cpp has had them one level higher.
+        let params = if all["params"].is_object() { &all["params"] } else { all };
+        let mut out = BTreeMap::new();
+        for (key, names) in [("temperature", &["temperature"][..]), ("temp", &["temperature"]), ("top-p", &["top_p"]), ("top-k", &["top_k"]), ("min-p", &["min_p"]),
+            ("repetition-penalty", &["repeat_penalty", "repetition_penalty"]), ("repeat-penalty", &["repeat_penalty"]), ("presence-penalty", &["presence_penalty"]), ("frequency-penalty", &["frequency_penalty"])] {
+            if let Some(n) = names.iter().find_map(|n| params[*n].as_f64()) {
+                out.insert(key.to_string(), format!("{}", round(n, 3)));
+            }
+        }
+        if let Some(n) = all["n_ctx"].as_i64().filter(|n| *n > 0) {
+            out.insert("max-context".into(), n.to_string());
+            out.insert("ctx-size".into(), n.to_string());
+        }
         out
     }
     fn model_path(&self, id: &str, model: &str) -> PathBuf {
@@ -515,13 +763,26 @@ impl Engines {
         }
         for (key, value) in body["values"].as_object().into_iter().flatten() {
             let line = again(&text)?;
-            let known = line.get(key).is_some() || can.contains_key(key) || (can.is_empty() && engine_of(id).unwrap().2.iter().any(|k| k.0 == key));
-            if HIDDEN.contains(&key.as_str()) || !known {
+            let c = can.get(key);
+            let known = line.get(key).is_some() || c.is_some() || (can.is_empty() && engine_of(id).unwrap().2.iter().any(|k| k.0 == key));
+            if hidden(key) || !known {
                 return Err(format!("This version does not know --{key}."));
             }
             let value = (!value.is_null()).then(|| text_of(value));
             if value.as_deref().is_some_and(|v| !safe(v)) {
                 return Err(format!("This value is not possible for --{key}."));
+            }
+            if c.is_some_and(|c| c.no) {
+                // --grammar and --no-grammar: one of them, or none.
+                let off = format!("no-{key}");
+                text = line.with(key, None);
+                text = again(&text)?.with(&off, None);
+                match value.as_deref() {
+                    None => {}
+                    Some("off" | "false") => text = again(&text)?.with(&off, Some("true")),
+                    Some(_) => text = again(&text)?.with(key, Some("true")),
+                }
+                continue;
             }
             text = line.with(key, value.as_deref());
         }
@@ -610,9 +871,9 @@ impl Engines {
         let of = |id: &str, name: &str, icon: &str, about: &str, basalt: J, llama: J| json!({"id": id, "name": name, "icon": icon, "about": about, "values": {"basalt": basalt, "llamaserver": llama}});
         json!({"active": "everyday", "base": {}, "list": [
             of("everyday", "Everyday", "sun", "Your own settings", json!({}), json!({})),
-            of("fast", "Fast", "zap", "Short context, one answer at a time", json!({"max-context": "32768", "parallel": "1"}), json!({"ctx-size": "32768", "parallel": "1"})),
+            of("fast", "Fast", "zap", "Short context, one answer at a time", json!({"max-context": "32768"}), json!({"ctx-size": "32768", "parallel": "1"})),
             of("long", "Very long", "book", "The longest context", json!({"max-context": "262144"}), json!({"ctx-size": "262144"})),
-            of("save", "Save power", "leaf", "Little memory, for the battery", json!({"max-context": "16384", "parallel": "1"}), json!({"ctx-size": "16384", "parallel": "1"}))]})
+            of("save", "Save power", "leaf", "Little memory, for the battery", json!({"max-context": "16384"}), json!({"ctx-size": "16384", "parallel": "1"}))]})
     }
     pub fn presets(&self) -> J {
         let s = self.stored();
@@ -663,6 +924,7 @@ impl Engines {
         let engine = ["basalt", "llamaserver"].into_iter().find(|e| flag(&self.control.card(e), "running"))
             .or_else(|| ["basalt", "llamaserver"].into_iter().find(|e| self.find(e).is_ok())).ok_or("No engine is set up on the laptop.")?;
         let found = self.find(engine)?;
+        let can = self.can(engine, &found.line.program());
         let mut keys: Vec<String> = all.iter().filter_map(|p| p["values"][engine].as_object()).flat_map(|o| o.keys().cloned()).collect();
         keys.sort();
         keys.dedup();
@@ -672,7 +934,7 @@ impl Engines {
         let everyday = s["active"] == "everyday" || s["active"].is_null();
         let mut values = json!({});
         for key in &keys {
-            let current = found.line.get(key).map(|v| v.unwrap_or("true".into()));
+            let current = value_of(&found.line, can.get(key), key);
             if everyday || !s["base"][engine].as_object().is_some_and(|b| b.contains_key(key)) {
                 s["base"][engine][key.as_str()] = json!(current);
             }
@@ -681,7 +943,6 @@ impl Engines {
                 values[key.as_str()] = wanted;
             }
         }
-        let can = self.can(engine, &found.line.program());
         if let Some(v) = values.as_object_mut() {
             // A setting this version lacks must not stop the others.
             v.retain(|k, _| can.is_empty() || can.contains_key(k) || found.line.get(k).is_some());
@@ -701,6 +962,13 @@ impl Engines {
         });
         Ok(run)
     }
+}
+/// What the start command says: None when it says nothing.
+fn value_of(line: &Line, c: Option<&Can>, key: &str) -> Option<String> {
+    if c.is_some_and(|c| c.no) {
+        return if line.get(&format!("no-{key}")).is_some() { Some("off".into()) } else { line.get(key).map(|_| "on".into()) };
+    }
+    line.get(key).map(|v| v.unwrap_or("true".into()))
 }
 fn plain(key: &str) -> String {
     let text = key.replace('-', " ");
@@ -755,7 +1023,7 @@ mod tests {
     #[test]
     fn understands_three_kinds_of_help() {
         let argparse = read_help("usage: basalt serve\n\noptions:\n  -h, --help            show this\n  --max-context N       longest context\n                        in tokens (default: 8192)\n  --kv {fp16,int8,nvfp4}  format\n  --lazy                load on demand\n");
-        assert_eq!(argparse["max-context"], Can { takes: true, options: vec![], about: "longest context in tokens (default: 8192)".into() });
+        assert_eq!(argparse["max-context"], Can { takes: true, free: true, about: "longest context in tokens (default: 8192)".into(), normal: Some("8192".into()), ..Default::default() });
         assert_eq!(argparse["kv"].options, ["fp16", "int8", "nvfp4"]);
         assert!(!argparse["lazy"].takes);
         let llama = read_help("-c,    --ctx-size N                     size of the prompt context\n                                        (env: LLAMA_ARG_CTX_SIZE)\n-ngl,  --gpu-layers, --n-gpu-layers N   max. number of layers\n-fa,   --flash-attn [on|off|auto]       set Flash Attention use\n--mlock                                 force system to keep model in RAM\n--jinja, --no-jinja                     whether to use jinja\n");
@@ -769,5 +1037,42 @@ mod tests {
     #[test]
     fn names() {
         assert_eq!([model_name("gemma-3-4b-it-Q4.gguf"), model_name("/x/ERNIE_5.5_Flash.basalt"), plain("ple-io")], ["gemma 3 4B", "ERNIE 5.5 Flash", "Ple io"]);
+    }
+    /// Lines of Basalt's real help, with all the ways it has to say things.
+    #[test]
+    fn basalts_own_help() {
+        let e = read_help(concat!("  --kv fp16|int8       KV storage: int8 codes + fp16 scale per 64 values, half the\n                       VRAM; default fp16\n",
+            "  --kv nvfp4           4-bit K/V: about half of int8's memory\n  --kv k8v4            hybrid: INT8 K + Q4_0 V\n",
+            "  --kv-resident N|host|auto  KV streaming: keep N cells in VRAM. 0 (default):\n                       all of it in VRAM.\n                       host: back cells with host memory;\n                       auto keeps as many as fit\n",
+            "  --ple-io direct|ram  n-gram table reads. direct (default): 4 KiB SSD\n                       reads, the table stays out of memory; ram: mmap with the whole table locked\n",
+            "  --top-k N --top-p F --temperature F\n  --max-context N      KV/state capacity (default 8192)\n  --spec N             windows of at most N tokens (default: the pack's drafter decides: 8 with an MTP drafter)\n",
+            "  --conversation-cache-eviction NAME  --serve: which leaves first: lru (default, the oldest) or value (the least saved)\n",
+            "  --pool-affinity MODE Cores counted for automatic pool sizing: all (physical cores),\n                       auto (default, P-cores and E-cores) or p-cores (P-cores only).\n",
+            "  --relaxed-drafting [P]  sampled requests keep a draft; the flag alone = 0.5.  Default off (exact)\n  --vram-elastic       --serve (opt-in): the expert cache in segments\n"));
+        assert_eq!((e["kv"].options.join(" "), e["kv"].free, e["kv"].normal.as_deref()), ("fp16 int8 nvfp4 k8v4".into(), false, Some("fp16")));
+        assert!(e["kv"].notes["nvfp4"].starts_with("4-bit") && e["kv"].notes["fp16"].starts_with("KV storage") && e["kv"].notes["k8v4"].starts_with("hybrid"), "{:?}", e["kv"].notes);
+        assert_eq!((e["kv-resident"].options.join(" "), e["kv-resident"].free, e["kv-resident"].normal.as_deref()), ("host auto".into(), true, Some("0")));
+        assert_eq!((e["ple-io"].normal.as_deref(), e["ple-io"].notes["ram"].as_str()), (Some("direct"), "mmap with the whole table locked"));
+        assert!(["top-k", "top-p", "temperature"].iter().all(|k| e[*k].takes && e[*k].normal.is_none()));
+        assert_eq!((e["max-context"].normal.as_deref(), e["spec"].normal.as_deref()), (Some("8192"), None));
+        assert_eq!((e["conversation-cache-eviction"].options.join(" "), e["conversation-cache-eviction"].normal.as_deref()), ("lru value".into(), Some("lru")));
+        assert_eq!((e["pool-affinity"].options.join(" "), e["pool-affinity"].normal.as_deref()), ("auto all p-cores".into(), Some("auto")));
+        assert!(e["relaxed-drafting"].takes && e["relaxed-drafting"].normal.as_deref() == Some("off") && !e["vram-elastic"].takes);
+        let s = read_help("  --grammar, --no-grammar\n                        hold every tool call to a grammar (on by default; a request\n                        gets it either way)\n  --vision [MODE|GPU]   image input: off (default), dynamic (inside the engine), cpu (no\n                        VRAM, slow) or a GPU number\n  --more-samplers {on,off}\n                        on: a request may set tfs; off (the default) such a request gets a 400\n  --max-queue N         the most waiting (0 = no limit, the\n                        default)\n");
+        assert!(s["grammar"].no && s["grammar"].normal.as_deref() == Some("on") && !s.contains_key("no-grammar"));
+        assert_eq!((s["vision"].options.join(" "), s["vision"].free, s["vision"].normal.as_deref()), ("off dynamic cpu".into(), true, Some("off")));
+        assert_eq!((s["more-samplers"].normal.as_deref(), s["more-samplers"].notes["on"].as_str()), (Some("off"), "a request may set tfs"));
+    }
+    #[test]
+    fn basalts_settings_file() {
+        let f = from_file("{\"version\": 2, // mine\n \"server\": {\"port\": 8080, \"idle_unload\": 600}, /* all */ \"engine\": {\"kv\": \"int8\", \"vram-reserve-mib\": 700},\n \"models\": [{\"base\": \"x\", \"kv\": \"no\"}, {\"model\": \"m//x.basalt\", \"kv\": \"nvfp4\", \"max-context\": 262144, \"lazy\": true, \"gpu\": [0, 1]}]}");
+        assert_eq!(["kv", "vram-reserve-mib", "max-context", "idle-unload", "model", "lazy", "gpu"].map(|k| f[k].as_str()), ["nvfp4", "700", "262144", "600", "m//x.basalt", "true", "0,1"]);
+    }
+    #[test]
+    fn prints_a_whole_help() {
+        let Some(path) = std::env::var_os("NEX_HELP") else { return };
+        for (k, c) in read_help(&std::fs::read_to_string(path).unwrap()).iter().filter(|(k, _)| !hidden(k)) {
+            println!("{k:<34} {:<8} {:<34} normal={:<10} notes={:?}", if c.no { "on/off" } else if c.takes { if c.free { "free" } else { "value" } } else { "switch" }, c.options.join("|"), c.normal.as_deref().unwrap_or("?"), c.notes.iter().map(|(k, v)| format!("{k}: {}", cut(v, 50))).collect::<Vec<_>>());
+        }
     }
 }

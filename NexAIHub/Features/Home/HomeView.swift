@@ -707,7 +707,7 @@ struct TimelineScreen: View {
         .searchable(text: $search)
         .refreshable { await laptop.refreshTimeline() }
         .toolbar {
-            ShareLink(item: days.flatMap(\.events).map { "\(Date(timeIntervalSince1970: $0.t).formatted(date: .numeric, time: .shortened))  \($0.text)" }.joined(separator: "\n"))
+            HandOverButton(name: "Timeline.txt") { days.flatMap(\.events).map { "\(Date(timeIntervalSince1970: $0.t).formatted(date: .numeric, time: .shortened))  \($0.text)" }.joined(separator: "\n") }
                 .disabled(days.isEmpty)
             Button("Clear") { confirmClear = true }
                 .disabled(laptop.timeline.isEmpty)
@@ -785,7 +785,7 @@ struct CheckupView: View {
             .loads { await laptop.refreshChecks() }
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    ShareLink(item: (laptop.checks ?? []).map { "[\($0.level)] \($0.title)\($0.detail.isEmpty ? "" : ": \($0.detail)")" }.joined(separator: "\n"))
+                    HandOverButton(name: "Checkup.txt") { (laptop.checks ?? []).map { "[\($0.level)] \($0.title)\($0.detail.isEmpty ? "" : ": \($0.detail)")" }.joined(separator: "\n") }
                         .disabled(laptop.checks == nil)
                 }
                 ToolbarItem(placement: .confirmationAction) {
