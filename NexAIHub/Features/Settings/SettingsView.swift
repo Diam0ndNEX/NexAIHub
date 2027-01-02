@@ -352,7 +352,7 @@ private struct HomeCardsEditor: View {
             }
         }
         .environment(\.editMode, .constant(.active))
-        .modifier(SettingsLook(title: "Cards on Home"))
+        .modifier(SettingsLook(title: "Cards on Now"))
     }
 }
 

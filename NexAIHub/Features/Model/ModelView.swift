@@ -41,6 +41,8 @@ struct ModelView: View {
                     presets
                 } else if let error = model.error {
                     Notice(text: error).nexCard()
+                } else if model.info != nil {
+                    Notice(level: "info", text: "No model server is in the laptop's start list yet. Add Basalt or llama.cpp under Laptop > Services > Edit start list, and its settings appear here.").nexCard()
                 } else {
                     ProgressView().frame(maxWidth: .infinity, minHeight: 160)
                 }

@@ -269,7 +269,7 @@ impl Processes {
             return failed("pid out of range");
         }
         if pid == std::process::id() as i64 {
-            return failed("that is the bridge itself. Restart it in Control instead.");
+            return failed("that is the bridge itself. Restart it under Laptop > Services instead.");
         }
         let done = capture(Command::new("taskkill").args(["/PID", &pid.to_string(), "/T", "/F"]), 15.0);
         *self.answer.lck() = None;

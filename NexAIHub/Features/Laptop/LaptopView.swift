@@ -101,8 +101,10 @@ struct LaptopView: View {
             }
             NavigationLink(value: LaptopPage.inside(.apps)) { RowLabel(icon: "macwindow.on.rectangle", title: "Apps and windows", chevron: true) }
             Button { router.showProjects = true } label: { RowLabel(icon: "arrow.triangle.branch", title: "Projects", chevron: true) }
-            Button { router.showAutomations = true } label: { RowLabel(icon: "bolt.badge.clock", title: "Automation", chevron: true) }
-            Button { router.showKeeps = true } label: { RowLabel(icon: "archivebox", title: "Folder backups", chevron: true) }
+            Menu {
+                Button("Automations", systemImage: "bolt.badge.clock") { router.showAutomations = true }
+                Button("Folder backups", systemImage: "archivebox") { router.showKeeps = true }
+            } label: { RowLabel(icon: "bolt.badge.clock", title: "Automations and backups", chevron: true) }
             NavigationLink(value: LaptopPage.controls) { RowLabel(icon: "switch.2", title: "Controls", value: "Volume, lock, power", chevron: true) }
         }
     }
@@ -127,9 +129,7 @@ struct LaptopView: View {
             Cell(id: "On today", icon: "calendar", value: s?.uptimeS.map { "since \(Format.duration($0))" } ?? "–") { inside(.days) },
             Cell(id: "Services", icon: "server.rack", value: services.services.isEmpty ? "–" : "\(running) of \(services.services.count) run") { router.laptopPath = [.services] },
             Cell(id: "Logs", icon: "doc.text.magnifyingglass", value: "Search all") { router.showLogSearch = true },
-            Cell(id: "Brightness", icon: "sun.max", value: "And power mode") { inside(.display) },
-            Cell(id: "Programs", icon: "square.stack.3d.up", value: "And updates") { inside(.programs) },
-            Cell(id: "More", icon: "laptopcomputer", value: "Crashes, startup") { router.inside = InsideStart(page: nil) },
+            Cell(id: "More", icon: "laptopcomputer", value: "Programs, crashes, startup") { router.inside = InsideStart(page: nil) },
         ]
     }
 
@@ -150,7 +150,7 @@ struct LaptopView: View {
                             Spacer(minLength: 0)
                         }
                         .padding(.horizontal, 13)
-                        .frame(minHeight: 50)
+                        .frame(minHeight: 46)
                         .background(Theme.surface)
                         .contentShape(Rectangle())
                     }

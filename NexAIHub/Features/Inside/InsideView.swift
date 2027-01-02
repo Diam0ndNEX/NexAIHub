@@ -696,7 +696,7 @@ private struct PortsPage: View {
                         }
                     }
                 }
-            } footer: { Text("Programs that wait for connections. To end one, see Monitor > Processes.") }
+            } footer: { Text("Programs that wait for connections. To end one, see Laptop > Memory.") }
                 .listRowBackground(Theme.surface)
         }
     }

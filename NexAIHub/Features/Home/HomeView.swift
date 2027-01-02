@@ -152,7 +152,7 @@ private struct NowHeader: View {
         if ["loading", "starting"].contains(state), let elapsed = model?.stateElapsedS { return "For \(Int(elapsed)) seconds" }
         if state == "ready", let tps = speed.latest?.tgTps { return "\(Int(tps.rounded())) tokens a second in the last answer" }
         if state == "stopped" { return "The model takes no memory now" }
-        return model.map { Format.shortName($0.name) } ?? ""
+        return model.map { Format.shortName($0.name) } ?? (services.services.isEmpty ? "" : "None is set up in the laptop's start list")
     }
     /// The model's own line; before it has one, the load of the graphics card.
     private var line: (values: [Double], top: Double?) {
@@ -170,10 +170,13 @@ private struct NowHeader: View {
                 }
             }
             Text(detail).font(.subheadline).foregroundStyle(.secondary).monospacedDigit()
-            LightLine(values: line.values, top: line.top, tint: model?.running == true ? Theme.accent : Theme.other)
-                .frame(height: 92)
-                .padding(.horizontal, -Spacing.md)
-                .padding(.top, 4)
+            // Nothing measured or nothing done: no flat line over an empty page.
+            if line.values.contains(where: { $0 > 0 }) {
+                LightLine(values: line.values, top: line.top, tint: model?.running == true ? Theme.accent : Theme.other)
+                    .frame(height: 92)
+                    .padding(.horizontal, -Spacing.md)
+                    .padding(.top, 4)
+            }
             if (live?.asks.count ?? 0) > 1 {
                 Text("\((live?.asks.count ?? 1) - 1) more in line").font(.caption).foregroundStyle(.secondary)
             }

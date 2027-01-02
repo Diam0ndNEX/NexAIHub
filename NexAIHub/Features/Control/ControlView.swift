@@ -91,7 +91,12 @@ struct ControlsPage: View {
 
     var body: some View {
         Page {
-            if connection.linkState.isConnected { QuickControlsCard() } else { OfflineCard() }
+            if connection.linkState.isConnected {
+                QuickControlsCard()
+                RowGroup {
+                    NavigationLink(value: LaptopPage.inside(.display)) { RowLabel(icon: "sun.max", title: "Brightness and power mode", chevron: true) }
+                }
+            } else { OfflineCard() }
         } trailing: {
             if connection.linkState.isConnected {
                 ClipboardCard()

@@ -356,8 +356,16 @@ jobs:
               {"id": "fake1", "name": "Fake One (test)", "port": 18081, "log": d + "/one.log",
                "start": {"command": run % (root, 18081, "one")}},
               {"id": "fake2", "name": "Fake Two", "port": 18082, "log": d + "/two.log",
-               "start": {"command": run % (root, 18082, "two")}}]},
+               "start": {"command": run % (root, 18082, "two")}},
+              {"id": "basalt", "name": "Basalt (model server)", "port": 18083, "log": d + "/basalt.log",
+               "health_url": "http://127.0.0.1:18083/health",
+               "start": {"command": '"%s/basalt" serve "%s/Qwen4-35B-NVFP4.basalt" --port 18083 --max-context 262144 --kv nvfp4' % (d, d)}}]},
               open(d + "/services.json", "w"))
+          with open(d + "/basalt", "w") as f:
+              f.write('#!/bin/sh\nexec python3 "%s/nexcore/tests/fake_basalt.py" "$@"\n' % root)
+          os.chmod(d + "/basalt", 0o755)
+          for name in ("Qwen4-35B-NVFP4", "Agnes-3.1-Flash"):
+              open("%s/%s.basalt" % (d, name), "w").close()
           json.dump({"commands": [
               {"id": "hello", "name": "Say hello", "command": "echo hello", "confirm": True},
               {"id": "space", "name": "Free disk space", "command": "df -h /"}]},

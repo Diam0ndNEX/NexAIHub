@@ -49,7 +49,7 @@ struct Page<Leading: View, Trailing: View>: View {
                     }
                     .frame(maxWidth: 1200)
                 } else {
-                    VStack(spacing: Spacing.md) {
+                    VStack(spacing: 14) {
                         leading
                         trailing
                     }

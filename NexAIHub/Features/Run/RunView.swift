@@ -252,7 +252,7 @@ private struct CommandsPage: View {
     private func menu(_ command: CommandInfo) -> some View {
         let pinned = settings.pinnedCommands.contains(command.id)
         return Menu {
-            Button(pinned ? "Remove from Home" : "Pin to Home",
+            Button(pinned ? "Remove from Now" : "Pin to Now",
                    systemImage: pinned ? "pin.slash" : "pin") {
                 settings.togglePin(command.id)
             }

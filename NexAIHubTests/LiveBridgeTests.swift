@@ -43,7 +43,7 @@ final class LiveBridgeTests: XCTestCase {
         _ = try await client.system()
         _ = try await client.systemHistory(seconds: 60)
         let services = try await client.services()
-        XCTAssertEqual(services.services.count, 3)
+        XCTAssertEqual(services.services.count, 4)
         _ = try await client.commands()
         _ = try await client.commandHistory()
         _ = try await client.schedules()
@@ -237,18 +237,49 @@ final class LiveBridgeTests: XCTestCase {
         XCTAssertEqual(again.conversations.first?.messages.count, 2)
     }
 
+    // MARK: Model (6.0)
+
+    /// Another context, tried for real, and back again.
+    func testModelSettings() async throws {
+        let model = stores.model
+        await model.refresh()
+        XCTAssertFalse(model.tooOld)
+        let basalt = try XCTUnwrap(model.active)
+        XCTAssertEqual(basalt.model?.name, "Qwen4 35B")
+        func context() -> String? { model.info?.engines.first?.settings.first { $0.key == "max-context" }?.value }
+        XCTAssertEqual(context(), "262144")
+        XCTAssertNotNil(basalt.settings.first { $0.key == "brand-new-thing" }, "what only this version knows")
+        XCTAssertEqual(model.info?.models.count, 2)
+        _ = try await client.serviceAction(id: "basalt", action: "start")
+        for value in ["65536", "262144"] {
+            try await model.change("basalt", EngineChange(values: ["max-context": value]))
+            try await wait("the model with \(value)") { !model.busy && context() == value }
+            XCTAssertEqual(model.run?.ok, true, model.run?.message ?? "")
+        }
+        try await model.change("basalt", EngineChange(values: ["max-context": "999999"]))
+        try await wait("going back") { model.run?.running == false }
+        XCTAssertEqual(model.run?.ok, false)
+        try await draw(AnyView(ModelView()), named: "model-running", size: CGSize(width: 402, height: 874), dark: true, router: AppRouter())
+        _ = try await client.serviceAction(id: "basalt", action: "stop")
+    }
+
     // MARK: Screens
 
     /// Draws every screen with live data on iPhone and iPad sizes, in both
     /// appearances. A missing environment object or a layout loop crashes
     /// here instead of on the phone. The pictures land in the test results.
     func testEveryScreenDraws() async throws {
+        // With a model that runs and numbers that came in, as on a real evening.
+        _ = try await client.serviceAction(id: "basalt", action: "start")
+        stores.system.addConsumer()
+        defer { stores.system.removeConsumer() }
+        try await wait("the first numbers") { self.stores.system.latest != nil }
         await stores.laptop.refreshAll()
         await stores.services.refresh()
         await stores.commands.refresh()
         await stores.model.refresh()
         XCTAssertFalse(stores.model.tooOld)
-        XCTAssertEqual(stores.services.services.count, 3, "the screens would be drawn empty")
+        XCTAssertEqual(stores.services.services.count, 4, "the screens would be drawn empty")
         XCTAssertNotNil(stores.laptop.stack)
         let router = AppRouter()
         let id = stores.chat.newChat()
@@ -256,7 +287,7 @@ final class LiveBridgeTests: XCTestCase {
             try await wait("reply") { self.stores.chat.activeID == nil }
         }
         let screens: [(String, AnyView)] = [
-            ("now", AnyView(NowView())), ("model", AnyView(ModelView())), ("laptop", AnyView(LaptopView())),
+            ("now", AnyView(NowView())), ("model", AnyView(ModelView())), ("engine", AnyView(NavigationStack { EngineSettingsView(engineID: "basalt") })), ("laptop", AnyView(LaptopView())),
             ("services", AnyView(NavigationStack { ServicesPage() })), ("controls", AnyView(NavigationStack { ControlsPage() })),
             ("service", AnyView(NavigationStack { ServiceScreen(serviceID: "fake1") })),
             ("log", AnyView(NavigationStack { LogScreen(serviceID: "fake1", serviceName: "Fake") })),
@@ -284,6 +315,7 @@ final class LiveBridgeTests: XCTestCase {
             try await draw(AnyView(SettingsView()), named: "settings-\(page.rawValue)",
                            size: CGSize(width: 402, height: 874), dark: true, router: router)
         }
+        _ = try await client.serviceAction(id: "basalt", action: "stop")
     }
 
     /// 4.3: the model makes files, scripts wait for the owner.
@@ -961,6 +993,7 @@ final class LiveBridgeTests: XCTestCase {
         let host = UIHostingController(rootView: view
             .nexStores(stores)
             .environmentObject(router)
+            .tint(Theme.accent)
             .environment(\.horizontalSizeClass, size.width > 700 ? .regular : .compact))
         window.rootViewController = host
         window.makeKeyAndVisible()

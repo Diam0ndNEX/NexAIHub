@@ -35,8 +35,8 @@ struct RowLabel: View {
                 Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary).accessibilityHidden(true)
             }
         }
-        .padding(.vertical, 7)
-        .frame(minHeight: 46)
+        .padding(.vertical, 5)
+        .frame(minHeight: 44)
         .contentShape(Rectangle())
     }
 }

@@ -271,7 +271,7 @@ pub fn checkup(f: &Facts) -> J {
             "Turn on Settings > Watchdog, and Basalt and the Hermes gateway are started again after a crash or when they hang.".into(), J::Null);
     }
     if !f.guarded {
-        add("guard", WARN, "Nobody restarts the bridge after a crash".into(), "Restart Nex Bridge once in Control to fix that.".into(), J::Null);
+        add("guard", WARN, "Nobody restarts the bridge after a crash".into(), "Restart Nex Bridge once under Laptop > Services to fix that.".into(), J::Null);
     }
     for (i, issue) in f.issues.iter().enumerate() {
         add(&format!("issue-{i}"), WARN, "Bridge setup".into(), issue.clone(), J::Null);
