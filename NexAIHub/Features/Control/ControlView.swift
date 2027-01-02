@@ -539,11 +539,12 @@ private struct QuickControlsCard: View {
 
     private let rows: [[Control]] = [
         [.init(id: "lock", title: "Lock", icon: "lock"),
-         .init(id: "display_off", title: "Screen off", icon: "display"),
-         .init(id: "mute", title: "Mute", icon: "speaker.slash"),
-         .init(id: "volume_down", title: "Quieter", icon: "speaker.minus")],
-        [.init(id: "volume_up", title: "Louder", icon: "speaker.plus"),
-         .init(id: "previous", title: "Previous", icon: "backward.end"),
+         .init(id: "display_off", title: "Screen off", icon: "moon"),
+         .init(id: "display_on", title: "Screen on", icon: "sun.max")],
+        [.init(id: "mute", title: "Mute", icon: "speaker.slash"),
+         .init(id: "volume_down", title: "Quieter", icon: "speaker.minus"),
+         .init(id: "volume_up", title: "Louder", icon: "speaker.plus")],
+        [.init(id: "previous", title: "Previous", icon: "backward.end"),
          .init(id: "play_pause", title: "Play or pause", icon: "playpause"),
          .init(id: "next", title: "Next", icon: "forward.end")],
     ]

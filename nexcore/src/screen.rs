@@ -40,6 +40,8 @@ pub struct Wish {
 
 pub struct Screen {
     fake: bool,
+    /// For tests: the made-up screen is off.
+    pub dark: std::sync::atomic::AtomicBool,
     one: Mutex<()>,
     /// Counts what came from the phone: after it, looking is quick again.
     touched: Arc<AtomicU64>,
@@ -48,19 +50,33 @@ pub struct Screen {
 }
 impl Screen {
     pub fn new(fake: bool) -> Screen {
-        Screen { fake, one: Mutex::new(()), touched: Default::default(), down: Default::default(), asked: Default::default() }
+        Screen { fake, dark: Default::default(), one: Mutex::new(()), touched: Default::default(), down: Default::default(), asked: Default::default() }
     }
     fn monitors(&self) -> Vec<Monitor> {
         if self.fake { vec![Monitor { left: 0, top: 0, width: 1600, height: 1000, main: true }] } else { imp::monitors() }
     }
+    fn is_dark(&self) -> bool {
+        if self.fake { self.dark.load(Ordering::Relaxed) } else { crate::os::screen_is_on() == Some(false) }
+    }
+    /// Windows draws nothing while the screen is off.
+    pub fn wake(&self) -> bool {
+        let _one = self.one.lck();
+        if self.fake {
+            self.dark.store(false, Ordering::Relaxed);
+            return true;
+        }
+        crate::laptop::wake_screen()
+    }
     /// Why there is no picture, if there is none.
     fn problem(&self) -> Option<(&'static str, &'static str)> {
         if self.fake {
-            None
+            self.is_dark().then_some(("dark", "The laptop's screen is off."))
         } else if !crate::os::WINDOWS {
             Some(("unsupported", "The screen can only be shown on Windows."))
         } else if !crate::os::has_desktop() {
             Some(("no_desktop", "The bridge was started before login, so it can't see the screen. Log in, then restart it from Start Everything.bat."))
+        } else if self.is_dark() {
+            Some(("dark", "The laptop's screen is off."))
         } else if imp::locked() {
             Some(("locked", "The laptop is locked, or Windows is asking for permission. Windows lets nobody see or press that from outside."))
         } else {
@@ -85,6 +101,11 @@ impl Screen {
             *n += 1;
             *n
         };
+        // Somebody starts to watch: that is what a screen is on for. Turned
+        // off while watching, it stays off until the phone asks for it.
+        if wish.seen.is_empty() && self.problem().is_some_and(|p| p.0 == "dark") {
+            self.wake();
+        }
         let mut pause = 30;
         let mut touched = self.touched.load(Ordering::Relaxed);
         loop {
@@ -97,6 +118,9 @@ impl Screen {
                     continue;
                 }
                 return Ok(Picture { about: json!({"n": state, "state": state, "message": message}), jpeg: vec![] });
+            }
+            if !self.fake {
+                crate::os::keep_screen_on();
             }
             let monitors = self.monitors();
             let m = monitors.get(wish.screen).or(monitors.first()).ok_or("There is no screen. The lid may be closed without a monitor.")?;
@@ -474,6 +498,20 @@ mod tests {
         assert_eq!(c.about["part"], json!([0.5, 0.5, 0.5, 0.5]));
     }
     #[test]
+    fn a_dark_screen() {
+        let s = Screen::new(true);
+        // Off when somebody starts to watch: it goes on.
+        s.dark.store(true, Ordering::Relaxed);
+        assert_eq!(s.public()["state"], "dark");
+        let a = s.next(&wish("")).unwrap();
+        assert!(a.about["state"] == "ok" && !a.jpeg.is_empty());
+        // Turned off while watching: it stays off until asked.
+        s.dark.store(true, Ordering::Relaxed);
+        let b = s.next(&wish(&txt(&a.about, "n"))).unwrap();
+        assert!(b.about["state"] == "dark" && b.jpeg.is_empty());
+        assert!(s.wake() && s.public()["state"] == "ok");
+    }
+    #[test]
     fn what_the_phone_sends() {
         let m = Monitor { left: -1920, top: 100, width: 1920, height: 1080, main: false };
         let s = |v: J| step(&v, &m);
@@ -494,7 +532,7 @@ mod tests {
     #[test]
     fn the_real_screen() {
         let s = Screen::new(false);
-        println!("{}", s.public());
+        println!("{} screen on: {:?}, woken: {}", s.public(), crate::os::screen_is_on(), s.wake());
         if s.problem().is_none() && !s.monitors().is_empty() {
             let p = s.next(&wish("")).unwrap();
             println!("{} {}", p.about, p.jpeg.len());

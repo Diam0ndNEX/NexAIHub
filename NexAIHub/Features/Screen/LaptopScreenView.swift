@@ -111,6 +111,7 @@ struct LaptopScreenView: View {
                     attempt("Copied") { UIPasteboard.general.string = try await laptop.clipboard() }
                 }
             }
+            Button("Turn the screen off", systemImage: "moon") { attempt("Screen off") { try await laptop.quick("display_off") } }
             Button("Lock the laptop", systemImage: "lock") { attempt("Locked") { try await laptop.quick("lock") } }
             Button("How to use it", systemImage: "questionmark.circle") { help = true }
         } label: { Image(systemName: "ellipsis.circle").frame(width: 44, height: 44) }
@@ -141,6 +142,16 @@ struct LaptopScreenView: View {
             note("faceid", "Waiting for Face ID")
         } else if let problem = store.problem {
             note("wifi.exclamationmark", problem)
+        } else if store.dark {
+            VStack(spacing: 0) {
+                note("display", "The laptop's screen is off.")
+                Button { store.wake() } label: {
+                    if store.waking { ProgressView() } else { Label("Turn the screen on", systemImage: "power") }
+                }
+                .buttonStyle(.nexPrimary)
+                .fixedSize()
+                .disabled(store.waking)
+            }
         } else if let blocked = store.blocked {
             note("lock.laptopcomputer", blocked)
         } else if store.whole == nil {

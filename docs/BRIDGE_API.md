@@ -747,7 +747,7 @@ part: the guide and the tool descriptions. (4.4)
 
 ### Laptop controls
 
-- `POST /v1/quick {"action"}`: lock, display_off, mute, volume_up,
+- `POST /v1/quick {"action"}`: lock, display_off, display_on, mute, volume_up,
   volume_down, play_pause, next, previous. `dry_run: true` only validates.
 - `GET /v1/clipboard` -> `{"ok", "text", "message"}`;
   `POST /v1/clipboard {"text"}`.

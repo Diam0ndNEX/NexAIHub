@@ -74,6 +74,11 @@ extension BridgeClient {
         }
     }
 
+    /// Turns the laptop's screen on and waits for it.
+    func wakeScreen() async throws {
+        _ = try await send(ScreenInfo.self, method: "POST", path: "/v1/screen/wake")
+    }
+
     func screenInput(_ input: ScreenInput) async throws {
         guard let request = makeRequest(method: "POST", path: "/v1/screen/input", body: try body(input)) else { throw BridgeError.offline }
         do {
@@ -115,6 +120,9 @@ final class ScreenStore: ObservableObject {
     /// Why nothing can be seen: locked, no desktop.
     @Published private(set) var blocked: String?
     @Published private(set) var problem: String?
+    /// The laptop's screen was turned off.
+    @Published private(set) var dark = false
+    @Published private(set) var waking = false
     @Published private(set) var rate = ""
     @Published var screen = 0 { didSet { if screen != oldValue { again() } } }
     @Published var quality: Quality {
@@ -212,6 +220,7 @@ final class ScreenStore: ObservableObject {
             let (frame, data) = try await task.value
             problem = nil
             blocked = frame.state == "ok" ? nil : frame.message
+            dark = frame.state == "dark"
             // Something else is wanted meanwhile: this one is old.
             guard screen == self.screen, !task.isCancelled else { return }
             self.seen = frame.n
@@ -296,6 +305,18 @@ final class ScreenStore: ObservableObject {
     func click(_ button: String = "left", at point: CGPoint? = nil) {
         if let point { send(.move(point)) }
         send(.down(button), .up(button))
+    }
+
+    func wake() {
+        guard !waking, let connection else { return }
+        waking = true
+        Task {
+            defer { waking = false }
+            do {
+                try await connection.call { try await $0.wakeScreen() }
+                again()
+            } catch { onProblem?(error.localizedDescription) }
+        }
     }
 
     func loadScreens() async {

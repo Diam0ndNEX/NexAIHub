@@ -1294,6 +1294,13 @@ impl Bridge {
                 let p = self.screen.next(&wish).map_err(|e| err(502, "screen", e))?;
                 Ok(Out::Picture(p.about.to_string(), p.jpeg))
             }
+            ("POST", ["screen", "wake"]) => {
+                self.need_terminal()?;
+                if !self.screen.wake() {
+                    return Err(err(409, "screen", "Windows did not turn the screen on. If the lid is closed, open it."));
+                }
+                ok(self.screen.public())
+            }
             ("POST", ["screen", "input"]) => {
                 self.need_terminal()?;
                 self.screen.input(&req.json()?).map_err(|e| err(409, "screen", e)).and_then(ok)

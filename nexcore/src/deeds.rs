@@ -66,6 +66,7 @@ pub fn words(method: &str, path: &str) -> Option<String> {
         ("GET", _) => return None,
         (_, ["chat", "jobs"]) => "Asked the model",
         (_, ["chat" | "chats" | "app-settings", ..]) => return None,
+        (_, ["screen", "wake"]) => "Turned the screen on",
         (_, ["screen", "input"]) => "Used mouse and keyboard",
         (_, ["terminals"]) => "Opened a terminal",
         (_, ["terminals", _, "input"] | ["terminal" , ..]) => "Used a terminal",

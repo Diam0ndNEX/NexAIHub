@@ -122,7 +122,7 @@ pub fn power(action: &str, delay: i64, dry: bool) -> J {
 
 // ----------------------------------------------------- lock, volume, clipboard
 
-const QUICK: [(&str, u8); 9] = [("lock", 0), ("ring", 0), ("display_off", 0), ("mute", 0xAD), ("volume_down", 0xAE), ("volume_up", 0xAF), ("next", 0xB0), ("previous", 0xB1), ("play_pause", 0xB3)];
+const QUICK: [(&str, u8); 10] = [("lock", 0), ("ring", 0), ("display_off", 0), ("display_on", 0), ("mute", 0xAD), ("volume_down", 0xAE), ("volume_up", 0xAF), ("next", 0xB0), ("previous", 0xB1), ("play_pause", 0xB3)];
 fn blocked() -> Option<J> {
     if !os::WINDOWS {
         return Some(failed("this works on Windows only"));
@@ -157,12 +157,33 @@ pub fn quick(action: &str, dry: bool) -> Result<J, String> {
             os::screen_off();
             (true, "Screen off")
         }
+        "display_on" if wake_screen() => (true, "Screen on"),
+        "display_on" => (false, "Windows did not turn the screen on. If the lid is closed, open it."),
         _ => {
             os::press(*key, if action.starts_with("volume") { 3 } else { 1 });
             (true, "Done")
         }
     };
     Ok(json!({"ok": ok, "action": action, "message": text}))
+}
+/// Turns the screen on and waits for it. False when it stays dark.
+pub fn wake_screen() -> bool {
+    if os::screen_is_on() == Some(true) {
+        os::keep_screen_on();
+        return true;
+    }
+    for round in 0..3 {
+        os::screen_on(round > 0);
+        for _ in 0..12 {
+            sleep(0.1);
+            // Not every Windows tells: then it was tried, and that is that.
+            if os::screen_is_on() != Some(false) {
+                sleep(0.3); // until something is drawn
+                return true;
+            }
+        }
+    }
+    false
 }
 /// Shows a web page in the laptop's own browser.
 pub fn open_link(url: &str) -> Result<J, String> {

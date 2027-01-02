@@ -229,6 +229,11 @@ mod imp {
         false
     }
     pub fn screen_off() {}
+    pub fn screen_is_on() -> Option<bool> {
+        None
+    }
+    pub fn screen_on(_keys: bool) {}
+    pub fn keep_screen_on() {}
     pub fn press(_key: u8, _times: u32) {}
     pub fn beep(_tone: u32, _ms: u32) {}
     pub fn clipboard() -> Option<String> {
@@ -265,6 +270,7 @@ mod imp {
     use std::ffi::c_void;
     use std::mem::{size_of, zeroed};
     use std::ptr::{null, null_mut};
+    use std::sync::atomic::{AtomicU32, Ordering};
     use windows_sys::core::PCSTR;
     use windows_sys::Win32::Foundation::*;
     use windows_sys::Win32::NetworkManagement::IpHelper::*;
@@ -283,7 +289,7 @@ mod imp {
     use windows_sys::Win32::System::Threading::*;
     use windows_sys::Win32::System::IO::OVERLAPPED;
     use windows_sys::Win32::System::Diagnostics::Debug::{SetThreadErrorMode, SEM_FAILCRITICALERRORS};
-    use windows_sys::Win32::UI::Input::KeyboardAndMouse::keybd_event;
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{keybd_event, mouse_event};
     use windows_sys::Win32::UI::Shell::*;
     use windows_sys::Win32::UI::WindowsAndMessaging::PostMessageW;
 
@@ -629,6 +635,61 @@ mod imp {
         // Broadcast, WM_SYSCOMMAND, SC_MONITORPOWER, 2 = off. Posted, so a
         // hung window can't block the bridge.
         unsafe { PostMessageW(0xFFFF as HWND, 0x0112, 0xF170, 2) };
+    }
+    /// 0 off, 1 on, 2 dimmed; 9 while Windows has not told yet.
+    static SCREEN: AtomicU32 = AtomicU32::new(9);
+    unsafe extern "system" fn screen_changed(_: *const c_void, kind: u32, setting: *const c_void) -> u32 {
+        if kind == 0x8013 && !setting.is_null() {
+            let s = &*(setting as *const POWERBROADCAST_SETTING);
+            if s.DataLength >= 1 {
+                SCREEN.store(s.Data[0] as u32, Ordering::Relaxed);
+            }
+        }
+        0
+    }
+    /// Windows tells each change by itself, and how it is right away.
+    pub fn screen_is_on() -> Option<bool> {
+        #[repr(C)]
+        struct Subscription(unsafe extern "system" fn(*const c_void, u32, *const c_void) -> u32, *mut c_void);
+        // GUID_CONSOLE_DISPLAY_STATE
+        const STATE: windows_sys::core::GUID = windows_sys::core::GUID::from_u128(0x6fe69556_704a_47a0_8f24_c28d936fda47);
+        static ONCE: std::sync::Once = std::sync::Once::new();
+        ONCE.call_once(|| {
+            // For as long as the program runs.
+            let s = Box::leak(Box::new(Subscription(screen_changed, null_mut())));
+            let mut handle = null_mut();
+            unsafe { PowerSettingRegisterNotification(&STATE, 2, s as *mut _ as HANDLE, &mut handle) };
+            for _ in 0..20 {
+                if SCREEN.load(Ordering::Relaxed) != 9 {
+                    break;
+                }
+                sleep(0.01);
+            }
+        });
+        match SCREEN.load(Ordering::Relaxed) {
+            0 => Some(false),
+            1 | 2 => Some(true),
+            _ => None,
+        }
+    }
+    /// What wakes it is somebody at the mouse: one point there and back. A
+    /// key nobody has (F15) helps where the mouse alone does not.
+    pub fn screen_on(keys: bool) {
+        unsafe {
+            SetThreadExecutionState(ES_DISPLAY_REQUIRED | ES_SYSTEM_REQUIRED);
+            mouse_event(1, 1, 0, 0, 0);
+            mouse_event(1, -1, 0, 0, 0);
+            if keys {
+                PostMessageW(0xFFFF as HWND, 0x0112, 0xF170, -1);
+                keybd_event(0x7E, 0, 0, 0);
+                keybd_event(0x7E, 0, 2, 0);
+            }
+        }
+    }
+    /// Starts Windows' own count to "screen off" again, nothing more: when
+    /// nobody calls this any longer, it goes off as always.
+    pub fn keep_screen_on() {
+        unsafe { SetThreadExecutionState(ES_DISPLAY_REQUIRED | ES_SYSTEM_REQUIRED) };
     }
     pub fn beep(tone: u32, ms: u32) {
         unsafe { windows_sys::Win32::System::Diagnostics::Debug::Beep(tone, ms) };
