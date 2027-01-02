@@ -62,7 +62,8 @@ NexAIHub/                    repo root
                              (commands), terminals + pty (real consoles), jobs + engine (chat), chattools,
                              chatfiles, chats, insights (timeline, usage, checkup),
                              sampler, speed, events (live stream, ntfy), security,
-                             laptop, os (everything Windows), panel.html (the browser)
+                             laptop, files (all drives), screen, projects (git, gh),
+                             os (everything Windows), panel.html (the browser)
   nexcore/tests/             http_test.py (every route), e2e_test.py (guard, command
                              line, new features), bench.py (speed of two bridges)
   bridge/                    config.json, services.json, data/, nexcore.exe: only on the
@@ -76,6 +77,8 @@ NexAIHub/                    repo root
     Features/                Home, Control, Monitor, Run, Chat, Settings, Onboarding
     Terminal/                TerminalScreen (the emulator, no UIKit: tested on Linux),
                              TerminalCanvas (draws it, keys, touch), TerminalStore, -Page, -Prefs
+    Files/                   DiskStore, FilesView, TextFileEditor (5.2: all of the laptop's files)
+    Features/Screen, Features/Projects   the laptop's screen; Git and GitHub (5.2)
     Markdown/, Models/, Intents/
   NexWidget/                 widget (reads the snapshot the app writes)
   NexAIHubTests/             V4Tests (logic), LiveBridgeTests (app vs. real bridge)

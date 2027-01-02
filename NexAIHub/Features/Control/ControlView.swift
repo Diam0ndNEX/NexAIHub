@@ -25,12 +25,16 @@ struct ControlView: View {
                 if connection.linkState.isConnected {
                     QuickControlsCard()
                     VStack(alignment: .leading, spacing: Spacing.sm) {
-                        CardHeader(title: "Files")
-                        Text("Download files from folders of your laptop, also those Hermes made.")
+                        CardHeader(title: "On the laptop")
+                        Text("Every drive and folder, what its screen shows, and your Git projects.")
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
-                        Button("Open files") { router.showLaptopFiles = true }
-                            .buttonStyle(.nexSecondary)
+                        HStack(spacing: Spacing.sm) {
+                            Button("Files") { router.showLaptopFiles = true }
+                            Button("Screen") { router.showScreen = true }
+                            Button("Projects") { router.showProjects = true }
+                        }
+                        .buttonStyle(.nexSecondary)
                     }
                     .nexCard()
                     ClipboardCard()

@@ -45,7 +45,7 @@ struct BridgeClient {
 
     // MARK: - Errors
 
-    private func mapError(_ error: Error) -> Error {
+    func mapError(_ error: Error) -> Error {
         if let urlError = error as? URLError {
             switch urlError.code {
             case .timedOut: return BridgeError.timeout
@@ -89,7 +89,7 @@ struct BridgeClient {
         return request
     }
 
-    private func body<T: Encodable>(_ value: T) throws -> Data {
+    func body<T: Encodable>(_ value: T) throws -> Data {
         try BridgeJSON.encoder.encode(value)
     }
 
@@ -97,7 +97,7 @@ struct BridgeClient {
     /// M18: every request, reply and failure is also written to ActivityLog
     /// (method + URL + status + duration, or the URLError detail) — never the
     /// body, so the token and PIN stay out of the shareable log.
-    private func send<T: Decodable>(_ type: T.Type, method: String, path: String,
+    func send<T: Decodable>(_ type: T.Type, method: String, path: String,
                                     requestBody: Data? = nil, auth: Bool = true,
                                     timeoutOverride: TimeInterval? = nil) async throws -> T {
         guard let request = makeRequest(method: method, path: path, body: requestBody,
@@ -865,7 +865,7 @@ struct BridgeClient {
 
     /// Saves to a temporary place under its real name, for previews and the
     /// share sheet.
-    private func download(_ path: String, name: String) async throws -> URL {
+    func download(_ path: String, name: String) async throws -> URL {
         guard let request = makeRequest(method: "GET", path: path, timeoutOverride: 120)
         else { throw BridgeError.offline }
         ActivityLog.shared.log("-> download \(name)", level: "net")
@@ -885,7 +885,7 @@ struct BridgeClient {
         }
     }
 
-    private static func check(_ response: URLResponse, _ data: Data) throws {
+    static func check(_ response: URLResponse, _ data: Data) throws {
         guard let http = response as? HTTPURLResponse else { throw BridgeError.offline }
         if http.statusCode == 401 { throw BridgeError.unauthorized }
         guard (200..<300).contains(http.statusCode) else {

@@ -260,7 +260,8 @@ final class LiveBridgeTests: XCTestCase {
             ("monitor", AnyView(MonitorView())), ("run", AnyView(RunView())),
             ("chat", AnyView(ChatListView())), ("settings", AnyView(SettingsView())),
             ("search", AnyView(CommandPalette())), ("checkup", AnyView(CheckupView())),
-            ("laptop-files", AnyView(LaptopFilesView())),
+            ("laptop-files", AnyView(FilesView())), ("screen", AnyView(LaptopScreenView())),
+            ("projects", AnyView(ProjectsView())),
             ("automations", AnyView(AutomationsView())), ("log-search", AnyView(LogSearchView())),
             ("speedtest", AnyView(SpeedTestView())), ("processes", AnyView(ProcessesView())),
             ("timeline", AnyView(NavigationStack { TimelineScreen() })),
@@ -344,6 +345,145 @@ final class LiveBridgeTests: XCTestCase {
         let left = try await client.chatFiles(chat: id)
         XCTAssertTrue(left.isEmpty)
         _ = try await client.laptopFolders()
+    }
+
+    /// 5.2: every folder of the laptop, with everything one can do there.
+    func testFilesOnTheLaptop() async throws {
+        let disk = stores.disk
+        var said: [(String, Bool)] = []
+        disk.onDone = { said.append(($0, $1)) }
+        disk.showHidden = false
+        await disk.loadPlaces()
+        XCTAssertNil(disk.problem)
+        let home = try XCTUnwrap(disk.places?.places.first { $0.name == "Home" }?.path)
+        XCTAssertFalse(try XCTUnwrap(disk.places?.drives).isEmpty)
+        let ground = try await disk.make("nexcore-test-\(UUID().uuidString.prefix(8))", in: home, file: false).path
+        defer { Task { try? await client.diskStart(DiskWorkRequest(action: "delete", paths: [ground], forever: true)) } }
+
+        func settled(_ what: String) async throws {
+            try await wait(what, seconds: 30) { disk.works.isEmpty && !said.isEmpty }
+            XCTAssertEqual(said.last?.1, false, said.last?.0 ?? "")
+            said = []
+        }
+        let local = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try Data("eins\r\nzwei\r\n".utf8).write(to: local)
+        try await disk.upload([(local, "Grüße & mehr.txt"), (local, ".hidden")], to: ground)
+        let a = try await disk.make("a", in: ground, file: false).path
+        var listing = try await disk.list(ground)
+        XCTAssertEqual(disk.shown(listing, filter: "").map(\.name), ["a", "Grüße & mehr.txt"])
+        XCTAssertEqual(disk.recent.first, ground)
+        let file = LaptopPath.join(ground, "Grüße & mehr.txt")
+        let copy = try await client.diskDownload(file)
+        XCTAssertEqual(try Data(contentsOf: copy), try Data(contentsOf: local))
+
+        // Edit, and notice a change made meanwhile.
+        let text = try await client.diskText(file)
+        XCTAssertEqual(text.text, "eins\nzwei\n")
+        XCTAssertTrue(text.crlf)
+        func save(_ words: String, seen: Double) async throws -> DiskText {
+            try await client.diskSave(DiskTextSave(path: file, text: words, encoding: text.encoding, crlf: text.crlf,
+                                                   modified: seen, anyway: false))
+        }
+        let new = try await save("drei\n", seen: text.modified)
+        XCTAssertEqual(new.size, 6)
+        do {
+            _ = try await save("vier\n", seen: text.modified - 10)
+            XCTFail("an old version was written over a newer one")
+        } catch BridgeError.server(let code, _) { XCTAssertEqual(code, "changed") }
+
+        disk.carried = .init(paths: [file], moving: false)
+        try await disk.putDown(in: a)
+        XCTAssertNil(disk.carried)
+        try await settled("copy")
+        try await disk.start(DiskWorkRequest(action: "zip", paths: [a], to: ground))
+        try await settled("zip")
+        try await disk.rename(a, to: "b")
+        listing = try await disk.list(ground)
+        XCTAssertEqual(disk.shown(listing, filter: "").map(\.name), ["b", "a.zip", "Grüße & mehr.txt"])
+        var found: DiskWork?
+        try await disk.look(DiskWorkRequest(action: "search", paths: [ground], text: "DREI", inside: true)) { found = $0 }
+        XCTAssertEqual(found?.results.compactMap(\.hit?.line), [1, 1])
+        try await disk.look(DiskWorkRequest(action: "sizes", paths: [ground])) { found = $0 }
+        XCTAssertEqual(found?.state, "done")
+        XCTAssertFalse(try XCTUnwrap(found?.largest).isEmpty)
+        try await disk.start(DiskWorkRequest(action: "delete", paths: [file]))
+        try await settled("delete")
+        let gone = try? await client.diskInfo(file)
+        XCTAssertNil(gone)
+
+        let path = Binding<[FilePlace]>.constant([])
+        let screens: [(String, AnyView)] = [
+            ("files-folder", AnyView(NavigationStack { FolderScreen(folder: ground, path: path, close: {}) })),
+            ("files-sizes", AnyView(NavigationStack { SizesScreen(folder: ground, path: path) })),
+            ("files-search", AnyView(NavigationStack { FileSearchScreen(folder: ground, text: "a", path: path) })),
+            ("files-editor", AnyView(TextFileEditor(path: LaptopPath.join(LaptopPath.join(ground, "b"), "Grüße & mehr.txt")))),
+            ("files-root", AnyView(NavigationStack { FolderScreen(folder: "/", path: path, close: {}) })),
+        ]
+        for (name, screen) in screens {
+            try await draw(screen, named: name, size: CGSize(width: 402, height: 874), dark: true, router: AppRouter())
+        }
+    }
+
+    /// 5.2: pictures of the screen arrive, and the mouse gets through.
+    func testLaptopScreen() async throws {
+        let screen = ScreenStore()
+        var problems: [String] = []
+        screen.onProblem = { problems.append($0) }
+        screen.start(stores.connection)
+        defer { screen.stop() }
+        try await wait("picture", seconds: 30) { screen.whole != nil }
+        XCTAssertEqual(screen.size, CGSize(width: 1600, height: 1000))
+        XCTAssertNil(screen.blocked)
+        let first = screen.whole?.image
+        screen.send(.move(CGPoint(x: 0.5, y: 0.5)), .move(CGPoint(x: 0.6, y: 0.5)))
+        screen.click("right")
+        screen.send(.type("Grüße"), .press("c", ["ctrl"]))
+        try await wait("next picture", seconds: 30) { screen.whole?.image !== first }
+        // Zoomed in: only that part, sharper.
+        screen.show(CGRect(x: 0.5, y: 0.25, width: 0.25, height: 0.25), points: 400)
+        try await wait("part", seconds: 30) { screen.detail != nil }
+        XCTAssertEqual(screen.detail?.part.minX ?? 0, 0.5, accuracy: 0.001)
+        await screen.loadScreens()
+        XCTAssertEqual(screen.info?.screens.count, 1)
+        XCTAssertEqual(problems, [])
+
+        let keys = ScreenKeys()
+        keys.held = ["ctrl"]
+        keys.type("C", on: screen)
+        XCTAssertTrue(keys.held.isEmpty)
+        let canvas = ScreenCanvasView(store: screen)
+        canvas.frame = CGRect(x: 0, y: 0, width: 400, height: 700)
+        canvas.layoutIfNeeded()
+        XCTAssertTrue(canvas.canBecomeFirstResponder)
+    }
+
+    /// 5.2: a project with a change, from the phone into a commit.
+    func testProjects() async throws {
+        let home = try await client.diskPlaces().places.first { $0.name == "Home" }?.path ?? ""
+        let ground = LaptopPath.join(home, "nexcore-git-\(UUID().uuidString.prefix(8))")
+        let made = try await client.terminal(command: """
+            mkdir -p '\(ground)/demo' && cd '\(ground)/demo' && git init -q -b main && git config user.name T \
+            && git config user.email t@example.com && printf 'one\\n' > 'a b.txt' && printf 'two\\n' > c.txt
+            """)
+        XCTAssertTrue(made.ok, made.output ?? "")
+        let projects = stores.projects
+        try await projects.folder(ground, add: true)
+        let id = try XCTUnwrap(projects.list?.projects.first { $0.path.hasPrefix(ground) }?.id)
+        try await projects.load(id)
+        XCTAssertEqual(projects.open[id]?.files?.map(\.path), ["a b.txt", "c.txt"])
+        let diff = try await client.projectDiff(id, file: "a b.txt")
+        XCTAssertEqual(diff.text, "+one\n")
+        let said = try await projects.act(id, ProjectAction(action: "commit", message: "First", files: ["a b.txt"]))
+        XCTAssertEqual(said, "Committed.")
+        XCTAssertEqual(projects.open[id]?.commits?.map(\.message), ["First"])
+        XCTAssertEqual(projects.list?.projects.first { $0.id == id }?.changes, 1)
+        do {
+            _ = try await client.projectBuilds(id)
+            XCTFail("it is not on GitHub")
+        } catch BridgeError.server(_, let message) { XCTAssertEqual(message, "This project is not on GitHub.") }
+        try await draw(AnyView(ProjectsView()), named: "projects-list", size: CGSize(width: 402, height: 874), dark: true, router: AppRouter())
+        try await projects.folder(ground, add: false)
+        _ = try await client.diskStart(DiskWorkRequest(action: "delete", paths: [ground], forever: true))
     }
 
     /// 4.6: a photo reaches the model, also without "Make files".

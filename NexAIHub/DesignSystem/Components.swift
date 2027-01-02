@@ -347,6 +347,12 @@ enum Format {
         return "\(minutes)m"
     }
 
+    /// With seconds, for things that are over soon.
+    static func span(_ seconds: Double) -> String {
+        let total = max(0, Int(seconds))
+        return total < 60 ? "\(total) s" : total < 3600 ? "\(total / 60) min \(total % 60) s" : duration(seconds)
+    }
+
     /// Bytes per second.
     static func rate(_ bytes: Double?) -> String {
         guard let bytes else { return "–" }

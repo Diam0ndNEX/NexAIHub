@@ -879,3 +879,61 @@ phone and end with the bridge. All routes need `terminal_enabled` (else 403).
   power `delay_s` up to 86400 for all three actions, `pending` in `GET /v1/power`,
   `terminals_open` and `terminals_busy` in `/v1/status`, automations `terminal_done`,
   `terminal_failed` and the action `shutdown`.
+
+## 5.2: files, screen, projects
+
+All routes need `terminal_enabled` (else 403): they can do what a terminal can.
+`/v1/laptop-files` stays for apps up to 5.1.
+
+### Files
+
+Paths are whole paths of the laptop. Nothing is ever replaced: a second `a.txt`
+becomes `a (2).txt`. Links are listed, but never followed when copying, deleting or
+searching.
+
+- `GET /v1/files/places` -> `{"drives": [{"path", "name", "kind", "free", "total"}],
+  "places": [{"name", "path"}]}`.
+- `GET /v1/files/list?path=` -> `{"path", "parent", "count", "more", "entries": [E]}`, at
+  most 5000. E: `name, path, folder, size, modified, hidden, link, secret`. `secret`: may
+  hold passwords, so the app asks for Face ID.
+- `GET /v1/files/info?path=` -> E and `created, opened, read_only, target`.
+- `GET /v1/files/content?path=` -> the bytes. `POST /v1/files/upload?path=<folder>&name=`
+  with the raw bytes -> 201.
+- `GET /v1/files/text?path=` -> `{"path", "text", "encoding", "crlf", "modified", "size",
+  "read_only"}`, up to 2 MB, line ends always `\n`. `PUT /v1/files/text` with the same
+  fields saves it; 409 `changed` when `modified` is not the file's (send `"anyway": true`),
+  409 `encoding` when the old Windows letters can't hold the text.
+- `POST /v1/files/make` `{"folder", "name", "file"}`, `.../rename` `{"path", "name"}` (409
+  `exists`), `.../open` `{"path"}` (on the laptop).
+- `POST /v1/files/work` -> 202 W. `{"action": "copy" | "move" | "delete" | "zip" | "unzip" |
+  "search" | "sizes", "paths", "to", "name", "text", "inside", "forever"}`. `delete` goes to
+  the Recycle Bin unless `forever`. `GET /v1/files/work/<id>` -> W: `id, action, state
+  (working, done, failed, stopped), done, total, files, name, message, results, largest,
+  more`. `POST .../cancel`. Kept for 10 minutes.
+
+### Screen
+
+- `GET /v1/screen` -> `{"state": "ok" | "locked" | "no_desktop" | "unsupported", "message",
+  "screens": [{"id", "width", "height", "main"}]}`.
+- `GET /v1/screen/frame?screen=&width=&quality=&part=x,y,w,h&seen=&who=` -> a JPEG, and in the
+  header `X-Frame` `{"n", "state", "width", "height", "pointer", "part"}`. It answers as soon as
+  the picture differs from `seen` (the last `n`), after 8 s with an empty body. A new
+  request with the same `who` ends the one before.
+- `POST /v1/screen/input` `{"screen", "events": [...]}`: `{"do": "move", "x", "y"}` (0..1),
+  `down`/`up` with `button`, `scroll` with `dx`, `dy` (notches), `text`, `key` with `with`
+  (ctrl, alt, shift, win). A button that stays down is let go after 10 s of silence.
+
+### Projects
+
+Through `git` and `gh` on the laptop. Never a forced push; pull only fast-forward.
+
+- `GET /v1/projects?fresh=1` -> `{"projects": [P], "folders", "git", "gh"}`. P: `id, name, path,
+  branch, upstream, ahead, behind, changes, conflicts, last, github, problem`.
+  `POST`/`DELETE /v1/projects/folders` `{"path"}`.
+- `GET /v1/projects/<id>` -> P and `files, commits, branches, aside`. `POST` `{"action": "fetch" |
+  "pull" | "push" | "commit" | "aside" | "bring_back" | "switch", "message", "files", "branch",
+  "new", "aside"}` -> the same with `message`.
+- `GET .../diff?file=` or `?commit=` -> `{"text", "more"}`.
+- `GET .../builds` -> `{"builds", "workflows"}`, `GET .../builds/<n>` -> `{"state", "jobs"}`,
+  `GET .../builds/<n>/log` -> `{"text", "more"}`, `POST .../builds` `{"action": "start" |
+  "again" | "failed_again" | "cancel", "build", "workflow", "branch"}`.

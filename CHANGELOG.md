@@ -4,6 +4,29 @@ Plain lines for you as the user — newest version first. This same file
 is bundled into the app: Settings > What's new shows it, and after an
 update the newest entry is shown once on first launch.
 
+## 5.2.0 - 2027-01-02
+
+- All of the laptop's files: every drive and every folder, also C:\ and hidden
+  files. Before, NexCore refused whole drives and your user folder.
+- Work with them: new folders, rename, copy, move, delete into the Recycle Bin,
+  zip and unpack, several at once. Nothing is ever replaced: a copy gets its own
+  name.
+- Send files, photos and videos from the phone into any folder.
+- Edit text files on the phone. They keep their letters and line ends, and you
+  are told when the file was changed on the laptop meanwhile.
+- Find files by name or by words in them, and see what takes up the space.
+- The laptop's screen, live, with mouse and keyboard: tap to click, hold for a
+  right click, or use the phone as a trackpad. Zoom in for small letters.
+- Projects: every Git repository on the laptop, what changed, commit, pull, push,
+  branches, and changes set aside and brought back.
+- Builds on GitHub: see them run, read why one failed, start, repeat or cancel.
+- Files that may hold passwords ask for Face ID.
+- All three are under Control, and in the search. They need the same switch as
+  the terminal.
+- Windows, Program Files and your user folder itself can't be deleted or moved
+  from the phone.
+- What comes next is in docs/ROADMAP.md on GitHub.
+
 ## 5.1.0 - 2026-12-31
 
 - The terminal is new. Behind it is a real console on the laptop, so everything

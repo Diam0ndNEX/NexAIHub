@@ -1093,7 +1093,7 @@ impl Bridge {
                 let part: Vec<f64> = req.text("part").split(',').filter_map(|n| n.parse().ok()).filter(|n: &f64| n.is_finite()).collect();
                 let wish = Wish {
                     screen: req.number("screen", 0, 0, 99) as usize, width: req.number("width", 1280, 200, 3840) as usize, quality: req.number("quality", 55, 10, 95) as u8,
-                    part: part.try_into().unwrap_or([0.0, 0.0, 1.0, 1.0]), seen: req.text("seen").into(),
+                    part: part.try_into().unwrap_or([0.0, 0.0, 1.0, 1.0]), seen: req.text("seen").into(), who: cut(req.text("who"), 40),
                 };
                 let p = self.screen.next(&wish).map_err(|e| err(502, "screen", e))?;
                 Ok(Out::Picture(p.about.to_string(), p.jpeg))

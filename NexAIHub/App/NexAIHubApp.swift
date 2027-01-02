@@ -51,6 +51,8 @@ final class AppStores: ObservableObject {
     let terminal: TerminalStore
     let chat: ChatStore
     let events: EventsStore
+    let disk: DiskStore
+    let projects: ProjectStore
     let settingsSync: SettingsSync
     let toaster = Toaster()
 
@@ -69,6 +71,8 @@ final class AppStores: ObservableObject {
         terminal = TerminalStore(connectionManager: connection)
         chat = ChatStore(connectionManager: connection)
         events = EventsStore(connectionManager: connection, settings: settings)
+        disk = DiskStore(connectionManager: connection)
+        projects = ProjectStore(connectionManager: connection)
         settingsSync = SettingsSync(settings: settings, chat: chat, connection: connection)
         if !connection.connections.isEmpty, let seen = LastSeen.read() {
             services.restore(seen)
@@ -77,6 +81,7 @@ final class AppStores: ObservableObject {
             speed.restore(seen)
             laptop.restore(seen)
         }
+        disk.onDone = { [toaster] text, failed in toaster.show(text, failed: failed) }
     }
 
     /// Called when the app leaves the screen: keep what is shown, and use
@@ -141,6 +146,8 @@ extension View {
             .environmentObject(stores.terminal)
             .environmentObject(stores.chat)
             .environmentObject(stores.events)
+            .environmentObject(stores.disk)
+            .environmentObject(stores.projects)
             .environmentObject(stores.toaster)
     }
 }

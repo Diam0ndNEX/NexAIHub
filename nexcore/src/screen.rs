@@ -34,6 +34,8 @@ pub struct Wish {
     pub part: [f64; 4],
     /// The picture the phone has.
     pub seen: String,
+    /// Which phone asks. Its next question ends the one before.
+    pub who: String,
 }
 
 pub struct Screen {
@@ -42,10 +44,11 @@ pub struct Screen {
     /// Counts what came from the phone: after it, looking is quick again.
     touched: Arc<AtomicU64>,
     down: Mutex<Vec<&'static str>>,
+    asked: Mutex<std::collections::HashMap<String, u64>>,
 }
 impl Screen {
     pub fn new(fake: bool) -> Screen {
-        Screen { fake, one: Mutex::new(()), touched: Default::default(), down: Default::default() }
+        Screen { fake, one: Mutex::new(()), touched: Default::default(), down: Default::default(), asked: Default::default() }
     }
     fn monitors(&self) -> Vec<Monitor> {
         if self.fake { vec![Monitor { left: 0, top: 0, width: 1600, height: 1000, main: true }] } else { imp::monitors() }
@@ -73,9 +76,21 @@ impl Screen {
     /// the longest; then it comes without a picture.
     pub fn next(&self, wish: &Wish) -> Result<Picture, String> {
         let began = Instant::now();
+        let mine = {
+            let mut asked = self.asked.lck();
+            if asked.len() > 50 {
+                asked.clear();
+            }
+            let n = asked.entry(wish.who.clone()).or_default();
+            *n += 1;
+            *n
+        };
         let mut pause = 30;
         let mut touched = self.touched.load(Ordering::Relaxed);
         loop {
+            if !wish.who.is_empty() && self.asked.lck().get(&wish.who) != Some(&mine) {
+                return Ok(Picture { about: json!({"n": wish.seen, "state": "ok"}), jpeg: vec![] });
+            }
             if let Some((state, message)) = self.problem() {
                 if wish.seen == state && began.elapsed() < Duration::from_secs(8) {
                     sleep(0.5);
@@ -444,7 +459,7 @@ mod imp {
 mod tests {
     use super::*;
     fn wish(seen: &str) -> Wish {
-        Wish { screen: 0, width: 800, quality: 50, part: [0.0, 0.0, 1.0, 1.0], seen: seen.into() }
+        Wish { screen: 0, width: 800, quality: 50, part: [0.0, 0.0, 1.0, 1.0], seen: seen.into(), who: String::new() }
     }
     #[test]
     fn pictures() {

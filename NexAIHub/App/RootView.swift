@@ -42,7 +42,13 @@ struct RootView: View {
             ProcessesView().modifier(SheetLook())
         }
         .sheet(isPresented: $router.showLaptopFiles) {
-            LaptopFilesView().modifier(SheetLook())
+            FilesView().modifier(SheetLook()).presentationSizing(.page)
+        }
+        .sheet(isPresented: $router.showProjects) {
+            ProjectsView().modifier(SheetLook()).presentationSizing(.page)
+        }
+        .fullScreenCover(isPresented: $router.showScreen) {
+            LaptopScreenView().modifier(SheetLook())
         }
         .sheet(isPresented: $router.showAutomations) {
             AutomationsView().modifier(SheetLook())
