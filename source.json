@@ -16,12 +16,21 @@
       "iconURL": "https://raw.githubusercontent.com/Diam0ndNEX/NexAIHub/source/icon.png",
       "tintColor": "#3B82F6",
       "category": "utilities",
-      "version": "5.1.0",
-      "versionDate": "2026-12-31T07:42:09Z",
-      "versionDescription": "- The terminal is new. Behind it is a real console on the laptop, so everything\n  shows and works as it does there: questions you can answer, colours, progress\n  bars, full-screen programs, Ctrl+C. There is no time limit any more.\n- As many terminals as you need, in tabs, two side by side on the iPad. They go\n  on when you close the app, and are the same on all your devices.\n- Choose the shell: PowerShell 7, Windows PowerShell, Command Prompt, Git Bash\n  or Linux (WSL). Also Python, Node.js and Hermes.\n- A row of keys above the keyboard that you can arrange, eight colour schemes,\n  letter…",
-      "downloadURL": "https://github.com/Diam0ndNEX/NexAIHub/releases/download/build-202/NexAIHub.ipa",
-      "size": 4496245,
+      "version": "5.3.0",
+      "versionDate": "2027-01-02T04:12:00Z",
+      "versionDescription": "- New: a look inside the laptop, in Monitor and in the search.\n- Battery: how healthy it is, charge cycles, the watts going in or out, how long it\n  lasts, what it held over the months, and a hint when the charger gives less than\n  the laptop uses.\n- What went wrong: sudden shutdowns, blue screens, hardware errors and crashed\n  programs, in plain words instead of Windows' numbers.\n- Programs: what is installed and how large it is, which have updates (winget),\n  update one or all, remove one. It runs in a terminal where you can watch.\n- Starts by itself: what comes up with Windows, with a…",
+      "downloadURL": "https://github.com/Diam0ndNEX/NexAIHub/releases/download/build-213/NexAIHub.ipa",
+      "size": 5532783,
       "versions": [
+        {
+          "version": "5.3.0",
+          "buildVersion": "213",
+          "date": "2027-01-02T04:12:00Z",
+          "localizedDescription": "- New: a look inside the laptop, in Monitor and in the search.\n- Battery: how healthy it is, charge cycles, the watts going in or out, how long it\n  lasts, what it held over the months, and a hint when the charger gives less than\n  the laptop uses.\n- What went wrong: sudden shutdowns, blue screens, hardware errors and crashed\n  programs, in plain words instead of Windows' numbers.\n- Programs: what is installed and how large it is, which have updates (winget),\n  update one or all, remove one. It runs in a terminal where you can watch.\n- Starts by itself: what comes up with Windows, with a…",
+          "downloadURL": "https://github.com/Diam0ndNEX/NexAIHub/releases/download/build-213/NexAIHub.ipa",
+          "size": 5532783,
+          "minOSVersion": "18.0"
+        },
         {
           "version": "5.1.0",
           "buildVersion": "202",
