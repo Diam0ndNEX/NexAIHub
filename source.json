@@ -16,12 +16,21 @@
       "iconURL": "https://raw.githubusercontent.com/Diam0ndNEX/NexAIHub/source/icon.png",
       "tintColor": "#3B82F6",
       "category": "utilities",
-      "version": "5.3.0",
-      "versionDate": "2027-01-02T04:12:00Z",
-      "versionDescription": "- New: a look inside the laptop, in Monitor and in the search.\n- Battery: how healthy it is, charge cycles, the watts going in or out, how long it\n  lasts, what it held over the months, and a hint when the charger gives less than\n  the laptop uses.\n- What went wrong: sudden shutdowns, blue screens, hardware errors and crashed\n  programs, in plain words instead of Windows' numbers.\n- Programs: what is installed and how large it is, which have updates (winget),\n  update one or all, remove one. It runs in a terminal where you can watch.\n- Starts by itself: what comes up with Windows, with a…",
-      "downloadURL": "https://github.com/Diam0ndNEX/NexAIHub/releases/download/build-213/NexAIHub.ipa",
-      "size": 5532783,
+      "version": "5.4.0",
+      "versionDate": "2027-01-02T09:28:04Z",
+      "versionDescription": "- New: Days. How many hours the laptop was on, electricity and what it cost, the\n  hottest moment, what the model wrote and how much internet it used, for every day\n  up to a year, also as a table.\n- New: folder backups. Choose folders, and the laptop zips them every day or week and\n  keeps the last few. Only zips made here are ever removed again.\n- New: take back. What you moved or renamed from the phone goes back where it was, and\n  each text you save keeps its older versions (not files that may hold passwords).\n- New: apps and windows. Start any program of the Start menu, see which…",
+      "downloadURL": "https://github.com/Diam0ndNEX/NexAIHub/releases/download/build-216/NexAIHub.ipa",
+      "size": 5978524,
       "versions": [
+        {
+          "version": "5.4.0",
+          "buildVersion": "216",
+          "date": "2027-01-02T09:28:04Z",
+          "localizedDescription": "- New: Days. How many hours the laptop was on, electricity and what it cost, the\n  hottest moment, what the model wrote and how much internet it used, for every day\n  up to a year, also as a table.\n- New: folder backups. Choose folders, and the laptop zips them every day or week and\n  keeps the last few. Only zips made here are ever removed again.\n- New: take back. What you moved or renamed from the phone goes back where it was, and\n  each text you save keeps its older versions (not files that may hold passwords).\n- New: apps and windows. Start any program of the Start menu, see which…",
+          "downloadURL": "https://github.com/Diam0ndNEX/NexAIHub/releases/download/build-216/NexAIHub.ipa",
+          "size": 5978524,
+          "minOSVersion": "18.0"
+        },
         {
           "version": "5.3.0",
           "buildVersion": "213",
