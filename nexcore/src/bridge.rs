@@ -12,6 +12,7 @@ use crate::events::{Hub, Ntfy, Watcher};
 use crate::files::{Files, Trouble};
 use crate::guard;
 use crate::http::{bad, err, ok, ApiError, App, Out, Reply, Req, Send};
+use crate::inside::Inside;
 use crate::insights::{checkup, Facts, Timeline, Usage};
 use crate::jobs::{sse, Jobs};
 use crate::laptop::{self, Addresses, KeepAwake, Processes};
@@ -66,6 +67,7 @@ pub struct Bridge {
     all_files: Files,
     projects: Projects,
     screen: Arc<Screen>,
+    inside: Inside,
     python: Arc<ScriptPython>,
     jobs: Arc<Jobs>,
     store: Store,
@@ -155,6 +157,7 @@ impl Bridge {
             all_files: Files::new(&[&data, &places.cfg_dir.join("config.json")]),
             projects: Projects::new(cfg.clone()),
             screen: Arc::new(Screen::new(options.fake)),
+            inside: Inside::new(options.fake),
             python: Arc::new(ScriptPython::new(data.join("chat-python"), options.fake)),
             jobs: Arc::new(Jobs::new(engine.clone())),
             store: Store::new(&data)?,
@@ -247,6 +250,12 @@ impl Bridge {
             let sample = b.sampler.take();
             b.usage.sample(&sample);
             b.live.stream("system", &sample);
+            for rule in b.automations.watch(&sample, now()) {
+                let b = b.clone();
+                once("automation", move || {
+                    b.carry_out(&rule);
+                });
+            }
         });
         every("addresses", 300.0, 0.0, |b| b.addresses.refresh());
         every("speed", 2.0, 0.0, |b| {
@@ -332,7 +341,7 @@ impl Bridge {
             }
         })();
         let what = automations::WHEN.iter().find(|w| rule["when"] == w.0).map_or("", |w| w.1);
-        let name = Some(txt(rule, "name")).filter(|n| !n.is_empty()).unwrap_or(format!("When {what}"));
+        let name = Some(txt(rule, "name")).filter(|n| !n.is_empty()).unwrap_or_else(|| automations::limit(rule).unwrap_or(format!("When {what}")));
         let good = done.is_ok();
         let text = format!("{name}: {}", done.unwrap_or_else(|e| e));
         say(&format!("[automation] {text}"));
@@ -1083,6 +1092,28 @@ impl Bridge {
             (_, ["projects", more @ ..]) => {
                 self.need_terminal()?;
                 self.projects_route(req, more)
+            }
+            (_, ["inside", more @ ..]) => {
+                let fault = |e: String| err(502, "inside", e);
+                match (method.as_str(), more) {
+                    ("GET", ["ports"]) => ok(self.inside.ports()),
+                    ("GET", [what]) => self.inside.get(what, req.number("days", 30, 1, 90), req.text("fresh") == "1").ok_or_else(|| missing("endpoint"))?.map_err(fault).and_then(ok),
+                    ("POST", ["speed"]) => self.inside.speed().map_err(fault).and_then(ok),
+                    ("POST", ["services"]) => {
+                        let body = req.json()?;
+                        self.need_terminal()?;
+                        let (id, action) = (txt(&body, "id"), txt(&body, "action"));
+                        say(&format!("[inside] {action} the Windows service {id}"));
+                        self.inside.service(&id, &action).map_err(bad).and_then(ok)
+                    }
+                    ("POST", ["startup"]) => {
+                        let body = req.json()?;
+                        self.need_terminal()?;
+                        say(&format!("[inside] starts by itself: {} -> {}", txt(&body, "name"), flag(&body, "on")));
+                        self.inside.start_by_itself(&txt(&body, "place"), &txt(&body, "name"), flag(&body, "on")).map_err(bad).and_then(ok)
+                    }
+                    _ => Err(missing("endpoint")),
+                }
             }
             ("GET", ["screen"]) => {
                 self.need_terminal()?;

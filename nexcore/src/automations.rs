@@ -6,6 +6,7 @@
 //! or sleep.
 
 use crate::util::*;
+use std::collections::HashMap;
 use serde_json::json;
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -23,7 +24,38 @@ pub const WHEN: &[(&str, &str, bool)] = &[
     ("disk_low", "the disk is nearly full", false),
     ("terminal_done", "a long command in a terminal is done", false),
     ("terminal_failed", "a long command in a terminal fails", false),
+    ("number", "a number goes too high or too low", false),
 ];
+/// (id, name, unit, lowest and highest that make sense)
+pub const NUMBERS: &[(&str, &str, &str, f64, f64)] = &[
+    ("gpu_temp", "GPU temperature", "°C", 30.0, 110.0),
+    ("gpu_load", "GPU load", "%", 0.0, 100.0),
+    ("vram", "Video memory used", "%", 0.0, 100.0),
+    ("cpu", "CPU load", "%", 0.0, 100.0),
+    ("ram_free", "Free RAM", "GB", 0.0, 128.0),
+    ("battery", "Battery", "%", 0.0, 100.0),
+    ("disk_free", "Free space on the system drive", "GB", 0.0, 10000.0),
+    ("download", "Download", "MB/s", 0.0, 1000.0),
+];
+/// "GPU temperature over 85 °C", for a rule about a number.
+pub fn limit(rule: &J) -> Option<String> {
+    let n = NUMBERS.iter().find(|n| rule["metric"] == n.0)?;
+    Some(format!("{} {} {} {}", n.1, if flag(rule, "above") { "over" } else { "under" }, rule["value"].as_f64()?, n.2))
+}
+fn number(sample: &J, id: &str) -> Option<f64> {
+    let gpu = &sample["gpu"];
+    match id {
+        "gpu_temp" => gpu["temp_c"].as_f64(),
+        "gpu_load" => gpu["util_pct"].as_f64(),
+        "vram" => Some(gpu["vram_used_mb"].as_f64()? / gpu["vram_total_mb"].as_f64().filter(|t| *t > 0.0)? * 100.0),
+        "cpu" => sample["cpu_pct"].as_f64(),
+        "ram_free" => sample["ram_available_mb"].as_f64().map(|m| m / 1024.0),
+        "battery" => sample["battery"]["percent"].as_f64(),
+        "disk_free" => sample["disk"]["free_gb"].as_f64(),
+        "download" => sample["net"]["down_bps"].as_f64().map(|b| b / 1e6),
+        _ => None,
+    }
+}
 pub const THEN: &[(&str, &str)] = &[
     ("command", "run a saved command"),
     ("service", "start, stop or restart a service"),
@@ -53,11 +85,13 @@ pub fn meaning(event: &str, p: &J) -> Option<(&'static str, String)> {
 pub struct Automations {
     path: PathBuf,
     all: Mutex<Vec<J>>,
+    /// For rules about numbers: since when it is so, and whether it was said.
+    since: Mutex<(f64, HashMap<String, (f64, bool)>)>,
 }
 impl Automations {
     pub fn new(path: PathBuf) -> Automations {
         let all = read_json(&path).map(|d| list(&d, "automations").to_vec()).unwrap_or_default();
-        Automations { path, all: Mutex::new(all) }
+        Automations { path, all: Mutex::new(all), since: Default::default() }
     }
     fn save(&self, all: &[J]) {
         if let Err(e) = write_json_pretty(&self.path, &json!({"automations": all})) {
@@ -67,7 +101,46 @@ impl Automations {
     pub fn public(&self) -> J {
         json!({"automations": *self.all.lck(),
                "when": WHEN.iter().map(|w| json!({"id": w.0, "name": w.1, "needs_service": w.2})).collect::<Vec<_>>(),
-               "then": THEN.iter().map(|t| json!({"id": t.0, "name": t.1})).collect::<Vec<_>>()})
+               "then": THEN.iter().map(|t| json!({"id": t.0, "name": t.1})).collect::<Vec<_>>(),
+               "numbers": NUMBERS.iter().map(|n| json!({"id": n.0, "name": n.1, "unit": n.2, "low": n.3, "high": n.4})).collect::<Vec<_>>()})
+    }
+    /// The rules about numbers that are due. Each speaks once, and again only
+    /// after the number was fine in between.
+    pub fn watch(&self, sample: &J, t: f64) -> Vec<J> {
+        let rules: Vec<J> = self.all.lck().iter().filter(|r| r["when"] == "number" && flag(r, "enabled")).cloned().collect();
+        let mut s = self.since.lck();
+        // The laptop slept: nobody knows what was in between.
+        if (t - s.0).abs() > 30.0 {
+            s.1.clear();
+        }
+        s.0 = t;
+        s.1.retain(|id, _| rules.iter().any(|r| r["id"] == id.as_str()));
+        let mut due = vec![];
+        for r in rules {
+            let id = txt(&r, "id");
+            let limit = r["value"].as_f64().unwrap_or(f64::NAN);
+            let hit = number(sample, &txt(&r, "metric")).is_some_and(|v| if flag(&r, "above") { v > limit } else { v < limit });
+            if !hit {
+                s.1.remove(&id);
+                continue;
+            }
+            let e = s.1.entry(id.clone()).or_insert((t, false));
+            if !e.1 && t - e.0 >= r["minutes"].as_f64().unwrap_or(0.0) * 60.0 {
+                e.1 = true;
+                due.push(id);
+            }
+        }
+        drop(s);
+        // Those that rest stay quiet, as with every other rule.
+        let mut all = self.all.lck();
+        let mut ready = vec![];
+        for r in all.iter_mut().filter(|r| due.iter().any(|d| r["id"] == d.as_str())) {
+            if r["last_run"].as_f64().is_none_or(|l| t - l >= r["wait_minutes"].as_f64().unwrap_or(5.0) * 60.0) {
+                r["last_run"] = json!(t);
+                ready.push(r.clone());
+            }
+        }
+        ready
     }
     pub fn raw(&self) -> Vec<J> {
         self.all.lck().clone()
@@ -84,6 +157,15 @@ impl Automations {
         let mut rule = json!({"name": cut(&txt(body, "name"), 80), "when": when, "then": then, "enabled": body.get("enabled").is_none_or(truthy)});
         if w.2 {
             rule["service"] = known(services, "service", "service")?;
+        }
+        if when == "number" {
+            let metric = txt(body, "metric");
+            let n = NUMBERS.iter().find(|n| n.0 == metric).ok_or("unknown number")?;
+            let value = body["value"].as_f64().filter(|v| (n.3..=n.4).contains(v)).ok_or_else(|| format!("the limit must be between {} and {} {}", n.3, n.4, n.2))?;
+            rule["metric"] = json!(metric);
+            rule["above"] = json!(flag(body, "above"));
+            rule["value"] = json!(value);
+            rule["minutes"] = json!(int_of(&body["minutes"]).unwrap_or(1).clamp(0, 240));
         }
         match then.as_str() {
             "command" => rule["command_id"] = known(commands, "command_id", "command")?,
@@ -190,5 +272,29 @@ mod tests {
         assert_eq!((w, who.as_str()), ("service_crashed", "gw"));
         assert!(meaning("watchdog", &json!({})).is_none());
         std::fs::remove_file(path).unwrap();
+    }
+}
+#[cfg(test)]
+mod numbers {
+    use super::*;
+    #[test]
+    fn a_number_has_to_stay_there() {
+        let a = Automations::new(std::env::temp_dir().join(format!("nex-auto-{}.json", hex(&random(6)))));
+        let body = |metric: &str, value: f64| json!({"when": "number", "metric": metric, "above": true, "value": value, "minutes": 1, "then": "stop_everything", "wait_minutes": 1});
+        assert!(Automations::check(&body("nope", 1.0), &[], &[]).is_err() && Automations::check(&body("gpu_temp", 500.0), &[], &[]).is_err());
+        a.create(Automations::check(&body("gpu_temp", 85.0), &[], &[]).unwrap());
+        let at = |t: f64, c: f64| a.watch(&json!({"gpu": {"temp_c": c}}), t).len();
+        let step = |from: i64, to: i64, c: f64| (from..to).step_by(10).map(|t| at(1000.0 + t as f64, c)).sum::<usize>();
+        assert_eq!(step(0, 60, 90.0), 0);
+        assert_eq!(step(60, 400, 90.0), 1, "once, not every time");
+        assert_eq!(step(400, 420, 70.0), 0);
+        assert_eq!(step(420, 480, 90.0), 0);
+        assert_eq!(step(480, 500, 90.0), 1, "again after it was fine");
+        // Asleep for an hour: the time does not count.
+        step(500, 520, 70.0);
+        step(520, 560, 90.0);
+        assert_eq!(at(5000.0, 90.0), 0);
+        assert!(a.watch(&json!({"gpu": null}), 5010.0).is_empty());
+        let _ = std::fs::remove_file(&a.path);
     }
 }

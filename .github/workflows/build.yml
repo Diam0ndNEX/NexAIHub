@@ -105,7 +105,9 @@ jobs:
           RUSTFLAGS: ${{ runner.os == 'Windows' && '-C target-feature=+crt-static' || '' }}
       - name: What the real screen gives
         if: ${{ !cancelled() && runner.os == 'Windows' }}
-        run: cargo test --release --locked --manifest-path nexcore/Cargo.toml the_real_screen -- --nocapture
+        run: |
+          cargo test --release --locked --manifest-path nexcore/Cargo.toml the_real_screen -- --nocapture
+          cargo test --release --locked --manifest-path nexcore/Cargo.toml inside_of_this_windows -- --nocapture
         env:
           RUSTFLAGS: '-C target-feature=+crt-static'
       # From here on every test runs even when one before it failed, so one run

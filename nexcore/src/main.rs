@@ -15,6 +15,7 @@ mod events;
 mod files;
 mod guard;
 mod http;
+mod inside;
 mod insights;
 mod jobs;
 mod laptop;

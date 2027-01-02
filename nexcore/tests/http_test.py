@@ -493,6 +493,40 @@ def v52_project_tests(token: str) -> None:
         shutil.rmtree(ground, onerror=writable)
 
 
+def v53_inside_tests(token: str) -> None:
+    keys = {"battery": "history", "about": "disks", "problems": "problems",
+            "programs": "programs", "services": "services",
+            "startup": "items", "network": "adapters", "ports": "ports"}
+    for what, key in keys.items():
+        code, found = call("GET", "/v1/inside/%s?days=7" % what, token, timeout=90)
+        check("inside: " + what, code == 200 and isinstance(found.get(key), list),
+              str(found)[:300])
+    check("inside: NexCore's own port is among them", any(
+        p["port"] == PORT for p in found["ports"]), str(found)[:300])
+    check("inside: unknown -> 404",
+          call("GET", "/v1/inside/nope", token)[0] == 404)
+    code, _ = call("POST", "/v1/inside/services", token,
+                   {"id": "x*", "action": "stop"})
+    check("inside: a pattern is no service", code == 400)
+    rule = {"when": "number", "metric": "ram_free", "above": True, "value": 0,
+            "minutes": 0, "then": "notify", "message": "There is RAM"}
+    code, made = call("POST", "/v1/automations", token, rule)
+    check("automation about a number", code == 201
+          and made["automation"]["metric"] == "ram_free", str(made))
+    ident = made["automation"]["id"]
+    for _ in range(40):
+        mine = [a for a in call("GET", "/v1/automations", token)[1]["automations"]
+                if a["id"] == ident][0]
+        if mine["last_run"]:
+            break
+        time.sleep(0.25)
+    check("automation about a number: it runs by itself", mine["last_run"]
+          and mine["last_ok"], str(mine))
+    call("DELETE", "/v1/automations/" + ident, token)
+    code, _ = call("POST", "/v1/automations", token, dict(rule, metric="x"))
+    check("automation about a number: unknown -> 400", code == 400)
+
+
 def v4_http_tests(token: str) -> None:
     """4.0 routes over real HTTP. Runs with the terminal switched on."""
     code, state = call("GET", "/v1/stack", token)
@@ -568,6 +602,7 @@ def v4_http_tests(token: str) -> None:
     v52_files_tests(token)
     v52_screen_tests(token)
     v52_project_tests(token)
+    v53_inside_tests(token)
 
     def settings(**values):
         return call("POST", "/v1/app-settings/sync", token,
