@@ -238,7 +238,7 @@ fn quoted(value: &str) -> String {
 }
 /// Nothing that could start another program or leave the quotes.
 fn safe(value: &str) -> bool {
-    value.len() <= 400 && !value.is_empty() && value.chars().all(|c| c.is_alphanumeric() || " .,:/\\+-_()[]=".contains(c)) && !value.ends_with('\\')
+    value.len() <= 400 && !value.is_empty() && value.chars().all(|c| c.is_alphanumeric() || " .,:/\\+-_()[]=~".contains(c)) && !value.ends_with('\\')
 }
 
 // ------------------------------------------------------------- what it can
