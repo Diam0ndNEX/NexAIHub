@@ -130,7 +130,7 @@ jobs:
           PYTHONUTF8: "1"
       - name: At home without Tailscale
         if: ${{ !cancelled() }}
-        run: python nexcore/tests/home_test.py
+        run: python nexcore/tests/home_test.py && python nexcore/tests/model_test.py
         env:
           PYTHONUTF8: "1"
       # The part only Windows can test: the scripts the owner double-clicks.

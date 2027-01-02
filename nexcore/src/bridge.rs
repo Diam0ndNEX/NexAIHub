@@ -12,7 +12,9 @@ use crate::engine::Engine;
 use crate::events::{Hub, Ntfy, Watcher};
 use crate::files::{Files, Trouble};
 use crate::guard;
+use crate::engines::Engines;
 use crate::home::Home;
+use crate::live::{self, LIVE};
 use crate::http::{bad, err, ok, ApiError, App, Out, Reply, Req, Send};
 use crate::inside::Inside;
 use crate::insights::{checkup, Facts, Timeline, Usage};
@@ -95,6 +97,7 @@ pub struct Bridge {
     ntfy: Arc<Ntfy>,
     processes: Processes,
     updates: OnceLock<Arc<Updates>>,
+    engines: Arc<Engines>,
     history: Mutex<VecDeque<J>>,
     numbers: Numbers,
 }
@@ -185,6 +188,7 @@ impl Bridge {
             speedtest: Arc::new(SpeedTest::new(engine.clone(), cfg.clone(), ntfy.clone(), data.join("speedtests.json"))),
             processes: Processes::default(),
             updates: OnceLock::new(),
+            engines: Arc::new(Engines::new(&places.cfg_dir, &data, control.clone(), timeline.clone(), hub.clone())),
             history: Mutex::new(VecDeque::new()),
             numbers: Numbers::default(),
             options, places, cfg, engine, timeline, hub, files, services, watchdog, control, ntfy,
@@ -261,7 +265,8 @@ impl Bridge {
         every("sampler", EVERY_S, 0.0, |b| {
             let sample = b.sampler.take();
             b.usage.sample(&sample);
-            b.live.stream("system", &sample);
+            LIVE.tick(EVERY_S);
+            b.live.stream("system", &b.system());
             for rule in b.automations.watch(&sample, now()) {
                 let b = b.clone();
                 once("automation", move || {
@@ -444,6 +449,7 @@ impl Bridge {
             s = json!({"t": now(), "gpu": null, "cpu_pct": null, "cpu_power_w": null, "ram_used_mb": null, "ram_total_mb": null, "ram_available_mb": null, "battery": null});
         }
         s["uptime_s"] = json!(os::uptime());
+        s["model"] = LIVE.public();
         s
     }
     fn own_log(&self, lines: usize) -> J {
@@ -995,7 +1001,7 @@ impl Bridge {
         // never what is on it. What is not in this list stays closed, also
         // routes that come later.
         const TO_LOOK_AT: &[&str] = &["status", "system", "bridge", "services", "stack", "model", "usage", "checkup", "updates", "watchdog",
-            "access", "events", "speedtest", "power", "keepawake", "processes", "inside"];
+            "access", "live", "events", "speedtest", "power", "keepawake", "processes", "inside"];
         let only_looks = self.store.only_looks(&token);
         let open = || match rest.as_slice() {
             // Logs and titles can hold anything.
@@ -1017,6 +1023,23 @@ impl Bridge {
             ("GET", ["system", "stream"]) => {
                 let (first, from) = (self.system(), self.live.subscribe());
                 Ok(Out::Stream(Box::new(move |send: Send| follow(sse("system", &first), from, send))))
+            }
+            ("GET", ["live"]) => ok(LIVE.public()),
+            ("POST", ["live", id, "stop"]) => {
+                if !id.parse().is_ok_and(|id| LIVE.stop(id)) {
+                    return Err(missing("running answer"));
+                }
+                ok(LIVE.public())
+            }
+            ("GET", ["engines"]) => ok(self.engines.public()),
+            ("GET", ["engines", "run"]) => ok(self.engines.state()),
+            ("POST", ["engines", "presets"]) => self.engines.save_preset(&req.json()?).map_err(bad).and_then(ok),
+            ("DELETE", ["engines", "presets", id]) => self.engines.delete_preset(id).map_err(bad).and_then(ok),
+            ("POST", ["engines", "presets", id, "use"]) => self.engines.use_preset(id).map_err(bad).and_then(ok),
+            ("POST", ["engines", id, "apply"]) => {
+                let body = req.json()?;
+                let title = if body["model"].is_string() { "Another model" } else { "Settings of the model" };
+                self.engines.apply(id, &body, title).map_err(bad).and_then(ok)
             }
             ("GET", ["access"]) => ok(self.access()),
             ("POST", ["access"]) => {
@@ -1538,6 +1561,15 @@ pub fn run(options: Options, places: Places) -> i32 {
     };
     bridge.start();
     say(&format!("Nex Bridge {VERSION} on port {port} (fake-llm: {})", if fake { "on" } else { "off" }));
+    let model = bridge.cfg.text("llamacpp_url").rsplit(':').next().and_then(|p| p.split('/').next()).and_then(|p| p.parse::<u16>().ok()).unwrap_or(8080);
+    let gate = bridge.cfg.int("gate_port", live::PORT).clamp(0, 65535) as u16;
+    if gate > 0 {
+        // Without the patience of the main port: a second copy may hold it.
+        once("gate", move || match std::net::TcpListener::bind(("127.0.0.1", gate)) {
+            Ok(l) => live::gate(l, model),
+            Err(e) => eprintln!("[gate] port {gate} can't be used: {e}"),
+        });
+    }
     let b = bridge.clone();
     worker("home", move || b.home.work(&b.cfg, Arc::new(HomeDoor(Front(b.clone())))));
     crate::http::serve(listener, Arc::new(Front(bridge)), None);

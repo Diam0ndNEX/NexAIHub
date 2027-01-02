@@ -117,6 +117,9 @@ mod imp {
         }
         found
     }
+    pub fn owner_of(_port: u16) -> Option<u32> {
+        None
+    }
     /// program -> the one that started it
     pub fn parents() -> HashMap<u32, u32> {
         let ppid = |pid: u32| -> Option<u32> {
@@ -367,6 +370,13 @@ mod imp {
         found
     }
     pub fn listeners() -> HashMap<u16, u32> {
+        ports(TCP_TABLE_OWNER_PID_LISTENER)
+    }
+    /// The program whose own end of a connection has this port.
+    pub fn owner_of(port: u16) -> Option<u32> {
+        ports(TCP_TABLE_OWNER_PID_CONNECTIONS).get(&port).copied()
+    }
+    fn ports(which: TCP_TABLE_CLASS) -> HashMap<u16, u32> {
         let mut found = HashMap::new();
         for family in [2u32, 23] {
             // AF_INET, AF_INET6
@@ -375,7 +385,7 @@ mod imp {
             for _ in 0..5 {
                 let code = unsafe {
                     let at = if buffer.is_empty() { null_mut() } else { buffer.as_mut_ptr() as *mut c_void };
-                    GetExtendedTcpTable(at, &mut size, 0, family, TCP_TABLE_OWNER_PID_LISTENER, 0)
+                    GetExtendedTcpTable(at, &mut size, 0, family, which, 0)
                 };
                 if code == 0 {
                     break;

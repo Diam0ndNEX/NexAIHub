@@ -60,7 +60,7 @@ pub fn hostname() -> String {
 fn defaults() -> J {
     json!({
         "port": 8765, "bind_host": "127.0.0.1", "public_url": "",
-        "home_access": true, "home_port": crate::home::PORT, "tailscale_keep": true,
+        "home_access": true, "home_port": crate::home::PORT, "tailscale_keep": true, "gate_port": crate::live::PORT,
         "token": token(32), "device_name": hostname(),
         "engine": "llamacpp", "llamacpp_url": "http://127.0.0.1:8080/v1",
         "keep_awake_when_connected": true, "terminal_enabled": false,

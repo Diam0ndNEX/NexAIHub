@@ -139,6 +139,13 @@ impl Real {
             }
         }
         let body = serde_json::to_vec(&body).map_err(|e| e.to_string())?;
+        let going = crate::live::LIVE.begin("NexCore", None);
+        let sink: Sink = &mut |c: Chunk| {
+            if !c.c.is_empty() || !c.r.is_empty() || !c.tools.is_empty() {
+                going.token();
+            }
+            sink(c);
+        };
         let url = format!("{}/chat/completions", self.url);
         let ask = client::Ask { method: "POST", url: &url, headers: &[("Content-Type", "application/json"), ("Accept", "text/event-stream")], body: Some(&body), timeout: IDLE };
         let over = Arc::new(AtomicBool::new(false));
