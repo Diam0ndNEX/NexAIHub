@@ -23,7 +23,7 @@ struct NowView: View {
     }
     /// Something of the start list is off, or being started.
     private var showsStack: Bool {
-        guard let stack = laptop.stack, !laptop.onlyLooks else { return false }
+        guard let stack = laptop.stack, !laptop.onlyLooks, connection.linkState.isConnected else { return false }
         let ids = stack.services.filter(\.included).map(\.id)
         return stack.running || ids.contains { id in services.services.first { $0.id == id }?.running == false }
     }
@@ -31,14 +31,10 @@ struct NowView: View {
     var body: some View {
         NavigationStack {
             Page(mood: mood) {
-                if connection.linkState.isConnected {
-                    NowHeader(model: model)
-                    MemoryCard()
-                    facts
-                    if showsStack { StackCard() }
-                } else {
-                    OfflineCard()
-                }
+                if connection.linkState.isConnected { NowHeader(model: model) } else { OfflineCard(model: model) }
+                MemoryCard()
+                facts
+                if showsStack { StackCard() }
             } trailing: {
                 if connection.linkState.isConnected {
                     if laptop.bridgeTooOld { oldBridge }
@@ -49,7 +45,7 @@ struct NowView: View {
                 ForEach(settings.homeCards) { card in
                     switch card {
                     case .tools: EmptyView()
-                    case .problems: if connection.linkState.isConnected { NeedsYouCard() }
+                    case .problems: NeedsYouCard()
                     case .terminals: if connection.linkState.isConnected, !laptop.onlyLooks { TerminalsCard() }
                     case .pinned: if connection.linkState.isConnected, !settings.pinnedCommands.isEmpty { PinnedCommandsCard() }
                     case .recent: RecentCard()
@@ -405,7 +401,7 @@ struct StackCard: View {
                         .buttonStyle(.nexSecondary)
                 }
             }
-            .disabled(sending)
+            .disabled(sending || !connection.linkState.isConnected)
         }
     }
 
@@ -783,7 +779,7 @@ struct CheckupView: View {
             .navigationTitle("Checkup")
             .navigationBarTitleDisplayMode(.inline)
             .refreshable { await laptop.refreshChecks() }
-            .task { await laptop.refreshChecks() }
+            .loads { await laptop.refreshChecks() }
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     ShareLink(item: (laptop.checks ?? []).map { "[\($0.level)] \($0.title)\($0.detail.isEmpty ? "" : ": \($0.detail)")" }.joined(separator: "\n"))

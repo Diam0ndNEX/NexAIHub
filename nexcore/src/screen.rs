@@ -65,7 +65,14 @@ impl Screen {
             self.dark.store(false, Ordering::Relaxed);
             return true;
         }
-        crate::laptop::wake_screen()
+        let on = crate::laptop::wake_screen();
+        if imp::other_desktop().is_some() {
+            // On, but something else is shown: somebody at the mouse ends a
+            // screen saver.
+            crate::os::screen_on(true);
+            sleep(0.6);
+        }
+        on
     }
     /// Why there is no picture, if there is none.
     fn problem(&self) -> Option<(&'static str, &'static str)> {
@@ -77,10 +84,12 @@ impl Screen {
             Some(("no_desktop", "The bridge was started before login, so it can't see the screen. Log in, then restart it from Start Everything.bat."))
         } else if self.is_dark() {
             Some(("dark", "The laptop's screen is off."))
-        } else if imp::locked() {
-            Some(("locked", "The laptop is locked, or Windows is asking for permission. Windows lets nobody see or press that from outside."))
         } else {
-            None
+            match imp::other_desktop()?.to_lowercase().as_str() {
+                "screen-saver" => Some(("saver", "The screen saver is on.")),
+                _ if crate::os::session_locked() == Some(false) => Some(("asking", "Windows is asking for permission on the laptop's screen. Only somebody at the laptop can see and answer that; after two minutes it goes away by itself.")),
+                _ => Some(("locked", "Windows locked itself, and nobody can see or unlock that from outside. To stop it from locking when the screen goes off: on the laptop, Settings > Accounts > Sign-in options, and choose Never where it asks when to sign in again.")),
+            }
         }
     }
     pub fn public(&self) -> J {
@@ -103,7 +112,7 @@ impl Screen {
         };
         // Somebody starts to watch: that is what a screen is on for. Turned
         // off while watching, it stays off until the phone asks for it.
-        if wish.seen.is_empty() && self.problem().is_some_and(|p| p.0 == "dark") {
+        if wish.seen.is_empty() && self.problem().is_some_and(|p| matches!(p.0, "dark" | "saver" | "locked")) {
             self.wake();
         }
         let mut pause = 30;
@@ -325,8 +334,8 @@ mod imp {
     pub fn monitors() -> Vec<Monitor> {
         vec![]
     }
-    pub fn locked() -> bool {
-        false
+    pub fn other_desktop() -> Option<String> {
+        None
     }
     pub fn shoot(_cut: [i32; 4], _width: usize, _height: usize) -> Result<Shot, String> {
         Err("the screen can only be shown on Windows".into())
@@ -372,19 +381,20 @@ mod imp {
         all.sort_by_key(|m| (!m.main, m.left, m.top));
         all
     }
-    /// The lock screen and Windows' questions have a desktop of their own.
-    pub fn locked() -> bool {
+    /// The lock screen, Windows' questions and the screen saver have a
+    /// desktop of their own. Its name, empty when it is not even told.
+    pub fn other_desktop() -> Option<String> {
         unsafe {
             let desk = OpenInputDesktop(0, 0, 1);
             if desk.is_null() {
-                return true;
+                return Some(String::new());
             }
             let mut name = [0u16; 64];
             let mut needed = 0;
             let good = GetUserObjectInformationW(desk as HANDLE, UOI_NAME, name.as_mut_ptr().cast(), 128, &mut needed) != 0;
             CloseDesktop(desk);
             let end = name.iter().position(|c| *c == 0).unwrap_or(name.len());
-            good && !String::from_utf16_lossy(&name[..end]).eq_ignore_ascii_case("default")
+            Some(String::from_utf16_lossy(&name[..end])).filter(|n| good && !n.eq_ignore_ascii_case("default"))
         }
     }
     pub fn shoot(cut: [i32; 4], width: usize, height: usize) -> Result<Shot, String> {
@@ -532,7 +542,7 @@ mod tests {
     #[test]
     fn the_real_screen() {
         let s = Screen::new(false);
-        println!("{} screen on: {:?}, woken: {}", s.public(), crate::os::screen_is_on(), s.wake());
+        println!("{} screen on: {:?}, locked: {:?}, desktop: {:?}, woken: {}", s.public(), crate::os::screen_is_on(), crate::os::session_locked(), imp::other_desktop(), s.wake());
         if s.problem().is_none() && !s.monitors().is_empty() {
             let p = s.next(&wish("")).unwrap();
             println!("{} {}", p.about, p.jpeg.len());

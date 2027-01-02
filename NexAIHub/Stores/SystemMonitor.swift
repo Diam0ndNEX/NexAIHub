@@ -119,7 +119,7 @@ final class SystemMonitor: ObservableObject {
     /// bridge keeps 24 h (fine samples for the first 30 min, coarse
     /// beyond), so the app can zoom 30 min / 6 h / 24 h.
     func loadHistory(seconds: Int = 1800) async {
-        guard let client = connectionManager.client else { return }
+        guard let client = connectionManager.client ?? connectionManager.memory else { return }
         
         do {
             let response = try await client.systemHistory(seconds: seconds)

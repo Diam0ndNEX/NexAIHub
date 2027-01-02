@@ -233,6 +233,9 @@ mod imp {
         None
     }
     pub fn screen_on(_keys: bool) {}
+    pub fn session_locked() -> Option<bool> {
+        None
+    }
     pub fn keep_screen_on() {}
     pub fn press(_key: u8, _times: u32) {}
     pub fn beep(_tone: u32, _ms: u32) {}
@@ -283,7 +286,7 @@ mod imp {
     use windows_sys::Win32::System::Performance::*;
     use windows_sys::Win32::System::Power::*;
     use windows_sys::Win32::System::ProcessStatus::*;
-    use windows_sys::Win32::System::RemoteDesktop::ProcessIdToSessionId;
+    use windows_sys::Win32::System::RemoteDesktop::*;
     use windows_sys::Win32::System::Shutdown::LockWorkStation;
     use windows_sys::Win32::System::SystemInformation::*;
     use windows_sys::Win32::System::Threading::*;
@@ -670,6 +673,23 @@ mod imp {
             0 => Some(false),
             1 | 2 => Some(true),
             _ => None,
+        }
+    }
+    /// Whether Windows itself says that the session is locked.
+    pub fn session_locked() -> Option<bool> {
+        unsafe {
+            let (mut data, mut size) = (null_mut(), 0);
+            if WTSQuerySessionInformationW(null_mut(), WTS_CURRENT_SESSION, WTSSessionInfoEx, &mut data, &mut size) == 0 || data.is_null() {
+                return None;
+            }
+            let info = &*(data as *const WTSINFOEXW);
+            let flags = (size as usize >= size_of::<WTSINFOEXW>() && info.Level == 1).then(|| info.Data.WTSInfoExLevel1.SessionFlags);
+            WTSFreeMemory(data.cast());
+            match flags {
+                Some(0) => Some(true),
+                Some(1) => Some(false),
+                _ => None,
+            }
         }
     }
     /// What wakes it is somebody at the mouse: one point there and back. A

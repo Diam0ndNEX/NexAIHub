@@ -103,7 +103,7 @@ struct FilesView: View {
                 }
                 Button("Cancel", role: .cancel) {}
             }
-            .task { await disk.loadPlaces() }
+            .loads { await disk.loadPlaces() }
             .refreshable { await disk.loadPlaces() }
         }
         .safeAreaInset(edge: .bottom) { WorkBar() }
@@ -275,7 +275,7 @@ struct FolderScreen: View {
             .toolbar { toolbar }
             .safeAreaInset(edge: .bottom) { carriedBar }
             .files(opener)
-            .task(id: disk.version) { await load() }
+            .loads(disk.version) { await load() }
             .refreshable { await load() }
     }
 

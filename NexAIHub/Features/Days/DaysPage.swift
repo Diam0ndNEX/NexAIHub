@@ -106,7 +106,7 @@ struct DaysPage: View {
                 } label: { Text(count == 365 ? "A year" : "\(count) days") }
             }
         }
-        .task(id: count) { await load() }
+        .loads(count) { await load() }
         .refreshable { await load() }
         .alert("Electricity price", isPresented: $askPrice) {
             TextField("Cents per kWh", text: $price).keyboardType(.decimalPad)

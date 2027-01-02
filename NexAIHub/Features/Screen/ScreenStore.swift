@@ -120,8 +120,8 @@ final class ScreenStore: ObservableObject {
     /// Why nothing can be seen: locked, no desktop.
     @Published private(set) var blocked: String?
     @Published private(set) var problem: String?
-    /// The laptop's screen was turned off.
-    @Published private(set) var dark = false
+    /// Waking the screen may help.
+    @Published private(set) var sleeping = false
     @Published private(set) var waking = false
     @Published private(set) var rate = ""
     @Published var screen = 0 { didSet { if screen != oldValue { again() } } }
@@ -220,7 +220,7 @@ final class ScreenStore: ObservableObject {
             let (frame, data) = try await task.value
             problem = nil
             blocked = frame.state == "ok" ? nil : frame.message
-            dark = frame.state == "dark"
+            sleeping = ["dark", "saver", "locked"].contains(frame.state)
             // Something else is wanted meanwhile: this one is old.
             guard screen == self.screen, !task.isCancelled else { return }
             self.seen = frame.n

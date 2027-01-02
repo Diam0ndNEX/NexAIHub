@@ -219,10 +219,24 @@ final class ConnectionManager: ObservableObject {
             return cachedClient
         }
         let client = BridgeClient(host: endpoint.host, port: endpoint.port,
-                                  token: token, scheme: scheme, trust: endpoint.trust)
+                                  token: token, scheme: scheme, trust: endpoint.trust, laptop: connection.id.uuidString)
         cachedClient = client
         cachedClientKey = key
         return client
+    }
+
+    /// What the laptop told last, for reading while it can't be reached.
+    var memory: BridgeClient? {
+        guard let id = activeConnection?.id.uuidString else { return nil }
+        if let cachedMemory, cachedMemory.id == id { return cachedMemory.client }
+        let client = BridgeClient(host: "", port: 0, token: "", laptop: id, fromMemory: true)
+        cachedMemory = (id, client)
+        return client
+    }
+    private var cachedMemory: (id: String, client: BridgeClient)?
+    /// Since when it is what it is, while not connected.
+    var lastContact: Date? {
+        activeConnection.flatMap { AnswerStore.shared.lastTime(of: $0.id.uuidString) }
     }
 
     // MARK: - Lifecycle
@@ -271,6 +285,7 @@ final class ConnectionManager: ObservableObject {
         let name = connections.first(where: { $0.id == id })?.name ?? "?"
         connections.removeAll { $0.id == id }
         KeychainStore.delete(account: id.uuidString)
+        AnswerStore.shared.forget(laptop: id.uuidString)
         if activeConnectionID == id { activeConnectionID = connections.first?.id }
         persist()
         linkState = .unknown
@@ -474,8 +489,17 @@ final class ConnectionManager: ObservableObject {
     }
 
     /// Runs one request on the active connection and reports failures.
-    func call<T>(_ work: (BridgeClient) async throws -> T) async throws -> T {
-        guard let client else { throw BridgeError.offline }
+    /// Without a connection, questions get the last answer, and everything
+    /// else fails. `live` wants an answer of this moment or none.
+    func call<T>(live: Bool = false, _ work: (BridgeClient) async throws -> T) async throws -> T {
+        // Just opened: the connection is there in a moment.
+        for _ in 0..<30 where client == nil && !connections.isEmpty && (linkState == .unknown || linkState == .connecting) {
+            try await Task.sleep(nanoseconds: 100_000_000)
+        }
+        guard let client else {
+            guard !live, let memory else { throw BridgeError.offline }
+            return try await work(memory)
+        }
         do {
             return try await work(client)
         } catch {

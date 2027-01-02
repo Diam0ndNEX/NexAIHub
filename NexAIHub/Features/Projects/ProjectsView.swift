@@ -62,7 +62,7 @@ struct ProjectsView: View {
                 Button("Add") { change(folder, add: true) }
                 Button("Cancel", role: .cancel) {}
             }
-            .task { await store.load() }
+            .loads { await store.load() }
             .refreshable { await store.load(fresh: true) }
         }
     }
@@ -172,7 +172,7 @@ private struct ProjectScreen: View {
             } message: { action in
                 Text(action.action == "push" ? pushText : "The files go back to the last commit. You can bring the changes back any time.")
             }
-            .task { await load() }
+            .loads { await load() }
             .refreshable { await load() }
     }
 

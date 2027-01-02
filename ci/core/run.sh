@@ -13,11 +13,11 @@ mkdir -p "$APP" "$TESTS" "$WORK/answers" "$WORK/data"
 # IPA build (does it compile) and by the full run on a simulator.
 cp "$ROOT"/NexAIHub/Models/{APIModels,ChatContext,ChatFiles,Conversation,EngineModels}.swift \
    "$ROOT"/NexAIHub/Markdown/{InlineParser,MarkdownParser,ThinkSplitter}.swift \
-   "$ROOT"/NexAIHub/Core/SSEParser.swift "$ROOT"/NexAIHub/Stores/ChatSync.swift \
+   "$ROOT"/NexAIHub/Core/{SSEParser,AnswerStore}.swift "$ROOT"/NexAIHub/Stores/ChatSync.swift \
    "$ROOT"/NexAIHub/Terminal/{TerminalScreen,TerminalKeys,TerminalText}.swift "$APP"
 sed -n '/^struct SharedValue/,/^}/p; /^struct SharedSettings/,/^}/p' \
    "$ROOT"/NexAIHub/Stores/SettingsSync.swift | cat <(echo "import Foundation") - > "$APP/SharedSettings.swift"
-cp "$ROOT"/NexAIHubTests/{MarkdownParserTests,SSEParserTests,ThinkSplitterTests,ConversationCodecTests,TerminalScreenTests}.swift \
+cp "$ROOT"/NexAIHubTests/{MarkdownParserTests,SSEParserTests,ThinkSplitterTests,ConversationCodecTests,TerminalScreenTests,AnswerStoreTests}.swift \
    "$ROOT"/ci/core/ContractTests.swift "$TESTS"
 cat > "$WORK/Package.swift" <<'P'
 // swift-tools-version:5.9

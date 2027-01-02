@@ -293,35 +293,97 @@ struct EmptyStateView: View {
 
 /// Shown instead of a page's content while the laptop can't be reached.
 struct OfflineCard: View {
+    /// On the first page: what the model did when it was last heard of.
+    var model: ServiceInfo?
     @EnvironmentObject private var connection: ConnectionManager
     @EnvironmentObject private var router: AppRouter
+    @State private var why = false
+    @State private var trying = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: Spacing.sm) {
             if case .offline(let message) = connection.linkState {
-                CardHeader(title: "Can't reach your laptop")
-                Text(message)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                Text("It may be asleep or off. Away from home, Tailscale has to be on, also on this device. At the laptop, Start Everything.bat brings it all back.")
+                HStack(spacing: Spacing.sm) {
+                    Image(systemName: "wifi.slash").foregroundStyle(.secondary)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Not connected").font(.subheadline.weight(.semibold))
+                        Text(age).font(.caption).foregroundStyle(.secondary)
+                    }
+                    Spacer(minLength: Spacing.xs)
+                    Button {
+                        trying = true
+                        Task {
+                            await connection.probe()
+                            trying = false
+                        }
+                    } label: { if trying { ProgressView() } else { Text("Try again") } }
+                        .buttonStyle(.nexRow)
+                        .disabled(trying)
+                }
+                DisclosureGroup("What helps", isExpanded: $why) {
+                    VStack(alignment: .leading, spacing: Spacing.sm) {
+                        Text(message)
+                        Text("It may be asleep or off. Away from home, Tailscale has to be on, also on this device. At the laptop, Start Everything.bat brings it all back.")
+                        Button("Connection settings") { router.openSettings(.connections) }.buttonStyle(.nexSecondary)
+                    }
                     .font(.footnote)
                     .foregroundStyle(.secondary)
-                HStack(spacing: Spacing.sm) {
-                    Button("Try again") { Task { await connection.probe() } }
-                        .buttonStyle(.nexSecondary)
-                    Button("Connection") { router.openSettings(.connections) }
-                        .buttonStyle(.nexSecondary)
+                    .padding(.top, Spacing.xs)
                 }
+                .font(.footnote)
             } else {
                 HStack(spacing: Spacing.sm) {
                     ProgressView()
-                    Text("Connecting to your laptop")
-                        .foregroundStyle(.secondary)
+                    Text("Connecting to your laptop").font(.subheadline).foregroundStyle(.secondary)
                 }
-                .frame(minHeight: 44)
+                .frame(minHeight: 32)
             }
         }
-        .nexCard()
+        .nexCard(padding: 14)
+    }
+
+    private var age: String {
+        guard let time = connection.lastContact else { return "Nothing was loaded from this laptop yet" }
+        let was = model.map { ", the model was \($0.running ? "on" : "off") then" } ?? ""
+        return "You see what it was \(Format.ago(time.timeIntervalSince1970))\(was)"
+    }
+}
+
+/// The same in one line, for pages that open over the others.
+struct OfflineNote: ViewModifier {
+    @EnvironmentObject private var connection: ConnectionManager
+
+    func body(content: Content) -> some View {
+        content.safeAreaInset(edge: .bottom) {
+            if case .offline = connection.linkState {
+                Label(connection.lastContact.map { "Not connected, from \(Format.ago($0.timeIntervalSince1970))" } ?? "Not connected", systemImage: "wifi.slash")
+                    .font(.footnote.weight(.medium))
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 8)
+                    .background(.regularMaterial, in: Capsule())
+                    .padding(.bottom, Spacing.xs)
+            }
+        }
+    }
+}
+
+extension View {
+    /// Loads now, and again as soon as the laptop comes back.
+    func loads(_ id: some Hashable = 0, _ work: @escaping () async -> Void) -> some View {
+        modifier(Loads(id: AnyHashable(id), work: work))
+    }
+}
+private struct Loads: ViewModifier {
+    @EnvironmentObject private var connection: ConnectionManager
+    let id: AnyHashable
+    let work: () async -> Void
+    private struct Key: Hashable {
+        var connected: Bool
+        var id: AnyHashable
+    }
+
+    func body(content: Content) -> some View {
+        content.task(id: Key(connected: connection.linkState.isConnected, id: id)) { await work() }
     }
 }
 

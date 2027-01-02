@@ -19,21 +19,19 @@ struct LaptopView: View {
     var body: some View {
         NavigationStack(path: $router.laptopPath) {
             Page {
-                if connection.linkState.isConnected {
-                    header
-                    if let problem = laptop.problems.first {
-                        RowGroup {
-                            Button { router.showCheckup = true } label: {
-                                RowLabel(icon: "exclamationmark.triangle", title: problem.title, detail: laptop.problems.count > 1 ? "And \(laptop.problems.count - 1) more" : "Tap to see what helps", chevron: true)
-                            }
+                header
+                if !connection.linkState.isConnected {
+                    OfflineCard()
+                } else if let problem = laptop.problems.first {
+                    RowGroup {
+                        Button { router.showCheckup = true } label: {
+                            RowLabel(icon: "exclamationmark.triangle", title: problem.title, detail: laptop.problems.count > 1 ? "And \(laptop.problems.count - 1) more" : "Tap to see what helps", chevron: true)
                         }
                     }
-                    if !onlyLooks { tools }
-                } else {
-                    OfflineCard()
                 }
+                if !onlyLooks { tools }
             } trailing: {
-                if connection.linkState.isConnected { state }
+                state
             }
             .navigationTitle("Laptop")
             .navigationBarTitleDisplayMode(.inline)
@@ -83,11 +81,13 @@ struct LaptopView: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Use the laptop's screen")
+                .disabled(!connection.linkState.isConnected)
+                .opacity(connection.linkState.isConnected ? 1 : 0.4)
             }
         }
     }
     private var way: String {
-        guard case .connected(let endpoint, let ms) = connection.linkState else { return "" }
+        guard case .connected(let endpoint, let ms) = connection.linkState else { return connection.linkState == .connecting ? "Connecting" : "Not connected" }
         return (endpoint.fingerprint != nil ? "At home" : "Connected") + ", \(ms) ms"
     }
 

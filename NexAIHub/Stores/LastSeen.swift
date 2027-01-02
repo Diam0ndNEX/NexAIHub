@@ -19,15 +19,16 @@ struct LastSeen: Codable {
     var updates: UpdatesState?
 
     /// Older than this says nothing about the laptop any more.
-    static let maxAge: TimeInterval = 24 * 3600
+    static let maxAge: TimeInterval = 30 * 24 * 3600
 
     static var file: URL {
-        (FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
+        (FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? FileManager.default.temporaryDirectory).appendingPathComponent("last-seen.json")
     }
 
     func write(to file: URL = LastSeen.file) {
         guard let data = try? JSONEncoder().encode(self) else { return }
+        try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
         try? data.write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
     }
 

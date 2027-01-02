@@ -159,7 +159,7 @@ private struct Asked<Value: Decodable, Content: View>: View {
                 }
             }
         }
-        .task(id: days) { await load(fresh: false) }
+        .loads(days) { await load(fresh: false) }
         .refreshable { await load(fresh: true) }
     }
 

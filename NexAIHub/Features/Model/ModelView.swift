@@ -30,15 +30,16 @@ struct ModelView: View {
     var body: some View {
         NavigationStack {
             Page {
-                if !connection.linkState.isConnected {
-                    OfflineCard()
-                } else if model.tooOld {
+                if !connection.linkState.isConnected { OfflineCard() }
+                if model.tooOld {
                     Notice(text: "The laptop side is older than this app. Update Nex Bridge in Settings > Updates.").nexCard()
                 } else if let engine {
                     header(engine)
                     if let run = model.run { RunCard(run: run) }
                     MemoryCard()
                     presets
+                } else if !connection.linkState.isConnected {
+                    EmptyView()
                 } else if let error = model.error {
                     Notice(text: error).nexCard()
                 } else if model.info != nil {
@@ -47,7 +48,7 @@ struct ModelView: View {
                     ProgressView().frame(maxWidth: .infinity, minHeight: 160)
                 }
             } trailing: {
-                if connection.linkState.isConnected, !model.tooOld, engine != nil {
+                if !model.tooOld, engine != nil {
                     files
                     more
                 }
@@ -63,7 +64,7 @@ struct ModelView: View {
                 }
             }
         }
-        .task(id: connection.linkState.isConnected) { if connection.linkState.isConnected { await model.refresh() } }
+        .task(id: connection.linkState.isConnected) { await model.refresh() }
         .onAppear {
             services.addConsumer()
             system.addConsumer()
@@ -97,7 +98,7 @@ struct ModelView: View {
                 if services.services.contains(where: { $0.id == engine.id && services.isBusy($0) }) { ProgressView() } else { Text(engine.running ? "Turn off" : "Turn on") }
             }
             .buttonStyle(.nexRow)
-            .disabled(model.busy || laptop.onlyLooks)
+            .disabled(model.busy || laptop.onlyLooks || !connection.linkState.isConnected)
         }
     }
 
@@ -120,7 +121,7 @@ struct ModelView: View {
                     }
                 }
             }
-            .disabled(model.busy || laptop.onlyLooks)
+            .disabled(model.busy || laptop.onlyLooks || !connection.linkState.isConnected)
         }
     }
 
@@ -132,7 +133,7 @@ struct ModelView: View {
                 ForEach(others) { file in
                     HStack {
                         RowLabel(title: file.name, detail: [file.gb.map { String(format: "%.1f GB", $0) }, file.engine == "basalt" ? "for Basalt" : "for llama.cpp"].compactMap { $0 }.joined(separator: ", "))
-                        Button("Use") { switching = file }.buttonStyle(.nexRow).disabled(model.busy || laptop.onlyLooks)
+                        Button("Use") { switching = file }.buttonStyle(.nexRow).disabled(model.busy || laptop.onlyLooks || !connection.linkState.isConnected)
                     }
                 }
             }

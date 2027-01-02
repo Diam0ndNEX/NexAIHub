@@ -84,7 +84,7 @@ struct AppsPage: View {
         .nexCanvas()
         .overlay { if apps == nil, error == nil { ProgressView() } }
         .searchable(text: $search, prompt: "Search programs and windows")
-        .task { await load() }
+        .loads { await load() }
         .task {
             // Windows come and go while one looks.
             while !Task.isCancelled {
@@ -216,7 +216,7 @@ struct DisplayPage: View {
             .frame(maxWidth: .infinity)
         }
         .nexCanvas()
-        .task { await load() }
+        .loads { await load() }
         .refreshable { await load() }
         .onAppear { system.addConsumer() }
         .onDisappear { system.removeConsumer() }

@@ -28,9 +28,15 @@ struct BridgeClient {
     /// overrides go through request.timeoutInterval.
     let session: URLSession
     private let trust: HomeTrust?
+    /// Under which name the answers of this laptop are kept; nil keeps none.
+    private let laptop: String?
+    /// Asks nobody: only what was kept, everything else is "offline".
+    private let fromMemory: Bool
 
     init(host: String, port: Int, token: String, scheme: String = "http",
-         timeout: TimeInterval = 15, trust: HomeTrust? = nil) {
+         timeout: TimeInterval = 15, trust: HomeTrust? = nil, laptop: String? = nil, fromMemory: Bool = false) {
+        self.laptop = laptop
+        self.fromMemory = fromMemory
         self.host = host
         self.port = port
         self.token = token
@@ -65,6 +71,7 @@ struct BridgeClient {
     // call it directly — the "BAD URL" bug lived exactly here.
     func makeRequest(method: String, path: String, body: Data? = nil,
                              auth: Bool = true, timeoutOverride: TimeInterval? = nil) -> URLRequest? {
+        if fromMemory { return nil }
         var components = URLComponents()
         components.scheme = scheme
         components.host = host
@@ -103,6 +110,11 @@ struct BridgeClient {
     func send<T: Decodable>(_ type: T.Type, method: String, path: String,
                                     requestBody: Data? = nil, auth: Bool = true,
                                     timeoutOverride: TimeInterval? = nil) async throws -> T {
+        if fromMemory {
+            guard method == "GET", let laptop, let data = AnswerStore.shared.find(laptop: laptop, path: path),
+                  let value = try? BridgeJSON.decoder.decode(T.self, from: data) else { throw BridgeError.offline }
+            return value
+        }
         guard let request = makeRequest(method: method, path: path, body: requestBody,
                                         auth: auth, timeoutOverride: timeoutOverride) else {
             ActivityLog.shared.log("BAD URL \(method) \(scheme)://\(host):\(port)\(path)",
@@ -145,6 +157,7 @@ struct BridgeClient {
             let value = try BridgeJSON.decoder.decode(T.self, from: data)
             ActivityLog.shared.log("<- \(http.statusCode) OK after \(ms) ms (\(data.count) B)",
                                    level: "net")
+            if method == "GET", let laptop { AnswerStore.shared.keep(data, laptop: laptop, path: path) }
             return value
         } catch {
             ActivityLog.shared.log("<- \(http.statusCode) but DECODE FAILED after \(ms) ms",

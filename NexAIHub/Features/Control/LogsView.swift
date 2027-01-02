@@ -107,7 +107,7 @@ struct LogSearchView: View {
             .autocorrectionDisabled()
             .textInputAutocapitalization(.never)
             .task(id: Wish(text: search, errors: onlyErrors)) { await look() }
-            .task { await load() }
+            .loads { await load() }
             .refreshable { await load() }
             .navigationTitle("Logs")
             .navigationBarTitleDisplayMode(.inline)

@@ -100,7 +100,7 @@ final class CommandStore: ObservableObject {
 
     /// Best-effort: history/schedule failures must not break the tab.
     func refreshHistory() async {
-        guard let client = connectionManager.client else { return }
+        guard let client = connectionManager.client ?? connectionManager.memory else { return }
         do {
             history = try await client.commandHistory().history
         } catch {
@@ -109,7 +109,7 @@ final class CommandStore: ObservableObject {
     }
 
     func refreshSchedules() async {
-        guard let client = connectionManager.client else { return }
+        guard let client = connectionManager.client ?? connectionManager.memory else { return }
         do {
             let response = try await client.schedules()
             schedules = response.schedules

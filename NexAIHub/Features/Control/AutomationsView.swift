@@ -94,7 +94,7 @@ struct AutomationsView: View {
             .navigationTitle("Automations")
             .navigationBarTitleDisplayMode(.inline)
             .refreshable { await load() }
-            .task {
+            .loads {
                 await load()
                 if commands.commands.isEmpty { await commands.refresh() }
                 if services.services.isEmpty { await services.refresh() }

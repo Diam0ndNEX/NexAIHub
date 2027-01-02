@@ -77,23 +77,18 @@ struct MonitorPage: View {
     var body: some View {
         Group {
             Page {
-                if connection.linkState.isConnected {
-                    MetersCard(show: { series = $0 })
-                    HistoryCard(series: $series)
-                } else {
-                    OfflineCard()
-                }
+                if !connection.linkState.isConnected { OfflineCard() }
+                MetersCard(show: { series = $0 })
+                HistoryCard(series: $series)
             } trailing: {
-                if connection.linkState.isConnected {
-                    ModelSpeedCard()
-                    TrafficCard()
-                    UsageCard()
-                    HStack(spacing: Spacing.sm) {
-                        Button("Processes") { router.showProcesses = true }
-                        Button("Checkup") { router.showCheckup = true }
-                    }
-                    .buttonStyle(.nexSecondary)
+                ModelSpeedCard()
+                TrafficCard()
+                UsageCard()
+                HStack(spacing: Spacing.sm) {
+                    Button("Processes") { router.showProcesses = true }
+                    Button("Checkup") { router.showCheckup = true }
                 }
+                .buttonStyle(.nexSecondary)
             }
             .navigationTitle("Graphs")
             .navigationBarTitleDisplayMode(.inline)

@@ -39,31 +39,31 @@ struct RootView: View {
             SpeedTestView().modifier(SheetLook())
         }
         .sheet(isPresented: $router.showProcesses) {
-            ProcessesView().modifier(SheetLook())
+            ProcessesView().modifier(OfflineNote()).modifier(SheetLook())
         }
         .sheet(isPresented: $router.showLaptopFiles) {
-            FilesView().modifier(SheetLook()).presentationSizing(.page)
+            FilesView().modifier(OfflineNote()).modifier(SheetLook()).presentationSizing(.page)
         }
         .sheet(isPresented: $router.showKeeps) {
-            KeepsSheet().modifier(SheetLook()).presentationSizing(.page)
+            KeepsSheet().modifier(OfflineNote()).modifier(SheetLook()).presentationSizing(.page)
         }
         .sheet(isPresented: $router.showProjects) {
-            ProjectsView().modifier(SheetLook()).presentationSizing(.page)
+            ProjectsView().modifier(OfflineNote()).modifier(SheetLook()).presentationSizing(.page)
         }
         .sheet(item: $router.inside) { start in
-            InsideView(path: start.page.map { [$0] } ?? []).modifier(SheetLook()).presentationSizing(.page)
+            InsideView(path: start.page.map { [$0] } ?? []).modifier(OfflineNote()).modifier(SheetLook()).presentationSizing(.page)
         }
         .fullScreenCover(isPresented: $router.showScreen) {
             LaptopScreenView().modifier(SheetLook())
         }
         .sheet(isPresented: $router.showAutomations) {
-            AutomationsView().modifier(SheetLook())
+            AutomationsView().modifier(OfflineNote()).modifier(SheetLook())
         }
         .sheet(isPresented: $router.showLogSearch) {
-            LogSearchView().modifier(SheetLook())
+            LogSearchView().modifier(OfflineNote()).modifier(SheetLook())
         }
         .sheet(isPresented: $router.showCheckup) {
-            CheckupView().modifier(SheetLook())
+            CheckupView().modifier(OfflineNote()).modifier(SheetLook())
         }
         .overlay {
             if settings.appLock && !unlocked { LockScreen { unlocked = true } }

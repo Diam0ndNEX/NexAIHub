@@ -14,16 +14,11 @@ struct ServicesPage: View {
 
     var body: some View {
             Page {
-                if connection.linkState.isConnected {
-                    StackCard()
-                    servicesCard
-                } else {
-                    OfflineCard()
-                }
+                if !connection.linkState.isConnected { OfflineCard() }
+                StackCard()
+                servicesCard
             } trailing: {
-                if connection.linkState.isConnected {
-                    VersionsCard()
-                }
+                VersionsCard()
             }
             .navigationTitle("Services")
             .navigationBarTitleDisplayMode(.inline)
@@ -67,10 +62,10 @@ struct ServicesPage: View {
                     .font(.subheadline)
             }
             if let error = services.configError { Notice(text: error) }
-            if let error = services.error {
+            if let error = services.error, connection.linkState.isConnected {
                 Notice(text: "Not up to date\(services.updatedAt.map { ", from \(Format.ago($0.timeIntervalSince1970))" } ?? ""). \(error)")
             }
-            if services.services.isEmpty {
+            if services.services.isEmpty, connection.linkState.isConnected {
                 ProgressView().frame(maxWidth: .infinity, minHeight: 80)
             }
             ForEach(services.services) { service in
@@ -91,17 +86,18 @@ struct ControlsPage: View {
 
     var body: some View {
         Page {
-            if connection.linkState.isConnected {
-                QuickControlsCard()
-                RowGroup {
-                    NavigationLink(value: LaptopPage.inside(.display)) { RowLabel(icon: "sun.max", title: "Brightness and power mode", chevron: true) }
-                }
-            } else { OfflineCard() }
+            if !connection.linkState.isConnected { OfflineCard() }
+            // Nothing to read here, only buttons: they wait for the laptop.
+            QuickControlsCard().disabled(!connection.linkState.isConnected)
+            RowGroup {
+                NavigationLink(value: LaptopPage.inside(.display)) { RowLabel(icon: "sun.max", title: "Brightness and power mode", chevron: true) }
+            }
         } trailing: {
-            if connection.linkState.isConnected {
+            Group {
                 ClipboardCard()
                 PowerCard()
             }
+            .disabled(!connection.linkState.isConnected)
         }
         .navigationTitle("Controls")
         .navigationBarTitleDisplayMode(.inline)

@@ -142,11 +142,11 @@ struct LaptopScreenView: View {
             note("faceid", "Waiting for Face ID")
         } else if let problem = store.problem {
             note("wifi.exclamationmark", problem)
-        } else if store.dark {
+        } else if store.sleeping {
             VStack(spacing: 0) {
-                note("display", "The laptop's screen is off.")
+                note("display", store.blocked ?? "The laptop's screen is off.")
                 Button { store.wake() } label: {
-                    if store.waking { ProgressView() } else { Label("Turn the screen on", systemImage: "power") }
+                    if store.waking { ProgressView() } else { Label("Wake the screen", systemImage: "power") }
                 }
                 .buttonStyle(.nexPrimary)
                 .fixedSize()

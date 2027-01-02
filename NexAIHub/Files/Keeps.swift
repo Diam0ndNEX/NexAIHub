@@ -415,7 +415,7 @@ struct UndoView: View {
         }
         .navigationTitle("Take back")
         .navigationBarTitleDisplayMode(.inline)
-        .task(id: disk.version) { await load() }
+        .loads(disk.version) { await load() }
         .refreshable { await load() }
     }
 

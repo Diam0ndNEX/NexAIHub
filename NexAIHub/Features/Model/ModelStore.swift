@@ -46,10 +46,11 @@ final class ModelStore: ObservableObject {
         do {
             let fresh = try await connection.call { try await $0.engines() }
             info = fresh
-            run = fresh.run
+            // Kept from before, "being changed" is long over.
+            run = connection.linkState.isConnected || fresh.run?.running != true ? fresh.run : nil
             error = nil
             tooOld = false
-            if fresh.run?.running == true { follow() }
+            if busy { follow() }
         } catch BridgeError.server(let code, _) where code == "not_found" {
             tooOld = true
         } catch {

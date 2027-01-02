@@ -152,16 +152,11 @@ private struct CommandsPage: View {
 
     var body: some View {
         Page {
-            if connection.linkState.isConnected {
-                commandsCard
-            } else {
-                OfflineCard()
-            }
+            if !connection.linkState.isConnected { OfflineCard() }
+            commandsCard
         } trailing: {
-            if connection.linkState.isConnected {
-                schedulesCard
-                historyCard
-            }
+            schedulesCard
+            historyCard
         }
         .refreshable { await load() }
         .task(id: connection.linkState.isConnected) { await load() }
@@ -177,10 +172,10 @@ private struct CommandsPage: View {
     }
 
     private func load() async {
-        guard connection.linkState.isConnected else { return }
-        await commands.refresh()
+        if connection.linkState.isConnected { await commands.refresh() }
         await commands.refreshSchedules()
         await commands.refreshHistory()
+        guard connection.linkState.isConnected else { return }
         if !terminal.loaded { await terminal.refresh() }
     }
 

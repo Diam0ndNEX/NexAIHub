@@ -126,7 +126,7 @@ final class LaptopStore: ObservableObject {
             while !Task.isCancelled {
                 try? await Task.sleep(nanoseconds: 1_000_000_000)
                 guard let self else { return }
-                if let fresh = try? await self.connection.call({ try await $0.stack() }) {
+                if let fresh = try? await self.connection.call(live: true, { try await $0.stack() }) {
                     self.stack = fresh
                     if !fresh.running { break }
                 }
@@ -171,7 +171,7 @@ final class LaptopStore: ObservableObject {
             while !Task.isCancelled {
                 try? await Task.sleep(nanoseconds: 1_000_000_000)
                 guard let self else { return }
-                if let fresh = try? await self.connection.call({ try await $0.updates() }) {
+                if let fresh = try? await self.connection.call(live: true, { try await $0.updates() }) {
                     misses = 0
                     self.updates = fresh
                     if !fresh.checking && fresh.job?.running != true { break }
