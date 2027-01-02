@@ -11,7 +11,7 @@ mkdir -p "$APP" "$TESTS" "$WORK/answers" "$WORK/data"
 
 # Files that only need Foundation. Everything with a screen is tested by the
 # IPA build (does it compile) and by the full run on a simulator.
-cp "$ROOT"/NexAIHub/Models/{APIModels,ChatContext,ChatFiles,Conversation}.swift \
+cp "$ROOT"/NexAIHub/Models/{APIModels,ChatContext,ChatFiles,Conversation,EngineModels}.swift \
    "$ROOT"/NexAIHub/Markdown/{InlineParser,MarkdownParser,ThinkSplitter}.swift \
    "$ROOT"/NexAIHub/Core/SSEParser.swift "$ROOT"/NexAIHub/Stores/ChatSync.swift \
    "$ROOT"/NexAIHub/Terminal/{TerminalScreen,TerminalKeys,TerminalText}.swift "$APP"
@@ -29,7 +29,7 @@ let package = Package(name: "NexAIHub", targets: [
 P
 
 echo '{"token": "ci-only-token", "terminal_enabled": true, "engine": "llamacpp"}' > "$WORK/data/config.json"
-echo '{"services": []}' > "$WORK/data/services.json"
+echo '{"services": [{"id": "basalt", "name": "Basalt", "port": 8799, "start": {"command": "basalt serve \"/tmp/Qwen4-35B.basalt\" --max-context 65536 --lazy"}}]}' > "$WORK/data/services.json"
 cargo build --release --locked --manifest-path "$ROOT/nexcore/Cargo.toml"
 "$ROOT/nexcore/target/release/nexcore" run --port 8798 --data-dir "$WORK/data" --fake-llm > "$WORK/bridge.log" 2>&1 &
 URL=http://127.0.0.1:8798
@@ -44,6 +44,7 @@ get status /v1/status; get system /v1/system; get system-history "/v1/system/his
 get stack /v1/stack; get timeline /v1/timeline; get usage /v1/usage; get checkup /v1/checkup
 get updates /v1/updates; get keepawake /v1/keepawake; get jobs /v1/chat/jobs
 get terminals /v1/terminals
+get engines /v1/engines; get access /v1/access
 ask -X POST $URL/v1/terminals -d '{"shell": "sh"}' > "$WORK/answers/terminal-new.json"
 get laptop-files /v1/laptop-files; get chat-files /v1/chat/files/$CHAT
 ask -X POST $URL/v1/app-settings/sync -d '{"values": {"a": {"v": 1, "t": 5}}}' > "$WORK/answers/app-settings.json"

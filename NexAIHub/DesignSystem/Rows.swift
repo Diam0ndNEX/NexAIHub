@@ -202,7 +202,7 @@ struct Glow: View {
 }
 
 /// A number with its name below.
-struct Fact: View {
+struct NumberCell: View {
     let value: String
     let name: String
 

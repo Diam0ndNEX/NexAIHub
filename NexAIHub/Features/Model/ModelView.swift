@@ -55,7 +55,7 @@ struct ModelView: View {
             .modifier(RootToolbar())
             .refreshable { await model.refresh() }
             .navigationDestination(for: String.self) { EngineSettingsView(engineID: $0) }
-            .navigationDestination(for: ModelPage.self) { page in
+            .navigationDestination(for: ModelSubpage.self) { page in
                 switch page {
                 case .speed: ScrollView { ModelSpeedCard().padding(Spacing.md) }.nexCanvas().navigationTitle("Speed").navigationBarTitleDisplayMode(.inline)
                 }
@@ -144,7 +144,7 @@ struct ModelView: View {
                     RowLabel(icon: "slider.horizontal.3", title: "All settings of \(engine.name)", detail: engine.why == nil ? "\(engine.changed) set by you" : "Can't be changed here", chevron: true)
                 }
             }
-            NavigationLink(value: ModelPage.speed) { RowLabel(icon: "gauge.with.dots.needle.50percent", title: "Speed of the last answers", value: speed.latest?.tgTps.map { "\(Int($0.rounded()))" } ?? "", chevron: true) }
+            NavigationLink(value: ModelSubpage.speed) { RowLabel(icon: "gauge.with.dots.needle.50percent", title: "Speed of the last answers", value: speed.latest?.tgTps.map { "\(Int($0.rounded()))" } ?? "", chevron: true) }
             Button { router.showSpeedTest = true } label: { RowLabel(icon: "play", title: "Measure it now", detail: "The same question each time", chevron: true) }
             if let engine, engine.running {
                 Button { router.openService(engine.id) } label: { RowLabel(icon: "doc.text", title: "\(engine.name) and its log", chevron: true) }
@@ -164,7 +164,7 @@ struct ModelView: View {
     }
 }
 
-enum ModelPage: Hashable { case speed }
+enum ModelSubpage: Hashable { case speed }
 
 /// How a change goes: every step, and what came of it.
 struct RunCard: View {

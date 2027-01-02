@@ -36,6 +36,14 @@ final class ContractTests: XCTestCase {
         _ = try answer(SharedSettings.self, "app-settings")
         _ = try answer(ChatSyncResponse.self, "chats")
         XCTAssertEqual(try answer(ChatCountResponse.self, "count").counts, [1])
+        XCTAssertNotNil(try answer(SystemSample.self, "system").model, "what the model does")
+        XCTAssertTrue(try answer(LaptopAccess.self, "access").home.on)
+        let engines = try answer(EnginesInfo.self, "engines")
+        let basalt = try XCTUnwrap(engines.engines.first)
+        XCTAssertEqual(basalt.model?.name, "Qwen4 35B")
+        XCTAssertEqual(basalt.settings.first { $0.key == "max-context" }?.shown, "64K")
+        XCTAssertEqual(basalt.settings.first { $0.key == "lazy" }?.shown, "On")
+        XCTAssertEqual(engines.presets.list.map(\.id), ["everyday", "fast", "long", "save"])
     }
 
     /// A whole reply with a file, as it came over the wire.

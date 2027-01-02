@@ -96,10 +96,10 @@ struct NowView: View {
             router.laptopPath = [page]
         }
         return HStack(spacing: Spacing.xs) {
-            Button { go(.monitor) } label: { Fact(value: s?.gpu?.utilPct.map { String(format: "%.0f %%", $0) } ?? "–", name: "Graphics") }
-            Button { go(.monitor) } label: { Fact(value: s?.gpu?.tempC.map { String(format: "%.0f°", $0) } ?? "–", name: "Heat") }
-            Button { go(.inside(.days)) } label: { Fact(value: s?.powerW.map { String(format: "%.0f W", $0) } ?? "–", name: "Power") }
-            Button { go(.inside(.battery)) } label: { Fact(value: s?.battery?.percent.map { String(format: "%.0f %%", $0) } ?? "–", name: s?.battery?.onAc == true ? "Charging" : "Battery") }
+            Button { go(.monitor) } label: { NumberCell(value: s?.gpu?.utilPct.map { String(format: "%.0f %%", $0) } ?? "–", name: "Graphics") }
+            Button { go(.monitor) } label: { NumberCell(value: s?.gpu?.tempC.map { String(format: "%.0f°", $0) } ?? "–", name: "Heat") }
+            Button { go(.inside(.days)) } label: { NumberCell(value: s?.powerW.map { String(format: "%.0f W", $0) } ?? "–", name: "Power") }
+            Button { go(.inside(.battery)) } label: { NumberCell(value: s?.battery?.percent.map { String(format: "%.0f %%", $0) } ?? "–", name: s?.battery?.onAc == true ? "Charging" : "Battery") }
         }
         .buttonStyle(.plain)
         .nexCard(padding: 14)
