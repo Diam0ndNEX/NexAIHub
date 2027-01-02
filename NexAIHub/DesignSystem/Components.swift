@@ -326,6 +326,13 @@ struct ToastOverlay: ViewModifier {
     }
 }
 
+extension Binding {
+    /// For alerts and dialogs about one thing: open while there is one.
+    func isSet<T>() -> Binding<Bool> where Value == T? {
+        Binding<Bool>(get: { wrappedValue != nil }, set: { if !$0 { wrappedValue = nil } })
+    }
+}
+
 // MARK: - Formatting
 
 enum Format {

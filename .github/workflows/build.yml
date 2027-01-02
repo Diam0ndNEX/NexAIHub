@@ -21,7 +21,7 @@ on:
         type: boolean
         default: true
       only:
-        description: "Only these app tests, e.g. LiveBridgeTests/testTerminals (empty = all)"
+        description: "Only these app tests, e.g. LiveBridgeTests/testTerminals (empty = all, bridge = only the laptop side, without a Mac)"
         type: string
         default: ""
 
@@ -183,6 +183,7 @@ jobs:
   # 2026-12-26). The IPA is arm64 either way.
   ipa:
     name: IPA
+    if: inputs.only != 'bridge'
     needs: swift-syntax
     runs-on: macos-26-intel
     timeout-minutes: 45
@@ -277,7 +278,7 @@ jobs:
 
   test:
     name: App tests
-    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[test]')
+    if: inputs.only != 'bridge' && (github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[test]'))
     needs: swift-syntax
     runs-on: macos-26-intel
     timeout-minutes: 60

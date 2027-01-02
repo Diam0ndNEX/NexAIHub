@@ -409,6 +409,12 @@ fn matches(pattern: &str, name: &str) -> bool {
     }
     true
 }
+/// The same for the owner's own look around: AppData as a whole is no secret,
+/// what matters in there is known by its name.
+pub fn may_hold_passwords(path: &Path) -> bool {
+    path.components().any(|c| matches!(c.as_os_str().to_string_lossy().to_lowercase().as_str(), ".ssh" | ".gnupg" | ".aws" | ".azure" | ".kube" | ".docker" | ".gcloud"))
+        || path.file_name().is_some_and(|n| SECRET_NAMES.iter().any(|pattern| matches(pattern, &n.to_string_lossy().to_lowercase())))
+}
 /// By its name or place: may hold passwords or keys.
 pub fn looks_secret(path: &Path) -> bool {
     let parts: Vec<String> = path.components().map(|c| c.as_os_str().to_string_lossy().to_lowercase()).collect();

@@ -1284,7 +1284,7 @@ impl App for Front {
     fn finished(&self, path: &str, took: Duration) {
         let n = &self.0.numbers;
         // Streams stay open for as long as somebody looks at them.
-        if path.ends_with("/stream") || path == "/v1/events" {
+        if path.ends_with("/stream") || matches!(path, "/v1/events" | "/v1/screen/frame") {
             return;
         }
         n.count.fetch_add(1, Ordering::Relaxed);

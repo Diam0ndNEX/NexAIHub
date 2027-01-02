@@ -123,6 +123,22 @@ private struct Arrows: View {
     }
 }
 
+private struct CommitRow: View {
+    let commit: ProjectInfo.Commit
+
+    private var detail: String {
+        let refs = commit.refs.isEmpty ? "" : ", \(commit.refs)"
+        return "\(commit.author), \(Format.ago(commit.t))\(refs)"
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(commit.message).lineLimit(2)
+            Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+        }
+    }
+}
+
 // MARK: - One project
 
 private struct ProjectScreen: View {
@@ -144,44 +160,30 @@ private struct ProjectScreen: View {
     private var busy: String? { store.busy[id] }
 
     var body: some View {
+        page
+            .alert("New branch", isPresented: $branching) {
+                TextField("Name", text: $branch).textInputAutocapitalization(.never).autocorrectionDisabled()
+                Button("Create") { run(ProjectAction(action: "switch", branch: branch, new: true)) }
+                Button("Cancel", role: .cancel) {}
+            } message: { Text("Your changes come along.") }
+            .confirmationDialog(asking?.action == "push" ? "Push to GitHub?" : "Set these changes aside?",
+                                isPresented: $asking.isSet(), titleVisibility: .visible, presenting: asking) { action in
+                Button(action.action == "push" ? "Push" : "Set aside") { run(action) }
+            } message: { action in
+                Text(action.action == "push" ? pushText : "The files go back to the last commit. You can bring the changes back any time.")
+            }
+            .task { await load() }
+            .refreshable { await load() }
+    }
+
+    private var page: some View {
         List {
             if let error { Notice(level: "bad", text: error).listRowBackground(Theme.surface) }
             if let project {
                 head(project).listRowBackground(Theme.surface)
                 if let files = project.files { changes(files).listRowBackground(Theme.surface) }
-                if let aside = project.aside, !aside.isEmpty {
-                    Section("Set aside") {
-                        ForEach(aside) { item in
-                            HStack {
-                                VStack(alignment: .leading) {
-                                    Text(item.message).lineLimit(2)
-                                    Text(Format.ago(item.t)).font(.caption).foregroundStyle(.secondary)
-                                }
-                                Spacer()
-                                Button("Bring back") { run(ProjectAction(action: "bring_back", aside: item.id)) }
-                                    .buttonStyle(.borderless)
-                            }
-                        }
-                    }
-                    .listRowBackground(Theme.surface)
-                }
-                if let commits = project.commits {
-                    Section("Commits") {
-                        ForEach(commits) { commit in
-                            NavigationLink(value: ProjectPlace.commit(id, commit)) {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(commit.message).lineLimit(2)
-                                    Text("\(commit.author), \(Format.ago(commit.t))\(commit.refs.isEmpty ? "" : ", \(commit.refs)")")
-                                        .font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                                }
-                            }
-                            .contextMenu {
-                                Button("Copy the number", systemImage: "number") { UIPasteboard.general.string = commit.id }
-                            }
-                        }
-                    }
-                    .listRowBackground(Theme.surface)
-                }
+                if let aside = project.aside, !aside.isEmpty { putAside(aside).listRowBackground(Theme.surface) }
+                if let commits = project.commits { history(commits).listRowBackground(Theme.surface) }
             }
         }
         .disabled(busy != nil)
@@ -192,40 +194,55 @@ private struct ProjectScreen: View {
         .navigationTitle(project?.name ?? "Project")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            if let project, let branches = project.branches {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Menu {
-                        Section("Branch") {
-                            ForEach(branches.prefix(40), id: \.self) { name in
-                                Button { run(ProjectAction(action: "switch", branch: name)) } label: {
-                                    if name == project.branch { Label(name, systemImage: "checkmark") } else { Text(name) }
-                                }
-                                .disabled(name == project.branch)
-                            }
-                        }
-                        Button("New branch", systemImage: "plus") {
-                            branch = ""
-                            branching = true
-                        }
-                        Button("Copy the path", systemImage: "link") { UIPasteboard.general.string = project.path }
-                    } label: { Label("Branches", systemImage: "arrow.triangle.branch") }
+            ToolbarItem(placement: .topBarTrailing) {
+                if let project, let branches = project.branches { branchMenu(project, branches) }
+            }
+        }
+    }
+
+    private func putAside(_ aside: [ProjectInfo.Aside]) -> some View {
+        Section("Set aside") {
+            ForEach(aside) { item in
+                HStack {
+                    VStack(alignment: .leading) {
+                        Text(item.message).lineLimit(2)
+                        Text(Format.ago(item.t)).font(.caption).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Button("Bring back") { run(ProjectAction(action: "bring_back", aside: item.id)) }
+                        .buttonStyle(.borderless)
                 }
             }
         }
-        .alert("New branch", isPresented: $branching) {
-            TextField("Name", text: $branch).textInputAutocapitalization(.never).autocorrectionDisabled()
-            Button("Create") { run(ProjectAction(action: "switch", branch: branch, new: true)) }
-            Button("Cancel", role: .cancel) {}
-        } message: { Text("Your changes come along.") }
-        .confirmationDialog(asking?.action == "push" ? "Push to GitHub?" : "Set these changes aside?",
-                            isPresented: Binding(get: { asking != nil }, set: { if !$0 { asking = nil } }),
-                            titleVisibility: .visible, presenting: asking) { action in
-            Button(action.action == "push" ? "Push" : "Set aside") { run(action) }
-        } message: { action in
-            Text(action.action == "push" ? pushText : "The files go back to the last commit. You can bring the changes back any time.")
+    }
+
+    private func history(_ commits: [ProjectInfo.Commit]) -> some View {
+        Section("Commits") {
+            ForEach(commits) { commit in
+                NavigationLink(value: ProjectPlace.commit(id, commit)) { CommitRow(commit: commit) }
+                    .contextMenu {
+                        Button("Copy the number", systemImage: "number") { UIPasteboard.general.string = commit.id }
+                    }
+            }
         }
-        .task { await load() }
-        .refreshable { await load() }
+    }
+
+    private func branchMenu(_ project: ProjectInfo, _ branches: [String]) -> some View {
+        Menu {
+            Section("Branch") {
+                ForEach(branches.prefix(40), id: \.self) { name in
+                    Button { run(ProjectAction(action: "switch", branch: name)) } label: {
+                        if name == project.branch { Label(name, systemImage: "checkmark") } else { Text(name) }
+                    }
+                    .disabled(name == project.branch)
+                }
+            }
+            Button("New branch", systemImage: "plus") {
+                branch = ""
+                branching = true
+            }
+            Button("Copy the path", systemImage: "link") { UIPasteboard.general.string = project.path }
+        } label: { Label("Branches", systemImage: "arrow.triangle.branch") }
     }
 
     private var pushText: String {
@@ -442,7 +459,7 @@ private struct BuildsScreen: View {
                         Image(systemName: BuildLook.icon(build.state)).foregroundStyle(Theme.color(for: build.state))
                         VStack(alignment: .leading, spacing: 2) {
                             Text(build.title ?? "Build").lineLimit(2)
-                            Text([build.workflow, build.branch, build.started.map { Format.ago($0) }].compactMap { $0 }.joined(separator: ", "))
+                            Text(detail(build))
                                 .font(.caption).foregroundStyle(.secondary).lineLimit(1)
                         }
                     }
@@ -468,7 +485,7 @@ private struct BuildsScreen: View {
                 }
             }
         }
-        .confirmationDialog(starting.map { "Start \($0.name)?" } ?? "", isPresented: Binding(get: { starting != nil }, set: { if !$0 { starting = nil } }),
+        .confirmationDialog(starting.map { "Start \($0.name)?" } ?? "", isPresented: $starting.isSet(),
                             titleVisibility: .visible, presenting: starting) { flow in
             Button("Start") { start(flow) }
         } message: { _ in Text("On the branch \(branch), as it is on GitHub. Some workflows publish something.") }
@@ -490,6 +507,12 @@ private struct BuildsScreen: View {
         } catch {
             if !error.isCancelled { self.error = error.localizedDescription }
         }
+    }
+
+    private func detail(_ build: ProjectBuild) -> String {
+        let when: String? = build.started.map { Format.ago($0) }
+        let parts: [String?] = [build.workflow, build.branch, when]
+        return parts.compactMap { $0 }.joined(separator: ", ")
     }
 
     private func start(_ flow: ProjectBuilds.Workflow) {

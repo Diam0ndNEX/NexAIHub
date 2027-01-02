@@ -209,6 +209,7 @@ struct FolderScreen: View {
     @State private var making: Making?
     @State private var newName = ""
     @State private var deleting: [String] = []
+    @State private var askDelete = false
     @State private var pickFiles = false
     @State private var pickPhotos = false
     @State private var photos: [PhotosPickerItem] = []
@@ -224,6 +225,19 @@ struct FolderScreen: View {
     }
 
     var body: some View {
+        withDialogs
+            .fileImporter(isPresented: $pickFiles, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
+                if case .success(let urls) = result { upload(urls) }
+            }
+            .photosPicker(isPresented: $pickPhotos, selection: $photos, matching: .any(of: [.images, .videos]))
+            .onChange(of: photos) { _, picked in if !picked.isEmpty { upload(picked) } }
+            .dropDestination(for: URL.self) { urls, _ in
+                upload(urls)
+                return !urls.isEmpty
+            }
+    }
+
+    private var list: some View {
         List(selection: $chosen) {
             Section {
                 ForEach(items) { item in
@@ -235,50 +249,63 @@ struct FolderScreen: View {
                 footer
             }
         }
-        .environment(\.editMode, .constant(choosing ? .active : .inactive))
+        .environment(\.editMode, .constant(choosing ? EditMode.active : EditMode.inactive))
         .scrollContentBackground(.hidden)
         .nexCanvas()
         .overlay { empty }
-        .navigationTitle(LaptopPath.name(folder))
-        .navigationBarTitleDisplayMode(.inline)
-        .searchable(text: $filter, prompt: "Search this folder")
-        .onSubmit(of: .search) {
-            if !filter.isEmpty { path.append(.search(folder, text: filter)) }
-        }
-        .toolbar { toolbar }
-        .safeAreaInset(edge: .bottom) { carriedBar }
-        .files(opener)
-        .task(id: disk.version) { await load() }
-        .refreshable { await load() }
-        .sheet(item: $editing) { TextFileEditor(path: $0.path).modifier(SheetLook()).presentationSizing(.page) }
-        .sheet(item: $details) { FileDetails(item: $0).modifier(SheetLook()).presentationDetents([.medium, .large]) }
-        .alert(making?.rawValue ?? "", isPresented: Binding(get: { making != nil }, set: { if !$0 { making = nil } }), presenting: making) { what in
-            TextField("Name", text: $newName).autocorrectionDisabled()
-            Button("Create") { make(file: what == .file) }
-            Button("Cancel", role: .cancel) {}
-        }
-        .alert("Rename", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } }), presenting: renaming) { item in
-            TextField("Name", text: $newName).autocorrectionDisabled().textInputAutocapitalization(.never)
-            Button("Rename") { attempt { try await disk.rename(item.path, to: newName) } }
-            Button("Cancel", role: .cancel) {}
-        }
-        .confirmationDialog(deleting.count == 1 ? "Delete \(LaptopPath.name(deleting[0]))?" : "Delete \(deleting.count) items?",
-                            isPresented: Binding(get: { !deleting.isEmpty }, set: { if !$0 { deleting = [] } }),
-                            titleVisibility: .visible, presenting: deleting) { paths in
-            Button("Into the Recycle Bin", role: .destructive) { delete(paths, forever: false) }
-            Button("Delete for good", role: .destructive) { delete(paths, forever: true) }
-        } message: { _ in
-            Text("From the Recycle Bin you can get it back on the laptop.")
-        }
-        .fileImporter(isPresented: $pickFiles, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
-            if case .success(let urls) = result { upload(urls) }
-        }
-        .photosPicker(isPresented: $pickPhotos, selection: $photos, matching: .any(of: [.images, .videos]))
-        .onChange(of: photos) { _, picked in if !picked.isEmpty { upload(picked) } }
-        .dropDestination(for: URL.self) { urls, _ in
-            upload(urls)
-            return !urls.isEmpty
-        }
+    }
+
+    private var page: some View {
+        list
+            .navigationTitle(LaptopPath.name(folder))
+            .navigationBarTitleDisplayMode(.inline)
+            .searchable(text: $filter, prompt: "Search this folder")
+            .onSubmit(of: .search) {
+                if !filter.isEmpty { path.append(.search(folder, text: filter)) }
+            }
+            .toolbar { toolbar }
+            .safeAreaInset(edge: .bottom) { carriedBar }
+            .files(opener)
+            .task(id: disk.version) { await load() }
+            .refreshable { await load() }
+    }
+
+    private var withSheets: some View {
+        page
+            .sheet(item: $editing) { item in
+                TextFileEditor(path: item.path).modifier(SheetLook()).presentationSizing(.page)
+            }
+            .sheet(item: $details) { item in
+                FileDetails(item: item).modifier(SheetLook()).presentationDetents([.medium, .large])
+            }
+    }
+
+    private var withNames: some View {
+        withSheets
+            .alert(making?.rawValue ?? "", isPresented: $making.isSet(), presenting: making) { what in
+                TextField("Name", text: $newName).autocorrectionDisabled()
+                Button("Create") { make(file: what == .file) }
+                Button("Cancel", role: .cancel) {}
+            }
+            .alert("Rename", isPresented: $renaming.isSet(), presenting: renaming) { item in
+                TextField("Name", text: $newName).autocorrectionDisabled().textInputAutocapitalization(.never)
+                Button("Rename") { rename(item) }
+                Button("Cancel", role: .cancel) {}
+            }
+    }
+
+    private var deletingTitle: String {
+        deleting.count == 1 ? "Delete \(LaptopPath.name(deleting[0]))?" : "Delete \(deleting.count) items?"
+    }
+
+    private var withDialogs: some View {
+        withNames
+            .confirmationDialog(deletingTitle, isPresented: $askDelete, titleVisibility: .visible) {
+                Button("Into the Recycle Bin", role: .destructive) { delete(deleting, forever: false) }
+                Button("Delete for good", role: .destructive) { delete(deleting, forever: true) }
+            } message: {
+                Text("From the Recycle Bin you can get it back on the laptop.")
+            }
     }
 
     // MARK: Parts
@@ -297,7 +324,7 @@ struct FolderScreen: View {
         }
         .contextMenu { if !choosing { menu(item) } }
         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-            Button("Delete") { deleting = [item.path] }.tint(Theme.danger)
+            Button("Delete") { confirmDelete([item.path]) }.tint(Theme.danger)
             Button("Details") { details = item }.tint(.gray)
         }
     }
@@ -340,7 +367,7 @@ struct FolderScreen: View {
             Button("Copy the path", systemImage: "link") { UIPasteboard.general.string = item.path }
             Button("Details", systemImage: "info.circle") { details = item }
         }
-        Button("Delete", systemImage: "trash", role: .destructive) { deleting = [item.path] }
+        Button("Delete", systemImage: "trash", role: .destructive) { confirmDelete([item.path]) }
     }
 
     @ToolbarContentBuilder
@@ -391,7 +418,7 @@ struct FolderScreen: View {
                 Spacer()
                 Button("Zip") { work("zip", paths) }
                 Spacer()
-                Button("Delete") { deleting = paths }.tint(Theme.danger)
+                Button("Delete") { confirmDelete(paths) }.tint(Theme.danger)
             }
         }
     }
@@ -430,12 +457,16 @@ struct FolderScreen: View {
 
     @ViewBuilder
     private var footer: some View {
-        if let listing, !items.isEmpty {
-            let size = items.compactMap(\.size).reduce(0, +)
-            Text(["\(items.count) items", size > 0 ? FileLook.size(size) : nil, hiddenCount > 0 ? "\(hiddenCount) hidden" : nil,
-                  listing.more ? "only the first \(listing.entries.count) of \(listing.count) are shown" : nil]
-                .compactMap { $0 }.joined(separator: ", "))
-        }
+        if !items.isEmpty { Text(summary) }
+    }
+
+    private var summary: String {
+        var parts: [String] = ["\(items.count) items"]
+        let size = items.compactMap(\.size).reduce(0, +)
+        if size > 0 { parts.append(FileLook.size(size)) }
+        if hiddenCount > 0 { parts.append("\(hiddenCount) hidden") }
+        if let listing, listing.more { parts.append("only the first \(listing.entries.count) of \(listing.count) are shown") }
+        return parts.joined(separator: ", ")
     }
 
     // MARK: Doing
@@ -479,6 +510,17 @@ struct FolderScreen: View {
     private func ask(_ what: Making) {
         newName = what == .file ? "new.txt" : ""
         making = what
+    }
+
+    private func confirmDelete(_ paths: [String]) {
+        guard !paths.isEmpty else { return }
+        deleting = paths
+        askDelete = true
+    }
+
+    private func rename(_ item: DiskItem) {
+        let name = newName
+        attempt { try await disk.rename(item.path, to: name) }
     }
 
     private func make(file: Bool) {
@@ -574,8 +616,11 @@ struct DiskRow: View {
     var place: String?
 
     private var detail: String {
-        [item.isFolder ? nil : FileLook.size(item.size), item.modified.map { Format.ago($0) }, item.link == true ? "link" : nil]
-            .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", ")
+        var parts: [String] = []
+        if !item.isFolder, item.size != nil { parts.append(FileLook.size(item.size)) }
+        if let modified = item.modified { parts.append(Format.ago(modified)) }
+        if item.link == true { parts.append("link") }
+        return parts.joined(separator: ", ")
     }
 
     var body: some View {

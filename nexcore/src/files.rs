@@ -3,7 +3,7 @@
 //! never followed when copying, deleting or searching, because Windows has
 //! some that lead in a circle.
 
-use crate::chatfiles::{looks_secret, modified, read_all_1252, real, user_folder};
+use crate::chatfiles::{may_hold_passwords, modified, read_all_1252, real, user_folder};
 use crate::os;
 use crate::util::*;
 use serde_json::json;
@@ -123,7 +123,7 @@ fn entry(path: &Path, info: &fs::Metadata, own: &[PathBuf]) -> J {
 }
 /// May hold passwords or keys: the app asks for Face ID first.
 fn secret(path: &Path, own: &[PathBuf]) -> bool {
-    looks_secret(path) || own.iter().any(|o| path.starts_with(o))
+    may_hold_passwords(path) || own.iter().any(|o| path.starts_with(o))
 }
 
 pub struct Files {

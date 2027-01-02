@@ -265,7 +265,7 @@ impl Projects {
         let message = match action.as_str() {
             "fetch" => {
                 run("git", &path, &["fetch", "--all", "--prune"], 120.0)?;
-                "Up to date with GitHub.".into()
+                "Checked.".into()
             }
             "pull" => {
                 let text = run("git", &path, &["pull", "--ff-only"], 300.0)?;
@@ -486,7 +486,7 @@ mod tests {
     #[test]
     fn a_whole_project() {
         let dir = std::env::temp_dir().join(format!("nex-git-{}", hex(&random(6))));
-        let (work, bare) = (dir.join("in/work"), dir.join("bare"));
+        let (work, bare) = (dir.join("in").join("work"), dir.join("bare"));
         std::fs::create_dir_all(&work).unwrap();
         std::fs::create_dir_all(&bare).unwrap();
         git(&bare, &["init", "--bare", "-b", "main"]).unwrap();
