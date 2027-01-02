@@ -8,7 +8,7 @@ struct LaptopScreenView: View {
     @EnvironmentObject private var toaster: Toaster
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var phase
-    @StateObject private var store: ScreenStore
+    @StateObject private var store = ScreenStore()
     @StateObject private var keys = ScreenKeys()
     @AppStorage("screen.trackpad") private var trackpad = false
     @AppStorage("screen.helpSeen") private var helpSeen = false
@@ -16,9 +16,9 @@ struct LaptopScreenView: View {
     @State private var allowed = false
     @State private var refused = false
 
-    init(store: @autoclosure @escaping () -> ScreenStore = ScreenStore()) {
-        _store = StateObject(wrappedValue: store())
-    }
+    init() {}
+    /// With a store from outside, for the tests.
+    init(store: ScreenStore) { _store = StateObject(wrappedValue: store) }
 
     var body: some View {
         VStack(spacing: 0) {
