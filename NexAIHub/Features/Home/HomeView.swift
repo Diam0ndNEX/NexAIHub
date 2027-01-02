@@ -28,6 +28,7 @@ struct HomeView: View {
                 }
                 ForEach(settings.homeCards) { card in
                     switch card {
+                    case .tools: if connection.linkState.isConnected { ToolsCard() }
                     case .problems: if connection.linkState.isConnected, !laptop.problems.isEmpty { ProblemsCard() }
                     case .terminals: if connection.linkState.isConnected { TerminalsCard() }
                     case .pinned: if connection.linkState.isConnected, !settings.pinnedCommands.isEmpty { PinnedCommandsCard() }
@@ -161,6 +162,7 @@ private struct CoreCard: View {
                         .frame(maxWidth: .infinity)
                     }
                 }
+                if let sample = system.latest { NumbersStrip(sample: sample) }
                 if let name = model?.details?.model, state == "ready" {
                     Text(name)
                         .font(.caption)
@@ -177,6 +179,98 @@ private struct CoreCard: View {
         .accessibilityLabel("Model \(headline) \(caption). "
             + rings.map { "\($0.name) \($0.text)" }.joined(separator: ", "))
         .accessibilityHint("Opens Monitor")
+    }
+}
+
+/// The other numbers of the laptop, each only when it is known.
+private struct NumbersStrip: View {
+    let sample: SystemSample
+
+    private struct Number: Identifiable {
+        var id: String
+        var icon: String
+        var text: String
+        var tint: Color = .secondary
+    }
+
+    private var numbers: [Number] {
+        var all: [Number] = []
+        if let battery = sample.battery, let percent = battery.percent {
+            let low = percent < 20 && battery.onAc != true
+            all.append(Number(id: "Battery", icon: battery.onAc == true ? "battery.100percent.bolt" : low ? "battery.25percent" : "battery.75percent",
+                              text: String(format: "%.0f %%", percent), tint: low ? Theme.danger : .secondary))
+        }
+        if let cpu = sample.cpuPct { all.append(Number(id: "CPU", icon: "cpu", text: String(format: "%.0f %%", cpu))) }
+        if let watts = sample.powerW { all.append(Number(id: "Power", icon: "bolt", text: String(format: "%.0f W", watts))) }
+        if let free = sample.disk?.freeGb {
+            all.append(Number(id: "Free space", icon: "internaldrive", text: String(format: "%.0f GB", free), tint: free < 20 ? Theme.warning : .secondary))
+        }
+        return all
+    }
+
+    var body: some View {
+        if !numbers.isEmpty {
+            HStack(spacing: Spacing.xs) {
+                ForEach(numbers) { number in
+                    Label(number.text, systemImage: number.icon)
+                        .labelStyle(.titleAndIcon)
+                        .foregroundStyle(number.tint)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
+                        .frame(maxWidth: .infinity)
+                        .accessibilityLabel("\(number.id) \(number.text)")
+                }
+            }
+            .font(.caption.weight(.medium))
+            .monospacedDigit()
+            .padding(.vertical, Spacing.xs)
+            .background(Theme.raised.opacity(0.6), in: Capsule())
+        }
+    }
+}
+
+/// Everything that has its own page, one tap away.
+private struct ToolsCard: View {
+    @EnvironmentObject private var router: AppRouter
+
+    private struct Tool: Identifiable {
+        var id: String
+        var icon: String
+        var tint: Color
+        var open: () -> Void
+    }
+
+    private var tools: [Tool] {
+        [
+            Tool(id: "Files", icon: "folder.fill", tint: Theme.blue) { router.showLaptopFiles = true },
+            Tool(id: "Screen", icon: "display", tint: Theme.violet) { router.showScreen = true },
+            Tool(id: "Projects", icon: "arrow.triangle.branch", tint: Theme.teal) { router.showProjects = true },
+            Tool(id: "Terminal", icon: "terminal.fill", tint: Theme.accent) {
+                router.tab = .run
+                router.terminalDraft = ""
+            },
+            Tool(id: "Battery", icon: "battery.75percent", tint: Theme.success) { router.inside = InsideStart(page: .battery) },
+            Tool(id: "Programs", icon: "square.stack.3d.up.fill", tint: Theme.rose) { router.inside = InsideStart(page: .programs) },
+            Tool(id: "Logs", icon: "doc.text.magnifyingglass", tint: Theme.amber) { router.showLogSearch = true },
+            Tool(id: "Inside", icon: "laptopcomputer", tint: Theme.blue) { router.inside = InsideStart(page: nil) },
+        ]
+    }
+
+    var body: some View {
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: Spacing.xs), count: 4), spacing: Spacing.md) {
+            ForEach(tools) { tool in
+                Button(action: tool.open) {
+                    VStack(spacing: 7) {
+                        IconTile(icon: tool.icon, tint: tool.tint, size: 50)
+                        Text(tool.id).font(.caption.weight(.medium)).lineLimit(1).minimumScaleFactor(0.8)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .nexCard()
     }
 }
 
@@ -214,12 +308,15 @@ struct CoreDial: View {
                     Circle()
                         .inset(by: inset)
                         .stroke(Theme.raised, lineWidth: line)
-                    Circle()
-                        .inset(by: inset)
-                        .trim(from: 0, to: min(1, max(0.004, ring.value)))
-                        .stroke(alive ? Theme.accent.opacity(ring.strength) : Color.secondary.opacity(0.5),
-                                style: StrokeStyle(lineWidth: line, lineCap: .round))
-                        .rotationEffect(.degrees(-90))
+                    // Nothing measured: an empty ring, not a dot.
+                    if ring.value > 0 {
+                        Circle()
+                            .inset(by: inset)
+                            .trim(from: 0, to: min(1, max(0.004, ring.value)))
+                            .stroke(alive ? Theme.accent.opacity(ring.strength) : Color.secondary.opacity(0.5),
+                                    style: StrokeStyle(lineWidth: line, lineCap: .round))
+                            .rotationEffect(.degrees(-90))
+                    }
                 }
                 if busy {
                     Circle()
@@ -554,12 +651,62 @@ private struct RecentCard: View {
     }
 }
 
+extension TimelineEvent {
+    /// The groups one can look for.
+    enum Group: String, CaseIterable, Identifiable {
+        case services = "Services", files = "Files", projects = "Projects", power = "Battery", commands = "Commands", windows = "Windows", updates = "Updates", other = "Other"
+        var id: String { rawValue }
+    }
+
+    var group: Group {
+        switch kind {
+        case "service", "phone", "watchdog", "bridge", "stack": .services
+        case "files": .files
+        case "project": .projects
+        case "battery", "power": .power
+        case "command", "schedule", "automation", "script": .commands
+        case "windows", "memory", "disk", "temperature": .windows
+        case "update": .updates
+        default: .other
+        }
+    }
+    var icon: String {
+        switch group {
+        case .services: "gearshape.2.fill"
+        case .files: "folder.fill"
+        case .projects: "arrow.triangle.branch"
+        case .power: "battery.75percent"
+        case .commands: "terminal.fill"
+        case .windows: "laptopcomputer"
+        case .updates: "arrow.down.circle.fill"
+        case .other: kind == "security" ? "lock.fill" : "circle.fill"
+        }
+    }
+    var tint: Color {
+        level == "bad" || level == "warn" ? Theme.color(for: level) : group.tint
+    }
+}
+extension TimelineEvent.Group {
+    var tint: Color {
+        switch self {
+        case .services: Theme.accent
+        case .files: Theme.blue
+        case .projects: Theme.teal
+        case .power: Theme.success
+        case .commands: Theme.violet
+        case .windows: Theme.rose
+        case .updates: Theme.amber
+        case .other: .secondary
+        }
+    }
+}
+
 struct TimelineRow: View {
     let event: TimelineEvent
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: Spacing.xs) {
-            StateDot(state: event.level, size: 7)
+            Image(systemName: event.icon).font(.caption).foregroundStyle(event.tint).frame(width: 20)
             Text(event.text).font(.subheadline)
             Spacer(minLength: Spacing.xs)
             Text(Format.ago(event.t))
@@ -575,12 +722,13 @@ struct TimelineScreen: View {
     @EnvironmentObject private var laptop: LaptopStore
     @EnvironmentObject private var toaster: Toaster
     @State private var onlyProblems = false
+    @State private var only: TimelineEvent.Group?
     @State private var confirmClear = false
     @State private var search = ""
 
     private var days: [(day: Date, events: [TimelineEvent])] {
         let shown = laptop.timeline.filter {
-            (!onlyProblems || ["warn", "bad"].contains($0.level)) && (search.isEmpty || $0.text.localizedCaseInsensitiveContains(search))
+            (!onlyProblems || ["warn", "bad"].contains($0.level)) && (only == nil || $0.group == only) && (search.isEmpty || $0.text.localizedCaseInsensitiveContains(search))
         }
         let groups = Dictionary(grouping: shown) {
             Calendar.current.startOfDay(for: Date(timeIntervalSince1970: $0.t))
@@ -590,14 +738,21 @@ struct TimelineScreen: View {
 
     var body: some View {
         List {
-            Toggle("Only problems", isOn: $onlyProblems)
-                .listRowBackground(Theme.surface)
+            Section {
+                Toggle("Only problems", isOn: $onlyProblems)
+                Picker("Show", selection: $only) {
+                    Text("Everything").tag(TimelineEvent.Group?.none)
+                    ForEach(TimelineEvent.Group.allCases) { Text($0.rawValue).tag(TimelineEvent.Group?.some($0)) }
+                }
+            }
+            .listRowBackground(Theme.surface)
             ForEach(days, id: \.day) { group in
                 Section(group.day.formatted(.dateTime.weekday(.wide).day().month())) {
                     ForEach(group.events) { event in
                         HStack(alignment: .firstTextBaseline, spacing: Spacing.xs) {
-                            StateDot(state: event.level, size: 7)
-                            Text(event.text).font(.subheadline)
+                            Image(systemName: event.icon).font(.caption).foregroundStyle(event.tint).frame(width: 20)
+                                .accessibilityLabel(event.group.rawValue)
+                            Text(event.text).font(.subheadline).textSelection(.enabled)
                             Spacer(minLength: Spacing.xs)
                             Text(Date(timeIntervalSince1970: event.t)
                                 .formatted(date: .omitted, time: .shortened))

@@ -6,6 +6,21 @@ import UniformTypeIdentifiers
 struct SettingsView: View {
     @EnvironmentObject private var router: AppRouter
     @Environment(\.dismiss) private var dismiss
+    @EnvironmentObject private var connection: ConnectionManager
+    @EnvironmentObject private var settings: SettingsStore
+    @EnvironmentObject private var laptop: LaptopStore
+
+    /// What is set there, without opening it.
+    private func now(_ page: SettingsPage) -> String {
+        switch page {
+        case .connections: connection.linkState.isConnected ? "Connected" : "Not connected"
+        case .look: settings.accentPreset.rawValue.capitalized
+        case .security: settings.appLock ? "App locked" : ""
+        case .update: laptop.updates?.available.isEmpty == false ? "Available" : ""
+        case .about: Versioning.appVersion
+        default: ""
+        }
+    }
 
     private let groups: [[SettingsPage]] = [
         [.connections, .security], [.look, .chat],
@@ -19,7 +34,12 @@ struct SettingsView: View {
                     Section {
                         ForEach(group) { page in
                             NavigationLink(value: page) {
-                                Label(page.title, systemImage: page.systemImage)
+                                HStack(spacing: Spacing.sm) {
+                                    IconTile(icon: page.systemImage, tint: page.tint)
+                                    Text(page.title)
+                                    Spacer(minLength: Spacing.xs)
+                                    Text(now(page)).font(.footnote).foregroundStyle(.secondary).lineLimit(1)
+                                }
                             }
                         }
                     }
@@ -50,6 +70,22 @@ struct SettingsView: View {
         case .update: UpdatesView()
         case .chat: ChatSettings()
         case .about: AboutSettings()
+        }
+    }
+}
+
+private extension SettingsPage {
+    var tint: Color {
+        switch self {
+        case .connections: Theme.blue
+        case .security: Theme.success
+        case .look: Theme.rose
+        case .chat: Theme.accent
+        case .alerts: Theme.danger
+        case .watchdog: Theme.teal
+        case .backup: Theme.violet
+        case .update: Theme.blue
+        case .about: Theme.amber
         }
     }
 }
@@ -682,9 +718,15 @@ private struct AboutSettings: View {
                 NavigationLink("What's new") {
                     ChangelogView(entries: Changelog.entries())
                 }
-                NavigationLink("Activity log") { ActivityLogView() }
+                NavigationLink("What the app did") { ActivityLogView() }
             } footer: {
-                Text("The activity log lists every request the app made. It never contains your token or PIN, so you can share it when something goes wrong.")
+                Text("Every request the app made. It never contains your token or PIN.")
+            }
+            .listRowBackground(Theme.surface)
+            Section {
+                ReportButton()
+            } header: { Text("When something does not work") } footer: {
+                Text("One text with everything that helps to find the reason: checkup, services, errors, logs. Passwords, tokens and PINs are taken out. Have a look before you send it, because names of files and programs are in it.")
             }
             .listRowBackground(Theme.surface)
         }

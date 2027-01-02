@@ -494,6 +494,20 @@ def v52_project_tests(token: str) -> None:
 
 
 def v53_inside_tests(token: str) -> None:
+    code, found = call("GET", "/v1/logs", token)
+    check("logs: all at one glance", code == 200 and found["logs"][0]["id"]
+          == "bridge" and found["logs"][0]["size"] is not None
+          or code == 200 and len(found["logs"]) >= 1, str(found)[:300])
+    code, found = call("GET", "/v1/logs/search?errors=1", token)
+    check("logs: only errors", code == 200
+          and isinstance(found["results"], list), str(found)[:300])
+    code, report = call("GET", "/v1/report", token)
+    check("report: complete, and without the token", code == 200
+          and "== Checkup ==" in report["text"] and token not in report["text"]
+          and "== Services ==" in report["text"], report["text"][:300])
+    line = call("GET", "/v1/timeline", token)[1]["events"]
+    check("timeline: what was done to files and projects",
+          {"files", "project"} <= {e["kind"] for e in line}, str(line)[:300])
     keys = {"battery": "history", "about": "disks", "problems": "problems",
             "programs": "programs", "services": "services",
             "startup": "items", "network": "adapters", "ports": "ports"}

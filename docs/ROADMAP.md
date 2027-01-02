@@ -41,18 +41,26 @@ Gaps and improvements
 ## 5.3: nothing gets past you
 
 Features
+1. Own rules for every number, with a time span
+2. Battery page: health, wear, cycles, power draw, history
+3. Programs: see what is installed, update (winget), remove
+4. Windows services and what starts with Windows
+5. Windows event log: crashes and errors in plain words
+6. Network page: Wi-Fi, speed test, Tailscale devices, ports in use
+7. About the laptop: parts, drives and their health
+8. Logs at one glance, all errors together
+9. A report for finding a fault, without secrets
+
+Rounded off: Home with tools and numbers, timeline with kinds, settings that show values.
+
+## Moved from 5.3, still open
+
 1. Live Activity for updates, builds and long commands (if it works with own signing)
 2. Widgets for services, graphs and buttons that do something
 3. Controls for Control Center, Lock Screen and the Action button
 4. A daily and weekly report: hours on, model use, battery, crashes
-5. Own alert rules for every number, with a time span
-6. Battery page: health, wear, cycles, power draw, history
-7. Programs: see what is installed, start, update (winget), remove
-8. Windows services and what starts with Windows
-9. Windows event log: crashes and errors in plain words
-10. Network page: who is connected, speed test, Wi-Fi, ports in use
-11. Wake the laptop from sleep through another device at home
-12. Share from any app to the laptop (file, link, text)
+5. Wake the laptop from sleep through another device at home
+6. Share from any app to the laptop (file, link, text)
 
 ## 5.4: the AI side
 

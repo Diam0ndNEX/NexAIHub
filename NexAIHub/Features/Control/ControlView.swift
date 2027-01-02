@@ -393,7 +393,7 @@ struct LogScreen: View {
                     ForEach(Array(shown.enumerated()), id: \.offset) { _, line in
                         Text(line.isEmpty ? " " : line)
                             .font(.system(size: size, design: .monospaced))
-                            .foregroundStyle(isError(line) ? Theme.danger : Color.primary)
+                            .foregroundStyle(LogLevel.color(line))
                             .lineLimit(wrap ? nil : 1)
                             .fixedSize(horizontal: !wrap, vertical: false)
                             .frame(maxWidth: wrap ? .infinity : nil, alignment: .leading)
@@ -457,8 +457,7 @@ struct LogScreen: View {
     }
 
     private func isError(_ line: String) -> Bool {
-        let lower = line.lowercased()
-        return lower.contains("error") || lower.contains("fatal") || lower.contains("traceback")
+        LogLevel.of(line) == .bad
     }
 
     private func load() async {

@@ -124,7 +124,7 @@ private struct InsideCard: View {
             ForEach(InsidePage.allCases) { page in
                 Button { router.inside = InsideStart(page: page) } label: {
                     HStack(spacing: Spacing.sm) {
-                        Image(systemName: page.icon).foregroundStyle(Theme.accent).frame(width: 28)
+                        IconTile(icon: page.icon, tint: page.tint, size: 30)
                         Text(page.title)
                         Spacer()
                         Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)

@@ -486,6 +486,19 @@ final class LiveBridgeTests: XCTestCase {
         return Double(hits.count) / Double(width * height)
     }
 
+    /// 5.3: all logs at one glance, only the errors, and the report.
+    func testLogsAndReport() async throws {
+        let logs = try await client.logs().logs
+        XCTAssertFalse(logs.isEmpty)
+        let errors = try await client.allErrors()
+        XCTAssertTrue(errors.results.allSatisfy { LogLevel.of($0.line) == .bad })
+        let report = try await client.report().text
+        XCTAssertTrue(report.contains("== Checkup =="))
+        XCTAssertTrue(report.contains("== Services =="))
+        try await draw(AnyView(LogSearchView()), named: "logs", size: CGSize(width: 402, height: 874), dark: true, router: AppRouter())
+        try await draw(AnyView(NavigationStack { TimelineScreen() }), named: "timeline", size: CGSize(width: 402, height: 874), dark: true, router: AppRouter())
+    }
+
     /// 5.3: every page of "Inside the laptop", and a rule about a number.
     func testInsideTheLaptop() async throws {
         let battery = try await client.inside(LaptopBattery.self, "battery")

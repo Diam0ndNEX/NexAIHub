@@ -37,6 +37,13 @@ enum Theme {
     static let warning = Color(dark: 0xF5B84B, light: 0x8F5A06)
     static let danger = Color(dark: 0xFF7A75, light: 0xBE2D2D)
 
+    // For telling things apart: tools, kinds of events. Never for a state.
+    static let blue = Color(dark: 0x6EB2FF, light: 0x1D68C4)
+    static let violet = Color(dark: 0xB9A0FF, light: 0x6B45C2)
+    static let teal = Color(dark: 0x62D2CE, light: 0x0B7A7B)
+    static let rose = Color(dark: 0xFF93B5, light: 0xB2375F)
+    static let amber = Color(dark: 0xF2BE5C, light: 0x8A5B08)
+
     /// Colour of a bridge level (good/ok, warn, bad) or service state.
     static func color(for state: String) -> Color {
         switch state {

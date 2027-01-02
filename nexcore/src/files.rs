@@ -4,6 +4,7 @@
 //! some that lead in a circle.
 
 use crate::chatfiles::{may_hold_passwords, modified, read_all_1252, real, user_folder};
+use crate::insights::Timeline;
 use crate::os;
 use crate::util::*;
 use serde_json::json;
@@ -128,11 +129,17 @@ fn secret(path: &Path, own: &[PathBuf]) -> bool {
 
 pub struct Files {
     own: Vec<PathBuf>,
+    timeline: Arc<Timeline>,
     works: Mutex<HashMap<String, Arc<Work>>>,
 }
 impl Files {
-    pub fn new(own: &[&Path]) -> Files {
-        Files { own: own.iter().map(|p| p.to_path_buf()).collect(), works: Default::default() }
+    pub fn new(own: &[&Path], timeline: Arc<Timeline>) -> Files {
+        Files { timeline, own: own.iter().map(|p| p.to_path_buf()).collect(), works: Default::default() }
+    }
+    /// What was done from a phone can be read later.
+    fn note(&self, text: String) {
+        say(&format!("[files] {text}"));
+        self.timeline.add("files", &text, "info");
     }
     pub fn places(&self) -> J {
         let home = user_folder();
@@ -231,7 +238,7 @@ impl Files {
             let _ = fs::remove_file(&beside);
             return Err(e.into());
         }
-        say(&format!("[files] edited {}", shown(&path)));
+        self.note(format!("Edited {}", shown(&path)));
         self.text(&shown(&path))
     }
 
@@ -263,7 +270,7 @@ impl Files {
             return Err(Trouble("exists", format!("There is already something called \"{name}\".")));
         }
         fs::rename(&from, &to)?;
-        say(&format!("[files] renamed {} to {name}", shown(&from)));
+        self.note(format!("Renamed {} to {name}", shown(&from)));
         self.info(&shown(&to))
     }
     pub fn receive(&self, folder: &str, name: &str, from: &mut dyn Read, length: u64) -> Res<J> {
@@ -293,7 +300,9 @@ impl Files {
         if moved.is_err() {
             let _ = fs::remove_file(&part);
         }
-        self.info(&shown(&moved?))
+        let path = moved?;
+        self.note(format!("Received {}", shown(&path)));
+        self.info(&shown(&path))
     }
     pub fn open(&self, raw: &str) -> Res<J> {
         let path = place(raw)?;
@@ -373,7 +382,7 @@ impl Files {
             }
             all.insert(work.id.clone(), work.clone());
         }
-        let w = work.clone();
+        let (w, timeline) = (work.clone(), self.timeline.clone());
         once("files", move || {
             // A bug in here must not leave it "working" for ever.
             let done = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| what(&w))).unwrap_or_else(|_| no("An error in NexCore stopped it. The log of the bridge says more."));
@@ -388,6 +397,7 @@ impl Files {
             p.name.clear();
             if !matches!(w.action.as_str(), "search" | "sizes") {
                 say(&format!("[files] {}: {}", w.action, p.message));
+                timeline.add("files", &p.message, if p.state == "failed" { "bad" } else { "info" });
             }
         });
         Ok(work.public())
@@ -845,7 +855,7 @@ mod tests {
         fs::create_dir_all(dir.join("to")).unwrap();
         fs::write(dir.join("a/one.txt"), "eins\nzwei Äpfel\n").unwrap();
         fs::write(dir.join("a/b/two.bin"), vec![0u8; 5000]).unwrap();
-        Ground(dir.canonicalize().map(|p| place(p.to_str().unwrap().trim_start_matches(r"\\?\")).unwrap()).unwrap(), Files::new(&[]))
+        Ground(dir.canonicalize().map(|p| place(p.to_str().unwrap().trim_start_matches(r"\\?\")).unwrap()).unwrap(), Files::new(&[], Arc::new(Timeline::new(dir.join("timeline.json")))))
     }
     impl Ground {
         fn p(&self, rest: &str) -> String {

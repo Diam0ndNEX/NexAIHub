@@ -6,6 +6,7 @@
 use crate::chatfiles::user_folder;
 use crate::config::Cfg;
 use crate::files::{place, Trouble};
+use crate::insights::Timeline;
 use crate::util::*;
 use regex::Regex;
 use serde_json::json;
@@ -133,11 +134,12 @@ fn github(folder: &Path) -> Option<String> {
 
 pub struct Projects {
     cfg: Arc<Cfg>,
+    timeline: Arc<Timeline>,
     found: Mutex<Option<(Instant, Vec<PathBuf>)>>,
 }
 impl Projects {
-    pub fn new(cfg: Arc<Cfg>) -> Projects {
-        Projects { cfg, found: Default::default() }
+    pub fn new(cfg: Arc<Cfg>, timeline: Arc<Timeline>) -> Projects {
+        Projects { cfg, timeline, found: Default::default() }
     }
     fn chosen(&self) -> Vec<String> {
         self.cfg.get("project_folders").as_array().map(|a| a.iter().map(text_of).filter(|p| !p.is_empty()).collect()).unwrap_or_default()
@@ -332,6 +334,10 @@ impl Projects {
             _ => return Err(Trouble("bad_request", "action must be fetch, pull, push, commit, aside, bring_back or switch".into())),
         };
         say(&format!("[projects] {action} in {}", path.display()));
+        if action != "fetch" {
+            let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            self.timeline.add("project", &format!("{name}: {message}"), "info");
+        }
         let mut p = self.one(id)?;
         p["message"] = json!(message);
         Ok(p)
@@ -400,6 +406,7 @@ impl Projects {
             _ => return Err(Trouble("bad_request", "action must be start, cancel, again or failed_again".into())),
         };
         say(&format!("[projects] build: {action}"));
+        self.timeline.add("project", &format!("Build: {message}"), "info");
         Ok(json!({"ok": true, "message": message}))
     }
 }
@@ -495,7 +502,7 @@ mod tests {
             git(&work, &["config", k, v]).unwrap();
         }
         git(&work, &["remote", "add", "origin", bare.to_str().unwrap()]).unwrap();
-        let p = Projects::new(Arc::new(Cfg::test(json!({"project_folders": [dir.join("in").to_string_lossy()]}))));
+        let p = Projects::new(Arc::new(Cfg::test(json!({"project_folders": [dir.join("in").to_string_lossy()]}))), Arc::new(Timeline::new(dir.join("timeline.json"))));
         let id = id_of(&work);
         let put = |name: &str, text: &str| std::fs::write(work.join(name), text).unwrap();
         put("a b.txt", "one\n");

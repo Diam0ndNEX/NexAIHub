@@ -75,10 +75,11 @@ enum AccentPreset: String, Codable, CaseIterable, Identifiable {
 }
 
 enum HomeCard: String, CaseIterable, Identifiable {
-    case problems, terminals, pinned, recent
+    case tools, problems, terminals, pinned, recent
     var id: String { rawValue }
     var title: String {
         switch self {
+        case .tools: "Tools"
         case .problems: "Needs a look"
         case .terminals: "Terminals"
         case .pinned: "Pinned commands"
@@ -189,7 +190,16 @@ final class SettingsStore: ObservableObject {
         codeFontSize = defaults.object(forKey: Keys.codeFontSize) as? Double ?? 13
         sendWithReturn = defaults.object(forKey: Keys.sendWithReturn) as? Bool ?? false
         accentPreset = AccentPreset(rawValue: defaults.string(forKey: Keys.accent) ?? "") ?? .ember
-        homeCards = defaults.stringArray(forKey: Keys.homeCards)?.compactMap(HomeCard.init(rawValue:)) ?? HomeCard.allCases
+        var cards = defaults.stringArray(forKey: Keys.homeCards)?.compactMap(HomeCard.init(rawValue:)) ?? HomeCard.allCases
+        // New in 5.3: shown once to those who arranged their cards before.
+        if !defaults.bool(forKey: "settings.homeCards.tools") {
+            defaults.set(true, forKey: "settings.homeCards.tools")
+            if !cards.contains(.tools) {
+                cards.insert(.tools, at: 0)
+                defaults.set(cards.map(\.rawValue), forKey: Keys.homeCards)
+            }
+        }
+        homeCards = cards
         pinnedCommands = defaults.stringArray(forKey: Keys.pinnedCommands) ?? []
         appLock = defaults.bool(forKey: Keys.appLock)
         alertsServiceState = defaults.object(forKey: Keys.alertsServiceState) as? Bool ?? true

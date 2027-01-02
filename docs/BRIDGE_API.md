@@ -962,3 +962,11 @@ not work. Nearly every field can be null.
   about 15 s.
 - Automations: `when: "number"` with `metric` (see `numbers` in `GET /v1/automations`), `above`,
   `value`, `minutes`. It speaks once, and again only after the number was fine in between.
+
+### Logs and report
+
+- `GET /v1/logs`: `{logs: [{id, name, path, size, modified, errors, warnings, last_error}]}`,
+  counted in the newest 512 KB of each.
+- `GET /v1/logs/search?errors=1[&q=]`: only lines that are errors, with or without words.
+- `GET /v1/report`: `{text}`. Everything needed to find a fault; secrets are replaced by `****`.
+- Timeline kinds new in 5.3: `files`, `project`, `windows`.

@@ -89,6 +89,25 @@ extension CardHeader where Trailing == EmptyView {
     }
 }
 
+/// An icon on its own little coloured field.
+struct IconTile: View {
+    let icon: String
+    var tint: Color = Theme.accent
+    var size: CGFloat = 32
+
+    var body: some View {
+        Image(systemName: icon)
+            .font(.system(size: size * 0.48, weight: .semibold))
+            .foregroundStyle(tint)
+            .frame(width: size, height: size)
+            .background {
+                RoundedRectangle(cornerRadius: size * 0.3, style: .continuous)
+                    .fill(LinearGradient(colors: [tint.opacity(0.24), tint.opacity(0.12)], startPoint: .top, endPoint: .bottom))
+            }
+            .accessibilityHidden(true)
+    }
+}
+
 // MARK: - Buttons
 
 struct PrimaryButtonStyle: ButtonStyle {

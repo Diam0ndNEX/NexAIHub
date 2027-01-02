@@ -22,6 +22,15 @@ update the newest entry is shown once on first launch.
   driver, version of Windows.
 - Automations about numbers: for example when the GPU is over 85 °C for 5 minutes,
   or the battery is under 30 %.
+- Logs: all of them on one page with how many errors each has and the newest one,
+  all errors together, and warnings and errors in colour.
+- A report for finding a fault: checkup, services, errors and logs as one text to
+  read and share. Passwords, tokens and PINs are taken out.
+- The timeline also keeps what you did to files, projects and Windows from the
+  phone, with icons and a filter.
+- New look: a Tools card on Home that opens everything with one tap, battery, CPU,
+  power and free space under the dial, coloured icons, and settings that show what is
+  set without opening them.
 
 ## 5.2.0 - 2027-01-02
 

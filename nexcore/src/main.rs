@@ -19,6 +19,7 @@ mod inside;
 mod insights;
 mod jobs;
 mod laptop;
+mod logs;
 mod os;
 mod projects;
 mod pty;

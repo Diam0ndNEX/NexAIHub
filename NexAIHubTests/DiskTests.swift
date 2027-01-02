@@ -47,4 +47,32 @@ final class DiskTests: XCTestCase {
         XCTAssertEqual(WingetCommand.remove("It's; rm x"), "winget uninstall --name 'It''s; rm x' --exact --accept-source-agreements")
         XCTAssertTrue(WingetCommand.update("Git.Git").contains("--id 'Git.Git' --exact"))
     }
+
+    /// The phone and the laptop agree on what an error is.
+    func testLogLevels() {
+        for line in ["2026 ERROR x", "build failed", "thread 'x' panicked at"] { XCTAssertEqual(LogLevel.of(line), .bad, line) }
+        for line in ["WARNING: y", "no error but a warning here"] { XCTAssertEqual(LogLevel.of(line), .warn, line) }
+        for line in ["0 errors, 3 warnings", "error: none", "done, failed=0", "mirror terror", ""] { XCTAssertEqual(LogLevel.of(line), .plain, line) }
+    }
+
+    func testTimelineGroups() {
+        func event(_ kind: String, _ level: String = "info") -> TimelineEvent { TimelineEvent(n: 1, t: 0, kind: kind, level: level, text: "") }
+        XCTAssertEqual(event("files").group, .files)
+        XCTAssertEqual(event("update").group, .updates)
+        XCTAssertEqual(event("something new").group, .other)
+    }
+
+    /// Cards arranged before 5.3 get the tools once, and only once.
+    @MainActor
+    func testToolsCardComesOnce() throws {
+        let name = "tools-card-test"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
+        defaults.removePersistentDomain(forName: name)
+        defer { defaults.removePersistentDomain(forName: name) }
+        defaults.set(["recent"], forKey: "settings.homeCards")
+        let settings = SettingsStore(defaults: defaults)
+        XCTAssertEqual(settings.homeCards, [.tools, .recent])
+        settings.homeCards = [.recent]
+        XCTAssertEqual(SettingsStore(defaults: defaults).homeCards, [.recent])
+    }
 }

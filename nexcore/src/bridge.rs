@@ -15,6 +15,7 @@ use crate::http::{bad, err, ok, ApiError, App, Out, Reply, Req, Send};
 use crate::inside::Inside;
 use crate::insights::{checkup, Facts, Timeline, Usage};
 use crate::jobs::{sse, Jobs};
+use crate::logs;
 use crate::laptop::{self, Addresses, KeepAwake, Processes};
 use crate::os;
 use crate::projects::Projects;
@@ -154,8 +155,8 @@ impl Bridge {
             chats: Chats::new(data.join("chats"), files.clone()),
             settings: SharedSettings::new(&data.join("app-settings.json")),
             folders: LaptopFolders::new(cfg.clone(), &[&data, &places.home]),
-            all_files: Files::new(&[&data, &places.cfg_dir.join("config.json")]),
-            projects: Projects::new(cfg.clone()),
+            all_files: Files::new(&[&data, &places.cfg_dir.join("config.json")], timeline.clone()),
+            projects: Projects::new(cfg.clone(), timeline.clone()),
             screen: Arc::new(Screen::new(options.fake)),
             inside: Inside::new(options.fake),
             python: Arc::new(ScriptPython::new(data.join("chat-python"), options.fake)),
@@ -445,6 +446,32 @@ impl Bridge {
             "restart_warning": "", "stop_warning": "Stopping the bridge drops the app connection until it is started again.",
             "note": "Restarting the bridge drops the app connection for a few seconds; the app reconnects by itself.", "has_log": true, "log_tail": self.own_log(40)["lines"]}));
         (cards, error)
+    }
+    /// Everything one needs to find out what is wrong, as one text.
+    fn report(&self) -> String {
+        let mut out = vec![format!("NexCore {VERSION}, {}", stamp("%Y-%m-%d %H:%M")), format!("Running for {} min, guard: {}, signed-in desktop: {}", (self.uptime() / 60.0) as i64, self.guarded(), os::has_desktop())];
+        let mut part = |title: &str, lines: Vec<String>| {
+            if !lines.is_empty() {
+                out.push(format!("\n== {title} =="));
+                out.extend(lines);
+            }
+        };
+        part("Checkup", list(&self.checkup(), "checks").iter().map(|c| format!("[{}] {}. {}", txt(c, "level"), txt(c, "title"), txt(c, "detail"))).collect());
+        part("Services", self.service_cards().0.iter().map(|c| format!("{}: {} pid={} port={}", txt(c, "name"), if flag(c, "running") { "running" } else { "off" }, c["pid"], c["port"])).collect());
+        let s = self.sampler.latest();
+        part("Right now", vec![format!("CPU {} %, free RAM {} MB, GPU {}, battery {}, disk {}", s["cpu_pct"], s["ram_available_mb"], s["gpu"], s["battery"], s["disk"])]);
+        part("Requests", vec![self.stats().to_string()]);
+        part("Timeline, newest first", self.timeline.recent(60).as_array().into_iter().flatten().map(|e| {
+            let t = e["t"].as_f64().and_then(|t| chrono::DateTime::from_timestamp(t as i64, 0)).map(|t| t.with_timezone(&chrono::Local).format("%d.%m. %H:%M").to_string()).unwrap_or_default();
+            format!("{t} [{}] {}", txt(e, "level"), txt(e, "text"))
+        }).collect());
+        for (_, name, path) in self.services.logs() {
+            let text = read_tail(&path, 1 << 20).unwrap_or_default();
+            let bad: Vec<&str> = text.lines().filter(|l| logs::level(l) == Some("bad")).collect();
+            part(&format!("Errors of {name}, the last 25"), bad[bad.len().saturating_sub(25)..].iter().map(|l| cut(l, 400)).collect());
+        }
+        part("Nex Bridge, the last 200 lines", list(&self.own_log(200), "lines").iter().map(|l| cut(&text_of(l), 400)).collect());
+        logs::without_secrets(&out.join("\n"))
     }
     fn service_action(self: &Arc<Self>, id: &str, action: &str, stop_conflicts: bool) -> Reply {
         if id == "bridge" {
@@ -887,7 +914,9 @@ impl Bridge {
     /// One line of text in the logs of all services at once.
     fn search_logs(&self, req: &Req) -> Reply {
         let want = req.text("q").trim().to_lowercase();
-        if want.is_empty() {
+        // "errors=1" finds all of them, with or without words.
+        let errors = req.text("errors") == "1";
+        if want.is_empty() && !errors {
             return Err(bad("q is required"));
         }
         let (only, most) = (req.text("service"), req.number("limit", 100, 1, 1000) as usize);
@@ -895,7 +924,7 @@ impl Bridge {
         let mut found: Vec<J> = vec![];
         let mut more = false;
         let mut look = |id: &str, name: &str, lines: &mut dyn DoubleEndedIterator<Item = String>| {
-            for line in lines.rev().filter(|l| l.to_lowercase().contains(&want)) {
+            for line in lines.rev().filter(|l| l.to_lowercase().contains(&want) && (!errors || logs::level(l) == Some("bad"))) {
                 if found.len() >= most {
                     more = true;
                     return;
@@ -975,6 +1004,16 @@ impl Bridge {
                 self.services.log_lines(id, lines).map_err(|_| missing(&format!("service: {id}"))).and_then(ok)
             }
             ("GET", ["logs", "search"]) => self.search_logs(req),
+            ("GET", ["logs"]) => {
+                let own = self.own_log(5000);
+                let lines: Vec<String> = list(&own, "lines").iter().map(text_of).collect();
+                let info = self.places.data.join("bridge.log").metadata().ok();
+                let mut first = json!({"id": "bridge", "name": "Nex Bridge", "path": own["log"], "size": info.as_ref().map(|i| i.len()), "modified": info.as_ref().map(chatfiles::modified)});
+                logs::summary(&mut first, lines.iter().map(String::as_str));
+                let all: Vec<J> = std::iter::once(first).chain(self.services.logs().into_iter().map(|(id, name, path)| logs::about(&id, &name, &path))).collect();
+                ok(json!({"logs": all}))
+            }
+            ("GET", ["report"]) => ok(json!({"text": self.report()})),
             ("POST", ["model", "page"]) => laptop::model_page(laptop::run_tailscale).map_err(|e| err(502, "model_page", e)).and_then(|url| ok(json!({"url": url}))),
             ("GET", ["model", "speed"]) => {
                 let log = self.speed_log().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
@@ -1104,13 +1143,21 @@ impl Bridge {
                         self.need_terminal()?;
                         let (id, action) = (txt(&body, "id"), txt(&body, "action"));
                         say(&format!("[inside] {action} the Windows service {id}"));
-                        self.inside.service(&id, &action).map_err(bad).and_then(ok)
+                        let done = self.inside.service(&id, &action).map_err(bad)?;
+                        let good = done["ok"] == true;
+                        self.timeline.add("windows", &format!("You asked to {action} the Windows service {id}{}", if good { "" } else { ", Windows refused" }), if good { "info" } else { "warn" });
+                        ok(done)
                     }
                     ("POST", ["startup"]) => {
                         let body = req.json()?;
                         self.need_terminal()?;
-                        say(&format!("[inside] starts by itself: {} -> {}", txt(&body, "name"), flag(&body, "on")));
-                        self.inside.start_by_itself(&txt(&body, "place"), &txt(&body, "name"), flag(&body, "on")).map_err(bad).and_then(ok)
+                        let (name, on) = (txt(&body, "name"), flag(&body, "on"));
+                        say(&format!("[inside] starts by itself: {name} -> {on}"));
+                        let done = self.inside.start_by_itself(&txt(&body, "place"), &name, on).map_err(bad)?;
+                        if done["ok"] == true {
+                            self.timeline.add("windows", &format!("{name} {} with Windows", if on { "starts" } else { "no longer starts" }), "info");
+                        }
+                        ok(done)
                     }
                     _ => Err(missing("endpoint")),
                 }

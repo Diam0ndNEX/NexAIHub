@@ -41,6 +41,20 @@ enum InsidePage: String, CaseIterable, Identifiable, Hashable {
     }
 }
 
+extension InsidePage {
+    var tint: Color {
+        switch self {
+        case .battery: Theme.success
+        case .problems: Theme.danger
+        case .programs: Theme.rose
+        case .startup: Theme.accent
+        case .services: Theme.violet
+        case .network: Theme.blue
+        case .about: Theme.teal
+        }
+    }
+}
+
 /// A look inside the laptop.
 struct InsideView: View {
     @Environment(\.dismiss) private var dismiss
@@ -50,12 +64,13 @@ struct InsideView: View {
         NavigationStack(path: $path) {
             List(InsidePage.allCases) { page in
                 NavigationLink(value: page) {
-                    Label {
+                    HStack(spacing: Spacing.sm) {
+                        IconTile(icon: page.icon, tint: page.tint, size: 36)
                         VStack(alignment: .leading, spacing: 2) {
                             Text(page.title)
                             Text(page.detail).font(.caption).foregroundStyle(.secondary)
                         }
-                    } icon: { Image(systemName: page.icon).foregroundStyle(Theme.accent) }
+                    }
                 }
                 .listRowBackground(Theme.surface)
             }
