@@ -461,6 +461,10 @@ final class LiveBridgeTests: XCTestCase {
     /// really show the picture.
     func testLaptopScreenIsVisible() async throws {
         UserDefaults.standard.set(true, forKey: "screen.helpSeen")
+        // Nobody answers Face ID in the simulator.
+        let gate = BiometricGate.isEnabled
+        BiometricGate.isEnabled = false
+        defer { BiometricGate.isEnabled = gate }
         let sizes: [(String, CGSize)] = [("screen-live", CGSize(width: 402, height: 874)),
                                          ("screen-live-wide", CGSize(width: 1210, height: 834))]
         for (name, size) in sizes {

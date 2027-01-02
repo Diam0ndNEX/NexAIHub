@@ -203,7 +203,10 @@ struct LogSearchView: View {
         defer { busy = false }
         do {
             let errors = onlyErrors
-            let fresh = try await connection.call { errors ? try await $0.allErrors() : try await $0.searchLogs(needle) }
+            let fresh = try await connection.call { client in
+                if errors { return try await client.allErrors() }
+                return try await client.searchLogs(needle)
+            }
             result = errors && !needle.isEmpty
                 ? LogSearchResult(results: fresh.results.filter { $0.line.localizedCaseInsensitiveContains(needle) }, more: fresh.more) : fresh
             error = nil

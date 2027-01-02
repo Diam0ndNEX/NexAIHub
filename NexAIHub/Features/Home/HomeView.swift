@@ -727,8 +727,10 @@ struct TimelineScreen: View {
     @State private var search = ""
 
     private var days: [(day: Date, events: [TimelineEvent])] {
-        let shown = laptop.timeline.filter {
-            (!onlyProblems || ["warn", "bad"].contains($0.level)) && (only == nil || $0.group == only) && (search.isEmpty || $0.text.localizedCaseInsensitiveContains(search))
+        let shown = laptop.timeline.filter { event in
+            if onlyProblems, event.level != "warn", event.level != "bad" { return false }
+            if let only, event.group != only { return false }
+            return search.isEmpty || event.text.localizedCaseInsensitiveContains(search)
         }
         let groups = Dictionary(grouping: shown) {
             Calendar.current.startOfDay(for: Date(timeIntervalSince1970: $0.t))

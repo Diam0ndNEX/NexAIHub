@@ -28,6 +28,7 @@ update the newest entry is shown once on first launch.
   read and share. Passwords, tokens and PINs are taken out.
 - The timeline also keeps what you did to files, projects and Windows from the
   phone, with icons and a filter.
+- The laptop's screen says when it waits for Face ID, and lets you try again.
 - New look: a Tools card on Home that opens everything with one tap, battery, CPU,
   power and free space under the dial, coloured icons, and settings that show what is
   set without opening them.

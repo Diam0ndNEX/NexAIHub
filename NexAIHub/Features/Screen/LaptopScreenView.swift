@@ -36,17 +36,7 @@ struct LaptopScreenView: View {
         .environment(\.colorScheme, .dark)
         .statusBarHidden()
         .persistentSystemOverlays(.hidden)
-        .task {
-            guard await BiometricGate.allow("See and control the laptop's screen") else {
-                refused = true
-                return
-            }
-            allowed = true
-            store.onProblem = { toaster.show($0, failed: true) }
-            store.start(connection)
-            await store.loadScreens()
-            if !helpSeen { help = true }
-        }
+        .task { await open() }
         .onDisappear { store.stop() }
         .onChange(of: phase) { _, phase in
             guard allowed else { return }
@@ -57,6 +47,19 @@ struct LaptopScreenView: View {
         .sheet(isPresented: $help, onDismiss: { helpSeen = true }) {
             ScreenHelp().modifier(SheetLook()).presentationDetents([.medium, .large])
         }
+    }
+
+    private func open() async {
+        refused = false
+        guard await BiometricGate.allow("See and control the laptop's screen") else {
+            refused = true
+            return
+        }
+        allowed = true
+        store.onProblem = { toaster.show($0, failed: true) }
+        store.start(connection)
+        await store.loadScreens()
+        if !helpSeen { help = true }
     }
 
     private var top: some View {
@@ -130,7 +133,12 @@ struct LaptopScreenView: View {
     @ViewBuilder
     private var message: some View {
         if refused {
-            note("lock", "Face ID is needed to see the screen.")
+            VStack(spacing: 0) {
+                note("lock", "Face ID or your passcode is needed to see the screen.")
+                Button("Try again") { Task { await open() } }.buttonStyle(.nexSecondary).fixedSize()
+            }
+        } else if !allowed {
+            note("faceid", "Waiting for Face ID")
         } else if let problem = store.problem {
             note("wifi.exclamationmark", problem)
         } else if let blocked = store.blocked {
