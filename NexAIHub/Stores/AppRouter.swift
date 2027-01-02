@@ -74,6 +74,8 @@ final class AppRouter: ObservableObject {
     @Published var showLaptopFiles = false
     @Published var showScreen = false
     @Published var showProjects = false
+    /// The page to open of "Inside the laptop".
+    @Published var inside: InsideStart?
     @Published var showAutomations = false
     @Published var showLogSearch = false
     /// Text for the terminal's input line.
@@ -88,4 +90,10 @@ final class AppRouter: ObservableObject {
         tab = .control
         openServiceID = id
     }
+}
+
+/// Which page of "Inside the laptop" opens first; nil is the list.
+struct InsideStart: Identifiable {
+    let id = UUID()
+    var page: InsidePage?
 }

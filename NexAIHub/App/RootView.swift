@@ -47,6 +47,9 @@ struct RootView: View {
         .sheet(isPresented: $router.showProjects) {
             ProjectsView().modifier(SheetLook()).presentationSizing(.page)
         }
+        .sheet(item: $router.inside) { start in
+            InsideView(path: start.page.map { [$0] } ?? []).modifier(SheetLook()).presentationSizing(.page)
+        }
         .fullScreenCover(isPresented: $router.showScreen) {
             LaptopScreenView().modifier(SheetLook())
         }

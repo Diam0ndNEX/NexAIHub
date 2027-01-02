@@ -42,4 +42,9 @@ final class DiskTests: XCTestCase {
         let text = String(decoding: sent, as: UTF8.self)
         XCTAssertTrue(text.contains(#""do":"key""#) && text.contains(#""with":["ctrl"]"#), text)
     }
+
+    func testWingetNeverRunsAName() {
+        XCTAssertEqual(WingetCommand.remove("It's; rm x"), "winget uninstall --name 'It''s; rm x' --exact --accept-source-agreements")
+        XCTAssertTrue(WingetCommand.update("Git.Git").contains("--id 'Git.Git' --exact"))
+    }
 }

@@ -85,6 +85,11 @@ struct CommandPalette: View {
                 }
             })
         }
+        result += InsidePage.allCases.map { page in
+            Item(id: "inside-" + page.id, title: page.title, group: "Laptop", icon: page.icon, keywords: page.detail) {
+                open { router.inside = InsideStart(page: page) }
+            }
+        }
         result += terminal.terminals.map { info in
             Item(id: "terminal-" + info.id, title: info.label, group: "Terminals", icon: "terminal",
                  keywords: "\(info.cwd) \(info.command ?? "") \(info.shellName)") {

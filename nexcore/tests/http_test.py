@@ -508,11 +508,11 @@ def v53_inside_tests(token: str) -> None:
     code, _ = call("POST", "/v1/inside/services", token,
                    {"id": "x*", "action": "stop"})
     check("inside: a pattern is no service", code == 400)
-    rule = {"when": "number", "metric": "ram_free", "above": True, "value": 0,
-            "minutes": 0, "then": "notify", "message": "There is RAM"}
+    rule = {"when": "number", "metric": "disk_free", "above": True, "value": 0,
+            "minutes": 0, "then": "notify", "message": "There is space"}
     code, made = call("POST", "/v1/automations", token, rule)
     check("automation about a number", code == 201
-          and made["automation"]["metric"] == "ram_free", str(made))
+          and made["automation"]["metric"] == "disk_free", str(made))
     ident = made["automation"]["id"]
     for _ in range(40):
         mine = [a for a in call("GET", "/v1/automations", token)[1]["automations"]

@@ -261,7 +261,7 @@ final class LiveBridgeTests: XCTestCase {
             ("chat", AnyView(ChatListView())), ("settings", AnyView(SettingsView())),
             ("search", AnyView(CommandPalette())), ("checkup", AnyView(CheckupView())),
             ("laptop-files", AnyView(FilesView())), ("screen", AnyView(LaptopScreenView())),
-            ("projects", AnyView(ProjectsView())),
+            ("projects", AnyView(ProjectsView())), ("inside", AnyView(InsideView())),
             ("automations", AnyView(AutomationsView())), ("log-search", AnyView(LogSearchView())),
             ("speedtest", AnyView(SpeedTestView())), ("processes", AnyView(ProcessesView())),
             ("timeline", AnyView(NavigationStack { TimelineScreen() })),
@@ -484,6 +484,51 @@ final class LiveBridgeTests: XCTestCase {
         context.draw(picture, in: CGRect(x: 0, y: 0, width: width, height: height))
         let hits = stride(from: 0, to: points.count, by: 4).filter { fits((points[$0], points[$0 + 1], points[$0 + 2])) }
         return Double(hits.count) / Double(width * height)
+    }
+
+    /// 5.3: every page of "Inside the laptop", and a rule about a number.
+    func testInsideTheLaptop() async throws {
+        let battery = try await client.inside(LaptopBattery.self, "battery")
+        XCTAssertEqual(battery.healthPct, 92.8)
+        XCTAssertEqual(battery.history.compactMap(\.date).count, battery.history.count)
+        let problems = try await client.inside(LaptopProblems.self, "problems").problems
+        XCTAssertEqual(problems.map(\.count), [1, 2, 1])
+        let part1 = try await client.inside(LaptopAbout.self, "about")
+        XCTAssertEqual(part1.memory.count, 2)
+        let part2 = try await client.inside(LaptopPrograms.self, "programs")
+        XCTAssertEqual(part2.programs.count, 2)
+        let part3 = try await client.inside(LaptopProgramUpdates.self, "updates")
+        XCTAssertEqual(part3.updates.first?.id, "Git.Git")
+        let part4 = try await client.inside(WindowsServices.self, "services")
+        XCTAssertEqual(part4.services.count, 2)
+        let part5 = try await client.inside(StartupItems.self, "startup")
+        XCTAssertEqual(part5.items.map(\.isOurs), [false, true])
+        let part6 = try await client.inside(LaptopNetwork.self, "network")
+        XCTAssertEqual(part6.devices.map(\.online), [true, true, false])
+        let part7 = try await client.networkSpeed()
+        XCTAssertEqual(part7.pingMs, 9)
+        let port = Self.port
+        let part8 = try await client.inside(LaptopPorts.self, "ports")
+        XCTAssertTrue(part8.ports.contains { $0.port == port })
+        let done = try await client.windowsService(WindowsServiceAction(id: "Spooler", action: "restart"))
+        XCTAssertTrue(done.ok)
+        for page in InsidePage.allCases {
+            try await draw(AnyView(NavigationStack { InsidePageView(page: page, close: {}) }), named: "inside-\(page.rawValue)",
+                           size: CGSize(width: 402, height: 874), dark: true, router: AppRouter())
+        }
+
+        var rule = AutomationRequest(name: "", when: "number", then: "notify")
+        rule.metric = "gpu_temp"
+        rule.above = true
+        rule.value = 85
+        rule.minutes = 5
+        try await client.addAutomation(rule)
+        let list = try await client.automations()
+        let mine = try XCTUnwrap(list.automations.first { $0.metric == "gpu_temp" })
+        XCTAssertEqual(mine.value, 85)
+        XCTAssertGreaterThan(list.numbers?.count ?? 0, 5)
+        try await draw(AnyView(AutomationsView()), named: "automations-number", size: CGSize(width: 402, height: 874), dark: true, router: AppRouter())
+        try await client.deleteAutomation(mine.id)
     }
 
     /// 5.2: a project with a change, from the phone into a commit.

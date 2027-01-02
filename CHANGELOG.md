@@ -4,6 +4,25 @@ Plain lines for you as the user — newest version first. This same file
 is bundled into the app: Settings > What's new shows it, and after an
 update the newest entry is shown once on first launch.
 
+## 5.3.0 - 2027-01-02
+
+- New: a look inside the laptop, in Monitor and in the search.
+- Battery: how healthy it is, charge cycles, the watts going in or out, how long it
+  lasts, what it held over the months, and a hint when the charger gives less than
+  the laptop uses.
+- What went wrong: sudden shutdowns, blue screens, hardware errors and crashed
+  programs, in plain words instead of Windows' numbers.
+- Programs: what is installed and how large it is, which have updates (winget),
+  update one or all, remove one. It runs in a terminal where you can watch.
+- Starts by itself: what comes up with Windows, with a switch for each.
+- Windows services: see what they do, start, stop and restart.
+- Network: Wi-Fi and its signal, a speed test of the laptop, your devices on
+  Tailscale, and which program uses which port.
+- About this laptop: model, processor, memory, drives and their health, graphics
+  driver, version of Windows.
+- Automations about numbers: for example when the GPU is over 85 °C for 5 minutes,
+  or the battery is under 30 %.
+
 ## 5.2.0 - 2027-01-02
 
 - All of the laptop's files: every drive and every folder, also C:\ and hidden

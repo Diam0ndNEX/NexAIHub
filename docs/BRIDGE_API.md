@@ -937,3 +937,28 @@ Through `git` and `gh` on the laptop. Never a forced push; pull only fast-forwar
 - `GET .../builds` -> `{"builds", "workflows"}`, `GET .../builds/<n>` -> `{"state", "jobs"}`,
   `GET .../builds/<n>/log` -> `{"text", "more"}`, `POST .../builds` `{"action": "start" |
   "again" | "failed_again" | "cancel", "build", "workflow", "branch"}`.
+
+## 5.3: inside the laptop
+
+`GET /v1/inside/<what>?days=1..90&fresh=1`. Windows is asked through PowerShell (1 to 5 s),
+so answers are kept for a while; `fresh=1` asks again. 502 `inside` with words when it did
+not work. Nearly every field can be null.
+
+- `battery`: `there, percent, on_ac, watts_in, watts_out, volt, left_wh, full_wh, design_wh,
+  health_pct, cycles, maker, kind, history [{day, full_wh}]`.
+- `about`: `maker, model, family, bios, bios_date, cpu, cores, threads, windows, release, build,
+  installed, boot, gpus, memory, disks`.
+- `problems` (`days`): `[{t, first, count, kind (power, crash, hardware, service, program), level,
+  title, more}]`.
+- `programs`: `[{name, version, maker, bytes, installed}]`. `updates`: `[{name, id, version,
+  available}]` from winget. Installing and removing runs in a terminal (`POST /v1/terminals`).
+- `services`: `[{id, name, running, state, start, about, pid}]`. `POST /v1/inside/services` `{"id",
+  "action": "start" | "stop" | "restart"}` -> `{"ok", "message"}`; needs `terminal_enabled`.
+- `startup`: `{"items": [{place, name, command, on, where}]}`. `POST /v1/inside/startup` `{"place",
+  "name", "on"}` -> `{"ok", "message"}`; needs `terminal_enabled`.
+- `network`: `adapters, gateway, dns, wifi {name, signal_pct, band}, ping_ms, devices [{name,
+  system, ip, online, seen, own, direct}]`. `ports`: `[{port, pid, name, what}]`.
+- `POST /v1/inside/speed` -> `{"down_bps", "up_bps", "ping_ms", "used_mb"}`, bytes per second, takes
+  about 15 s.
+- Automations: `when: "number"` with `metric` (see `numbers` in `GET /v1/automations`), `above`,
+  `value`, `minutes`. It speaks once, and again only after the number was fine in between.

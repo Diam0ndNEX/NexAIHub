@@ -17,6 +17,18 @@ struct Automation: Codable, Hashable, Identifiable {
     var waitMinutes: Int?
     var lastRun: Double?
     var lastOk: Bool?
+    var metric: String?
+    var above: Bool?
+    var value: Double?
+    var minutes: Int?
+}
+/// A number a rule can watch.
+struct AutomationNumber: Codable, Hashable, Identifiable {
+    var id: String
+    var name: String
+    var unit: String
+    var low: Double
+    var high: Double
 }
 struct AutomationWhen: Codable, Hashable, Identifiable {
     var id: String
@@ -31,6 +43,8 @@ struct AutomationList: Codable, Hashable {
     var automations: [Automation]
     var when: [AutomationWhen]
     var then: [AutomationThen]
+    /// Since 5.3.
+    var numbers: [AutomationNumber]?
 }
 struct AutomationReply: Codable, Hashable { var automation: Automation }
 struct AutomationRequest: Encodable {
@@ -43,6 +57,10 @@ struct AutomationRequest: Encodable {
     var action: String?
     var message: String?
     var waitMinutes = 5
+    var metric: String?
+    var above: Bool?
+    var value: Double?
+    var minutes: Int?
 }
 
 struct AutomationsView: View {
@@ -121,6 +139,11 @@ struct AutomationsView: View {
         services.services.first { $0.id == id }.map { Format.shortName($0.name) } ?? id ?? "a service"
     }
     private func name(when rule: Automation) -> String {
+        if let metric = rule.metric, let value = rule.value {
+            let number = list?.numbers?.first { $0.id == metric }
+            let time = (rule.minutes ?? 0) > 0 ? " for \(rule.minutes ?? 0) min" : ""
+            return "\(number?.name ?? metric) is \(rule.above == true ? "over" : "under") \(value.formatted()) \(number?.unit ?? "")\(time)"
+        }
         let text = list?.when.first { $0.id == rule.when }?.name ?? rule.when
         return rule.service == nil ? text : text.replacingOccurrences(of: "a service", with: service(rule.service))
     }
@@ -174,6 +197,36 @@ private struct AutomationEditor: View {
     @State private var saving = false
 
     private var needsService: Bool { list.when.first { $0.id == rule.when }?.needsService ?? false }
+    private var number: AutomationNumber? { list.numbers?.first { $0.id == rule.metric } }
+
+    @ViewBuilder
+    private var numberFields: some View {
+        Picker("Number", selection: Binding(get: { rule.metric ?? "" }, set: { choose($0) })) {
+            ForEach(list.numbers ?? []) { Text($0.name).tag($0.id) }
+        }
+        Picker("Is", selection: Binding(get: { rule.above ?? true }, set: { rule.above = $0 })) {
+            Text("over").tag(true)
+            Text("under").tag(false)
+        }
+        .pickerStyle(.segmented)
+        LabeledContent(number?.unit ?? "") {
+            TextField("Limit", value: Binding(get: { rule.value ?? 0 }, set: { rule.value = $0 }), format: .number)
+                .keyboardType(.decimalPad)
+                .multilineTextAlignment(.trailing)
+        }
+        Stepper((rule.minutes ?? 0) == 0 ? "At once" : "For \(rule.minutes ?? 0) min", value: Binding(get: { rule.minutes ?? 0 }, set: { rule.minutes = $0 }), in: 0...240)
+    }
+
+    private func choose(_ metric: String) {
+        rule.metric = metric
+        let usual: [String: (Bool, Double)] = ["gpu_temp": (true, 85), "gpu_load": (false, 5), "vram": (true, 95), "cpu": (true, 90),
+                                               "ram_free": (false, 2), "battery": (false, 30), "disk_free": (false, 20), "download": (true, 10)]
+        let start = usual[metric] ?? (true, 50)
+        rule.above = start.0
+        rule.value = start.1
+        rule.minutes = metric == "battery" || metric == "disk_free" ? 0 : 5
+    }
+
     private var usesLimits: Bool { ["gpu_hot", "ram_low", "disk_low"].contains(rule.when) }
 
     var body: some View {
@@ -186,6 +239,7 @@ private struct AutomationEditor: View {
                             ForEach(services.services) { Text(Format.shortName($0.name)).tag($0.id) }
                         }
                     }
+                    if rule.when == "number" { numberFields }
                     if usesLimits { Notice(level: "info", text: "Uses the limits in Settings > Watchdog, and the watchdog has to be on.") }
                 }
                 Section("Then") {
@@ -228,6 +282,9 @@ private struct AutomationEditor: View {
                 rule.target = services.services.first { $0.id != "bridge" && $0.statusOnly != true }?.id
                 rule.commandId = commands.commands.first?.id
                 rule.action = "restart"
+            }
+            .onChange(of: rule.when) { _, when in
+                if when == "number", rule.metric == nil { choose(list.numbers?.first?.id ?? "gpu_temp") }
             }
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
