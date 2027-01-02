@@ -40,7 +40,8 @@ struct DaysPage: View {
         }
         func text(_ value: Double) -> String {
             switch self {
-            case .hours: Format.duration(value * 3600)
+            // Together they are hours, never "7 days".
+            case .hours: value < 24 ? Format.duration(value * 3600) : "\(Int(value.rounded()).formatted()) h"
             case .energy: String(format: value < 1 ? "%.2f kWh" : "%.1f kWh", value)
             case .cost: value.formatted(.currency(code: "EUR"))
             case .heat: value > 0 ? String(format: "%.0f °C", value) : "–"
@@ -240,7 +241,8 @@ struct DaysPage: View {
         if measure != .energy, day.wattHours > 0 { parts.append(Measure.energy.text(day.wattHours / 1000)) }
         if measure != .heat, let hot = day.maxTempC { parts.append(String(format: "%.0f °C", hot)) }
         if day.requests > 0 { parts.append("\(day.requests) requests") }
-        return parts.isEmpty ? "off" : parts.joined(separator: ", ")
+        if parts.isEmpty { return (day.onS ?? 0) > 0 ? "nothing else noted" : "off" }
+        return parts.joined(separator: ", ")
     }
 
     static func name(_ day: UsageDay) -> String {

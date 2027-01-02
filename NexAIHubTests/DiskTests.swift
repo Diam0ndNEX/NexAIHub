@@ -31,6 +31,7 @@ final class DiskTests: XCTestCase {
         XCTAssertTrue(DaysPage.known([day("2027-01-01")]).isEmpty)
         XCTAssertEqual(DaysPage.Measure.hours.value(days[1], cents: 0), 2)
         XCTAssertEqual(DaysPage.Measure.heat.total([40, 81, 60]), 81)
+        XCTAssertEqual(DaysPage.Measure.hours.text(190), "190 h")
         let table = DaysPage.table(days).split(separator: "\n")
         XCTAssertEqual(table.count, 4)
         XCTAssertEqual(table[0].split(separator: ",", omittingEmptySubsequences: false).count, table[2].split(separator: ",", omittingEmptySubsequences: false).count)

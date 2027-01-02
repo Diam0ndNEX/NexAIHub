@@ -164,6 +164,7 @@ struct HeaderChip: View {
             Text(chip.value).font(.subheadline.weight(.semibold)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.6)
             Text(chip.title).font(.caption2).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.7)
         }
+        .fixedSize(horizontal: false, vertical: true)
         .frame(maxWidth: .infinity)
         .padding(.vertical, Spacing.sm)
         .padding(.horizontal, 6)

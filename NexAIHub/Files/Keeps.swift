@@ -159,7 +159,12 @@ struct KeepsView: View {
             } else if keep.lastOk == false {
                 Notice(level: "bad", text: keep.lastMessage)
             }
-            Text("\(keep.paths.map(LaptopPath.name).joined(separator: ", ")) to \(keep.to)").font(.footnote).foregroundStyle(.secondary).lineLimit(3)
+            VStack(alignment: .leading, spacing: 3) {
+                Label(keep.paths.map(LaptopPath.name).joined(separator: ", "), systemImage: "folder").lineLimit(2)
+                Label(keep.to, systemImage: "arrow.right.to.line").lineLimit(2).truncationMode(.head)
+            }
+            .font(.footnote)
+            .foregroundStyle(.secondary)
             if !keep.made.isEmpty {
                 Divider()
                 ForEach(keep.made.prefix(3)) { made in
