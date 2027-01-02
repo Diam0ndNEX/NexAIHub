@@ -170,6 +170,8 @@ impl Ntfy {
             }
             "watchdog" => self.send("NexCore watchdog", &message, "high", "dog,warning"),
             "alert" => self.send("NexCore alert", &message, "high", "warning"),
+            // No names: ntfy.sh can read along.
+            "sent" => self.send("NexCore: from your laptop", "Something is waiting for you in the app.", "default", "inbox_tray"),
             "automation" => self.send("NexCore automation", &message, "default", "gear"),
             // The command stays on the laptop: it can hold a password.
             "terminal_done" if p["watching"].as_i64() == Some(0) => {

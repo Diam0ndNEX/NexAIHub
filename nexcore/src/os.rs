@@ -228,6 +228,7 @@ mod imp {
     pub fn lock_screen() -> bool {
         false
     }
+    pub fn message(_title: &str, _text: &str) {}
     pub fn screen_off() {}
     pub fn screen_is_on() -> Option<bool> {
         None
@@ -294,7 +295,7 @@ mod imp {
     use windows_sys::Win32::System::Diagnostics::Debug::{SetThreadErrorMode, SEM_FAILCRITICALERRORS};
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::{keybd_event, mouse_event};
     use windows_sys::Win32::UI::Shell::*;
-    use windows_sys::Win32::UI::WindowsAndMessaging::PostMessageW;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{MessageBoxW, PostMessageW};
 
     fn wide(text: &str) -> Vec<u16> {
         text.encode_utf16().chain([0]).collect()
@@ -633,6 +634,10 @@ mod imp {
     }
     pub fn lock_screen() -> bool {
         unsafe { LockWorkStation() != 0 }
+    }
+    pub fn message(title: &str, text: &str) {
+        let wide = |t: &str| t.encode_utf16().chain([0]).collect::<Vec<u16>>();
+        unsafe { MessageBoxW(null_mut(), wide(text).as_ptr(), wide(title).as_ptr(), 0x30) };
     }
     pub fn screen_off() {
         // Broadcast, WM_SYSCOMMAND, SC_MONITORPOWER, 2 = off. Posted, so a

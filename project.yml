@@ -6,7 +6,7 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "6.0.0"
+    MARKETING_VERSION: "6.1.0"
     CURRENT_PROJECT_VERSION: "1"
     CODE_SIGNING_ALLOWED: "NO"
     CODE_SIGNING_REQUIRED: "NO"
@@ -56,6 +56,12 @@ targets:
         NSCameraUsageDescription: Lets you take a photo for a question to your model.
         UIFileSharingEnabled: true
         LSSupportsOpeningDocumentsInPlace: true
+        # In the share menu of other apps: "NexCore" sends files to the laptop.
+        CFBundleDocumentTypes:
+          - CFBundleTypeName: File
+            CFBundleTypeRole: Viewer
+            LSHandlerRank: Alternate
+            LSItemContentTypes: [public.data]
         # Hold the app's icon; see App/QuickActions.swift.
         UIApplicationShortcutItems:
           - {UIApplicationShortcutItemType: terminal, UIApplicationShortcutItemTitle: New terminal, UIApplicationShortcutItemIconSymbolName: terminal}

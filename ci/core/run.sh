@@ -44,7 +44,7 @@ get status /v1/status; get system /v1/system; get system-history "/v1/system/his
 get stack /v1/stack; get timeline /v1/timeline; get usage /v1/usage; get checkup /v1/checkup
 get updates /v1/updates; get keepawake /v1/keepawake; get jobs /v1/chat/jobs
 get terminals /v1/terminals
-get engines /v1/engines; get access /v1/access
+get engines /v1/engines; get outbox /v1/outbox; get access /v1/access
 ask -X POST $URL/v1/terminals -d '{"shell": "sh"}' > "$WORK/answers/terminal-new.json"
 get laptop-files /v1/laptop-files; get chat-files /v1/chat/files/$CHAT
 ask -X POST $URL/v1/app-settings/sync -d '{"values": {"a": {"v": 1, "t": 5}}}' > "$WORK/answers/app-settings.json"

@@ -23,6 +23,7 @@ const HELP: &str = "NexCore, the laptop side
   nexcore status      what is running right now
   nexcore pin         address and PIN to connect a phone
   nexcore doctor      check the setup and repair the address for the phone
+  nexcore send FILE   send files to your phone (also: right-click > Send to)
   nexcore terminal    is the terminal on? (--on, --off)
   nexcore start       only the bridge, hidden, with its guard
   nexcore stop        stop the bridge
@@ -43,6 +44,7 @@ struct Args {
     on: Option<bool>,
     after: Option<u32>,
     wait: f64,
+    files: Vec<String>,
 }
 fn parse(raw: impl Iterator<Item = String>) -> Result<Args, String> {
     let mut a = Args::default();
@@ -51,6 +53,10 @@ fn parse(raw: impl Iterator<Item = String>) -> Result<Args, String> {
         a.command = raw.next().unwrap();
     }
     while let Some(item) = raw.next() {
+        if a.command == "send" && !item.starts_with("--") {
+            a.files.push(item);
+            continue;
+        }
         let (name, mut inline) = match item.split_once('=') {
             Some((n, v)) => (n.to_string(), Some(v.to_string())),
             None => (item, None),
@@ -83,8 +89,12 @@ impl Local {
         read_json(&self.places.config()).unwrap_or(J::Null)
     }
     fn call(&self, method: &str, path: &str, seconds: f64) -> Option<(u16, J)> {
+        self.call_with(method, path, &json!({}), seconds)
+    }
+    fn call_with(&self, method: &str, path: &str, what: &J, seconds: f64) -> Option<(u16, J)> {
         let auth = format!("Bearer {}", txt(&self.config(), "token"));
-        let body = (method == "POST").then_some(&b"{}"[..]);
+        let text = what.to_string();
+        let body = (method == "POST").then_some(text.as_bytes());
         let (status, data) = client::fetch(method, &format!("http://127.0.0.1:{}{path}", self.port), &[("Authorization", &auth), ("Content-Type", "application/json")], body, seconds).ok()?;
         Some((status, parse_json(&data).unwrap_or(J::Null)))
     }
@@ -234,6 +244,7 @@ fn everything(l: &Local, start: bool) -> i32 {
             mark("!", YELLOW, "Tailscale's service is off - open Tailscale, or your phone only works at home");
         }
         at_home(l, false);
+        send_to_menu(l);
     }
     if !flag(&stack, "running") {
         match l.call("POST", if start { "/v1/stack/start" } else { "/v1/stack/stop" }, 20.0) {
@@ -281,6 +292,38 @@ fn everything(l: &Local, start: bool) -> i32 {
     }
     println!("  {}", if start { "\x1b[32mEverything is up.\x1b[0m" } else { "Everything is stopped. Your phone can start it again." });
     0
+}
+/// Explorer's "Send to" calls this, hidden; so what went wrong needs a window.
+fn send(l: &Local) -> i32 {
+    let files: Vec<String> = l.args.files.iter().filter_map(|f| std::path::absolute(f).ok()).map(|p| p.to_string_lossy().into_owned()).collect();
+    let problem = match l.call_with("POST", "/v1/outbox", &json!({"paths": files}), 20.0) {
+        Some((200, _)) => {
+            println!("Sent. It is in NexCore on your phone, under Now.");
+            return 0;
+        }
+        Some((_, answer)) => txt(&answer, "message"),
+        None => "NexCore is not running on this laptop. Double-click Start Everything.bat first.".into(),
+    };
+    println!("{problem}");
+    os::message("NexCore", &problem);
+    1
+}
+/// "My phone (NexCore)" in Explorer's "Send to" menu. Only its own entry, and
+/// only when it is missing or belongs to another folder.
+fn send_to_menu(l: &Local) {
+    let Some(folder) = std::env::var_os("APPDATA").filter(|_| os::WINDOWS).map(|a| Path::new(&a).join(r"Microsoft\Windows\SendTo")).filter(|f| f.is_dir()) else { return };
+    let (link, mark) = (folder.join("My phone (NexCore).lnk"), l.places.data.join("send-to"));
+    let program = exe().to_string_lossy().into_owned();
+    // Deleted by the owner: then it stays away.
+    if l.args.data_dir.is_some() || std::fs::read_to_string(&mark).is_ok_and(|m| m == program) {
+        return;
+    }
+    let quoted = |p: &str| format!("'{}'", p.replace('\'', "''"));
+    let script = format!("$s = (New-Object -ComObject WScript.Shell).CreateShortcut({}); $s.TargetPath = {}; $s.Arguments = 'send'; $s.WindowStyle = 7; $s.Save()",
+                         quoted(&link.to_string_lossy()), quoted(&program));
+    if quiet(Command::new("powershell").args(["-NoProfile", "-Command", &script]).stdin(Stdio::null())).status().is_ok_and(|s| s.success()) && link.exists() {
+        let _ = std::fs::write(&mark, &program);
+    }
 }
 /// Once, and again with `nexcore doctor`: Windows asks whether phones on the
 /// own Wi-Fi may connect.
@@ -456,6 +499,7 @@ pub fn main() -> i32 {
         "down" => everything(&l, false),
         "status" => status(&l),
         "pin" => pin(&l),
+        "send" => send(&l),
         "doctor" => doctor(&l),
         "token" => match Cfg::load(&l.places.config()) {
             Ok(cfg) => {

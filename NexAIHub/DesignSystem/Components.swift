@@ -369,7 +369,10 @@ struct OfflineNote: ViewModifier {
 
 extension View {
     /// Loads now, and again as soon as the laptop comes back.
-    func loads(_ id: some Hashable = 0, _ work: @escaping () async -> Void) -> some View {
+    func loads(_ work: @escaping () async -> Void) -> some View {
+        modifier(Loads(id: AnyHashable(0), work: work))
+    }
+    func loads<ID: Hashable>(_ id: ID, _ work: @escaping () async -> Void) -> some View {
         modifier(Loads(id: AnyHashable(id), work: work))
     }
 }

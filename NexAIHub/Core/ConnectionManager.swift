@@ -493,11 +493,11 @@ final class ConnectionManager: ObservableObject {
     /// else fails. `live` wants an answer of this moment or none.
     func call<T>(live: Bool = false, _ work: (BridgeClient) async throws -> T) async throws -> T {
         // Just opened: the connection is there in a moment.
-        for _ in 0..<30 where client == nil && !connections.isEmpty && (linkState == .unknown || linkState == .connecting) {
+        for _ in 0..<30 where self.client == nil && !connections.isEmpty && (linkState == .unknown || linkState == .connecting) {
             try await Task.sleep(nanoseconds: 100_000_000)
         }
-        guard let client else {
-            guard !live, let memory else { throw BridgeError.offline }
+        guard let client = self.client else {
+            guard !live, let memory = self.memory else { throw BridgeError.offline }
             return try await work(memory)
         }
         do {

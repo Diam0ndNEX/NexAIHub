@@ -7,6 +7,7 @@ struct RootView: View {
     @EnvironmentObject private var connection: ConnectionManager
     @EnvironmentObject private var settings: SettingsStore
     @EnvironmentObject private var terminal: TerminalStore
+    @EnvironmentObject private var sharing: SharingStore
     @StateObject private var router = AppRouter()
     @Binding var pendingLink: PairLink?
 
@@ -25,6 +26,9 @@ struct RootView: View {
                     .sheet(item: $pendingLink) { link in
                         ConnectView(prefill: link) { pendingLink = nil }
                             .modifier(SheetLook())
+                    }
+                    .sheet(isPresented: $sharing.asking, onDismiss: sharing.dropAll) {
+                        SendToLaptopView().modifier(SheetLook()).presentationDetents([.medium, .large])
                     }
             }
         }

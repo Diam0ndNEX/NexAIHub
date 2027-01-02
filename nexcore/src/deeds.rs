@@ -82,6 +82,7 @@ pub fn words(method: &str, path: &str) -> Option<String> {
         (_, ["inside", "display"]) => "Changed brightness or power mode",
         (_, ["inside", "speed"]) => "Measured the internet",
         (_, ["inside", ..]) => "Changed Windows' services or startup",
+        (_, ["outbox", ..]) => "Took or sent a file between laptop and phone",
         (_, ["services", id, action]) => return Some(format!("{} {id}", match *action { "start" => "Started", "stop" => "Stopped", _ => "Restarted" })),
         (_, ["stack", "start"]) => "Started everything",
         (_, ["stack", "stop"]) => "Stopped everything",

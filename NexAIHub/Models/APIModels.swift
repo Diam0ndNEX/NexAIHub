@@ -708,6 +708,8 @@ enum BridgeEvent: Equatable {
     case terminals
     /// 5.1: an automation ran.
     case automation(AutomationEvent)
+    /// 6.1: the laptop sent files to this device.
+    case sent(SentEvent)
 }
 
 // MARK: - 5.1 terminals

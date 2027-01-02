@@ -54,6 +54,7 @@ final class AppStores: ObservableObject {
     let events: EventsStore
     let disk: DiskStore
     let projects: ProjectStore
+    let sharing: SharingStore
     let settingsSync: SettingsSync
     let toaster = Toaster()
 
@@ -75,6 +76,7 @@ final class AppStores: ObservableObject {
         events = EventsStore(connectionManager: connection, settings: settings)
         disk = DiskStore(connectionManager: connection)
         projects = ProjectStore(connectionManager: connection)
+        sharing = SharingStore(connectionManager: connection)
         settingsSync = SettingsSync(settings: settings, chat: chat, connection: connection)
         if !connection.connections.isEmpty, let seen = LastSeen.read() {
             services.restore(seen)
@@ -118,7 +120,12 @@ final class AppStores: ObservableObject {
 
     /// Handles `nexai://pair` links. A link with a PIN opens the connect
     /// screen; one with a token (another device's QR code) pairs at once.
+    /// A file is one that another app's share menu sent here.
     func handle(_ url: URL) -> PairLink? {
+        if url.isFileURL {
+            do { try sharing.take(url) } catch { toaster.show(error) }
+            return nil
+        }
         guard url.scheme == "nexai", url.host == "pair",
               let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems
         else { return nil }
@@ -155,6 +162,7 @@ extension View {
             .environmentObject(stores.events)
             .environmentObject(stores.disk)
             .environmentObject(stores.projects)
+            .environmentObject(stores.sharing)
             .environmentObject(stores.toaster)
     }
 }

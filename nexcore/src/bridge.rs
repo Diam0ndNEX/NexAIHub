@@ -20,6 +20,7 @@ use crate::inside::Inside;
 use crate::insights::{checkup, Facts, Timeline, Usage};
 use crate::jobs::{sse, Jobs};
 use crate::keeps::Keeps;
+use crate::outbox::Outbox;
 use crate::logs;
 use crate::laptop::{self, Addresses, KeepAwake, Processes};
 use crate::os;
@@ -73,6 +74,7 @@ pub struct Bridge {
     folders: LaptopFolders,
     all_files: Arc<Files>,
     keeps: Arc<Keeps>,
+    outbox: Outbox,
     projects: Projects,
     screen: Arc<Screen>,
     inside: Inside,
@@ -166,6 +168,7 @@ impl Bridge {
             chats: Chats::new(data.join("chats"), files.clone()),
             settings: SharedSettings::new(&data.join("app-settings.json")),
             folders: LaptopFolders::new(cfg.clone(), &[&data, &places.home]),
+            outbox: Outbox::new(data.join("outbox.json")),
             keeps: Arc::new(Keeps::new(data.join("keeps.json"), all_files.clone(), timeline.clone())),
             all_files,
             projects: Projects::new(cfg.clone(), timeline.clone()),
@@ -1373,6 +1376,20 @@ impl Bridge {
                 // The other events tell about terminals, commands and files.
                 let for_all = |text: &str| ["event: snapshot", "event: service_state", "event: battery", ":"].iter().any(|k| text.starts_with(k));
                 Ok(Out::Stream(Box::new(move |send: Send| follow(first, from, &mut |text| if only_looks && !for_all(text) { Ok(()) } else { send(text) }))))
+            }
+            // files from here to the phone
+            ("GET", ["outbox"]) => ok(self.outbox.public()),
+            ("POST", ["outbox"]) => {
+                self.need_terminal()?;
+                let paths: Vec<String> = list(&req.json()?, "paths").iter().map(text_of).collect();
+                let names = self.outbox.add(&paths).map_err(|e| err(400, "file", e))?;
+                let what = if names.len() == 1 { names[0].clone() } else { format!("{} files", names.len()) };
+                self.timeline.add("files", &format!("Sent to the phone: {what}"), "info");
+                self.hub.publish("sent", json!({"count": names.len(), "name": what}));
+                ok(self.outbox.public())
+            }
+            ("DELETE", ["outbox", id]) => {
+                if self.outbox.remove(id) { ok(self.outbox.public()) } else { Err(missing("file")) }
             }
             ("GET", ["timeline"]) => ok(json!({"events": self.timeline.recent(req.number("limit", 100, 1, 500) as usize)})),
             ("DELETE", ["timeline"]) => {

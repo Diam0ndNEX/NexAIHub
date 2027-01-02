@@ -4,6 +4,20 @@ Plain lines for you as the user — newest version first. This same file
 is bundled into the app: Settings > What's new shows it, and after an
 update the newest entry is shown once on first launch.
 
+## 6.1.0 - 2027-01-02
+
+- Without a connection everything stays readable: each page shows what the laptop told
+  last, and how old that is. File contents and the clipboard are never kept.
+- The screen viewer turns the laptop's screen on when you open it and keeps it on while
+  you watch. New buttons turn it on and off. If Windows locked itself or asks for
+  permission, it now says which of the two, and how to stop the locking.
+- New: send files to the laptop from the share menu of any app that shares files. Choose
+  NexCore, then the folder. Several at once work too, and one can be opened there.
+- New: send files to your phone. On the laptop, right-click a file, then Send to, then
+  "My phone (NexCore)". They wait under Now.
+- After changing a model setting, the new value always shows, also when the connection
+  was gone for a moment.
+
 ## 6.0.0 - 2027-01-02
 
 - A new look and four tabs: Now, Chat, Model and Laptop, with the search beside them.

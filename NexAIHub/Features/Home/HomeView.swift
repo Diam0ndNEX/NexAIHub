@@ -12,6 +12,7 @@ struct NowView: View {
     @EnvironmentObject private var settings: SettingsStore
     @EnvironmentObject private var terminal: TerminalStore
     @EnvironmentObject private var router: AppRouter
+    @EnvironmentObject private var sharing: SharingStore
 
     private var model: ServiceInfo? {
         let candidates = services.services.filter { $0.port == 8080 || $0.id == "basalt" }
@@ -42,6 +43,7 @@ struct NowView: View {
                         Notice(level: "info", text: "This device may only look. Another of your devices can change that, in Settings > Security.").nexCard()
                     }
                 }
+                SentFilesCard()
                 ForEach(settings.homeCards) { card in
                     switch card {
                     case .tools: EmptyView()
@@ -76,6 +78,7 @@ struct NowView: View {
             system.removeConsumer()
             speed.removeConsumer()
         }
+        .loads(events.sentVersion) { await sharing.refresh() }
         .onChange(of: events.eventVersion) { _, _ in
             Task {
                 await laptop.refreshTimeline()

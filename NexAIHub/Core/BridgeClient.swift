@@ -621,6 +621,8 @@ struct BridgeClient {
         case "automation":
             return (try? BridgeJSON.decoder.decode(AutomationEvent.self, from: data))
                 .map(BridgeEvent.automation)
+        case "sent":
+            return (try? BridgeJSON.decoder.decode(SentEvent.self, from: data)).map(BridgeEvent.sent)
         default:
             return nil // ": ping" comments and unknown events
         }

@@ -747,6 +747,10 @@ part: the guide and the tool descriptions. (4.4)
 
 ### Laptop controls
 
+- `POST /v1/screen/wake`: turns the screen on, answers like `GET /v1/screen`,
+  409 when it stays dark. States: ok, dark, saver, locked, asking, no_desktop.
+- `GET /v1/outbox`: files for the phone, `{"items":[{id,path,name,t,size,there}]}`.
+  `POST {"paths":[...]}` adds, `DELETE /v1/outbox/<id>` puts away. Event `sent`.
 - `POST /v1/quick {"action"}`: lock, display_off, display_on, mute, volume_up,
   volume_down, play_pause, next, previous. `dry_run: true` only validates.
 - `GET /v1/clipboard` -> `{"ok", "text", "message"}`;

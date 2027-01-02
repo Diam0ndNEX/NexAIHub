@@ -26,6 +26,7 @@ mod laptop;
 mod live;
 mod logs;
 mod os;
+mod outbox;
 mod projects;
 mod pty;
 mod sampler;

@@ -34,6 +34,8 @@ final class EventsStore: ObservableObject {
     @Published private(set) var serviceStateVersion = 0
     /// Bumps on every event, so Home can reload the timeline.
     @Published private(set) var eventVersion = 0
+    /// The laptop sent a file.
+    @Published private(set) var sentVersion = 0
     /// Bumps when a terminal was opened, closed or got something done.
     @Published private(set) var terminalVersion = 0
 
@@ -200,6 +202,12 @@ final class EventsStore: ObservableObject {
                 NotificationService.requestAuthorizationIfNeeded()
                 NotificationService.notify(title: "Terminal \(event.name)", body: body, terminal: event.id)
             }
+        case .sent(let event):
+            streamUp = true
+            sentVersion += 1
+            record("From your laptop: \(event.name)")
+            NotificationService.requestAuthorizationIfNeeded()
+            NotificationService.notify(title: "From your laptop", body: event.name)
         case .alert(let event):
             streamUp = true
             record(event.message)
