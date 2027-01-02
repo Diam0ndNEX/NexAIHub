@@ -16,12 +16,21 @@
       "iconURL": "https://raw.githubusercontent.com/Diam0ndNEX/NexAIHub/source/icon.png",
       "tintColor": "#3B82F6",
       "category": "utilities",
-      "version": "5.5.0",
-      "versionDate": "2027-01-02T12:39:04Z",
-      "versionDescription": "- New: at home it works without Tailscale. On the same Wi-Fi the app goes straight to\n  the laptop, encrypted, also when Tailscale is off on the laptop or another VPN is on\n  on your iPhone or iPad. The app learns the way the first time it is connected.\n- It finds the laptop again when it gets a new address in your Wi-Fi.\n- New: Tailscale on the laptop is opened by itself and kept on, so you don't have to\n  open it there first. If it is off, turn it on from the phone: Settings > Connection.\n- Windows asks once whether your phone may connect at home: click Yes on the laptop.\n  Only devices on…",
-      "downloadURL": "https://github.com/Diam0ndNEX/NexAIHub/releases/download/build-220/NexAIHub.ipa",
-      "size": 6016675,
+      "version": "6.0.0",
+      "versionDate": "2027-01-02T14:28:14Z",
+      "versionDescription": "- A new look and four tabs: Now, Chat, Model and Laptop, with the search beside them.\n  Nothing was taken away; everything you knew is in one of them.\n- Now: what the model is doing, as one line of light, its memory, and everything that\n  waits for you in one list: scripts, problems and updates.\n- New: Model. Switch between presets (Everyday, Fast, Very long, Save power, and your\n  own), use another model file, and see how full the memory is.\n- New: all settings of Basalt and llama.cpp, exactly those your version knows, in plain\n  words and with their real names. Changes are tried at once:…",
+      "downloadURL": "https://github.com/Diam0ndNEX/NexAIHub/releases/download/build-224/NexAIHub.ipa",
+      "size": 6331608,
       "versions": [
+        {
+          "version": "6.0.0",
+          "buildVersion": "224",
+          "date": "2027-01-02T14:28:14Z",
+          "localizedDescription": "- A new look and four tabs: Now, Chat, Model and Laptop, with the search beside them.\n  Nothing was taken away; everything you knew is in one of them.\n- Now: what the model is doing, as one line of light, its memory, and everything that\n  waits for you in one list: scripts, problems and updates.\n- New: Model. Switch between presets (Everyday, Fast, Very long, Save power, and your\n  own), use another model file, and see how full the memory is.\n- New: all settings of Basalt and llama.cpp, exactly those your version knows, in plain\n  words and with their real names. Changes are tried at once:…",
+          "downloadURL": "https://github.com/Diam0ndNEX/NexAIHub/releases/download/build-224/NexAIHub.ipa",
+          "size": 6331608,
+          "minOSVersion": "18.0"
+        },
         {
           "version": "5.5.0",
           "buildVersion": "220",
