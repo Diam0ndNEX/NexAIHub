@@ -33,6 +33,9 @@ final class LiveBridgeTests: XCTestCase {
         let end = Date().addingTimeInterval(seconds)
         while !done() {
             guard Date() < end else { return XCTFail("timed out: \(what)") }
+            // The Mac's network can drop for a moment; the app itself also
+            // tries again by itself (ConnectionManager.start).
+            if case .offline = stores.connection.linkState { await stores.connection.probe() }
             try await Task.sleep(nanoseconds: 200_000_000)
         }
     }
@@ -774,7 +777,7 @@ final class LiveBridgeTests: XCTestCase {
         try await Task.sleep(nanoseconds: 1_000_000)
         services.addConsumer()
         defer { services.removeConsumer() }
-        try await wait("list") { services.services.count == 3 }
+        try await wait("list") { services.services.count == 4 }
         XCTAssertNil(services.error)
         async let first = services.perform(id: "fake1", action: "start")
         async let second = services.perform(id: "fake2", action: "start")

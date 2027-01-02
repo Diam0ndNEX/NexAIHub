@@ -293,6 +293,9 @@ struct StackCard: View {
         }
         if included.isEmpty { return "Services" }
         if running == included.count { return "Everything is running" }
+        if let one = included.first(where: { ["loading", "starting", "restarting"].contains($0.state ?? "") }) {
+            return "\(Format.shortName(one.name)) is starting"
+        }
         return running == 0 ? "Everything is off" : "\(running) of \(included.count) running"
     }
 
@@ -393,12 +396,12 @@ struct StackCard: View {
             HStack(spacing: Spacing.sm) {
                 if running < included.count {
                     Button { run("start") } label: {
-                        Label("Start everything", systemImage: "power")
+                        Label(running > 0 ? "Start all" : "Start everything", systemImage: "power")
                     }
                     .buttonStyle(.nexPrimary)
                 }
                 if running > 0 {
-                    Button("Stop everything") { confirmStop = true }
+                    Button(running < included.count ? "Stop all" : "Stop everything") { confirmStop = true }
                         .buttonStyle(.nexSecondary)
                 }
             }

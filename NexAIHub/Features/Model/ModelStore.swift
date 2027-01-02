@@ -81,7 +81,12 @@ final class ModelStore: ObservableObject {
                 self.run = fresh
                 if fresh.running { continue }
                 try? await Task.sleep(nanoseconds: 800_000_000)
-                await self.refresh()
+                // One lost answer must not leave the old values on the page.
+                repeat {
+                    await self.refresh()
+                    if self.error == nil { return }
+                    try? await Task.sleep(nanoseconds: 3_000_000_000)
+                } while !Task.isCancelled
                 return
             }
         }

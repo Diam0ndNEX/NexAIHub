@@ -129,7 +129,7 @@ struct LaptopView: View {
             Cell(id: "On today", icon: "calendar", value: s?.uptimeS.map { "since \(Format.duration($0))" } ?? "–") { inside(.days) },
             Cell(id: "Services", icon: "server.rack", value: services.services.isEmpty ? "–" : "\(running) of \(services.services.count) run") { router.laptopPath = [.services] },
             Cell(id: "Logs", icon: "doc.text.magnifyingglass", value: "Search all") { router.showLogSearch = true },
-            Cell(id: "More", icon: "laptopcomputer", value: "Programs, crashes, startup") { router.inside = InsideStart(page: nil) },
+            Cell(id: "More", icon: "laptopcomputer", value: "Programs, crashes") { router.inside = InsideStart(page: nil) },
         ]
     }
 
