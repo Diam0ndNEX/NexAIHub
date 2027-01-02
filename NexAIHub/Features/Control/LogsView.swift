@@ -39,8 +39,8 @@ extension BridgeClient {
 enum LogLevel {
     case bad, warn, plain
 
-    private static let bad = try? NSRegularExpression(pattern: #"\b(error|fatal|panicked|panic|traceback|exception|critical|failed|failure)\b"#, options: .caseInsensitive)
-    private static let warn = try? NSRegularExpression(pattern: #"\b(warn|warning)\b"#, options: .caseInsensitive)
+    private static let badWords = try? NSRegularExpression(pattern: #"\b(error|fatal|panicked|panic|traceback|exception|critical|failed|failure)\b"#, options: .caseInsensitive)
+    private static let warnWords = try? NSRegularExpression(pattern: #"\b(warn|warning)\b"#, options: .caseInsensitive)
     /// "0 errors" and "failed=0" are good news.
     private static let fine = try? NSRegularExpression(
         pattern: #"\b(no|0|without)\s+(error|failure|exception|failed|warning)s?\b|\b(error|errors|failed|failure|failures|exception)["']?\s*[=:]\s*["']?(none|null|0|false|no)\b"#,
@@ -49,8 +49,8 @@ enum LogLevel {
     static func of(_ line: String) -> LogLevel {
         func all(_ text: String) -> NSRange { NSRange(text.startIndex..., in: text) }
         let rest = fine?.stringByReplacingMatches(in: line, range: all(line), withTemplate: "") ?? line
-        if bad?.firstMatch(in: rest, range: all(rest)) != nil { return .bad }
-        return warn?.firstMatch(in: rest, range: all(rest)) != nil ? .warn : .plain
+        if badWords?.firstMatch(in: rest, range: all(rest)) != nil { return .bad }
+        return warnWords?.firstMatch(in: rest, range: all(rest)) != nil ? .warn : .plain
     }
 
     @MainActor
